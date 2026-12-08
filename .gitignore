@@ -1,4 +1,6 @@
 node_modules/
-__pycache__/
-recordings/
-.demo-tools/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
