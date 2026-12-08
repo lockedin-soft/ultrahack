@@ -1,5 +1,7 @@
+import type {DemoFlow} from '../src/record-web';
+
 // Neutral synthetic recorder check, never evidence of ultrahack behavior.
-export default async (page, {expect}) => {
+const smokeFlow: DemoFlow = async (page, {expect}) => {
   expect(await page.context().cookies()).toEqual([]);
   expect(await page.evaluate(() => ({local: localStorage.length, session: sessionStorage.length})))
     .toEqual({local: 0, session: 0});
@@ -9,3 +11,5 @@ export default async (page, {expect}) => {
   await page.getByRole('button', {name: 'Run synthetic check', exact: true}).click();
   await expect(page.getByRole('status')).toHaveText('Synthetic action confirmed');
 };
+
+export default smokeFlow;

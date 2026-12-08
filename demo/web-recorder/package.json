@@ -4,14 +4,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "demo": "node tools/demo/record.mjs",
+    "demo": "tsx src/cli.ts",
     "demo:browser": "playwright install --only-shell chromium",
-    "test": "node --test tests/record-demo.test.mjs"
+    "smoke:serve": "tsx examples/smoke-server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/record-demo.test.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2"
+    "@playwright/test": "1.65.2",
+    "@types/node": "22.19.15",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   }
 }
