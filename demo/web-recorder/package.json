@@ -1,0 +1,17 @@
+{
+  "name": "agent-demo-web-recorder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node tools/demo/record.mjs",
+    "demo:browser": "playwright install --only-shell chromium",
+    "test": "node --test tests/record-demo.test.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
