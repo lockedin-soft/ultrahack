@@ -1,11 +1,13 @@
 {
-  "name": "ultrahack-synthetic-replay",
+  "name": "ultrahack-demo-tools",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "python3 -m http.server 4173 --bind 127.0.0.1",
-    "test": "node --test tests/replay.test.js"
+    "demo": "node tools/demo/record.mjs",
+    "demo:browser": "playwright install --only-shell chromium",
+    "test": "node --test tests/record-demo.test.mjs"
   },
+  "devDependencies": { "@playwright/test": "1.65.2" },
   "engines": { "node": ">=22" }
 }
