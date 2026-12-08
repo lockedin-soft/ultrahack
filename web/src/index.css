@@ -1,0 +1,115 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource/hanken-grotesk/400.css";
+@import "@fontsource/hanken-grotesk/500.css";
+@import "@fontsource/hanken-grotesk/600.css";
+@import "@fontsource/hanken-grotesk/700.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --color-op-out: var(--op-out);
+  --color-op-degraded: var(--op-degraded);
+  --color-op-normal: var(--op-normal);
+  --color-op-unknown: var(--op-unknown);
+  --color-iq-conflict: var(--iq-conflict);
+  --color-iq-ring: var(--iq-ring);
+  --color-tile: var(--tile);
+  --color-strip: var(--strip);
+  --color-line-strong: var(--line-strong);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  color-scheme: dark;
+  --background: #0e1012;
+  --foreground: #e6e8ea;
+  --card: #121416;
+  --card-foreground: #e6e8ea;
+  --popover: #16191c;
+  --popover-foreground: #e6e8ea;
+  --primary: #e6e8ea;
+  --primary-foreground: #121416;
+  --secondary: #22262a;
+  --secondary-foreground: #e6e8ea;
+  --muted: #1c2024;
+  --muted-foreground: #8a9198;
+  --accent: #262b30;
+  --accent-foreground: #e6e8ea;
+  --destructive: #d65a4a;
+  --border: #2a2e33;
+  --input: #41474e;
+  --ring: #e6e8ea;
+  --radius: 0.375rem;
+  --strip: #16191c;
+  --tile: #171a1d;
+  --line-strong: #41474e;
+  /* Operational status and information quality have distinct color meanings. */
+  --op-out: #d65a4a;
+  --op-degraded: #d8a13f;
+  --op-normal: #7fb58f;
+  --op-unknown: #6a727a;
+  --iq-conflict: #a594e6;
+  --iq-ring: #e6e8ea;
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html, body, #root { min-height: 100%; }
+  html { @apply font-sans; }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "tnum" 1;
+  }
+  button:not(:disabled), [role="button"]:not(:disabled) { cursor: pointer; }
+}
+
+@utility tile {
+  background-color: var(--tile);
+  border: 1px solid var(--border);
+}
+
+@utility eyebrow {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
