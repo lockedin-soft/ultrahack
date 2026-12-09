@@ -7,7 +7,8 @@
     "dev": "npm run dev --workspace web --",
     "typecheck": "npm run typecheck --workspace web",
     "build": "npm run build --workspace web",
-    "preview": "npm run preview --workspace web --"
+    "preview": "npm run preview --workspace web --",
+    "smoke": "./scripts/smoke.sh ultrahack:local"
   },
   "engines": { "node": ">=22.12.0" }
 }
