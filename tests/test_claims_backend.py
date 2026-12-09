@@ -24,10 +24,15 @@ properties:
   status:
     datatype: enum
     values: [ready, stopped]
+  metric: {datatype: number}
 policies:
   conflict_window_minutes: 15
-  freshness_minutes: {status: 60}
-  tolerances: {status: 0}
+  freshness_minutes: {status: 60, metric: 25}
+  tolerances: {status: 0, metric: 0.2}
+  authority:
+    unmapped_rank: 0
+    role_ranks: {observer: 5, reviewer: 10}
+    source_roles: {source-a: observer, source-c: observer, source-d: reviewer}
 """
 
 
@@ -65,7 +70,8 @@ def client(monkeypatch):
         admin.dispose()
 
 
-def _claim(client: TestClient, scenario: str, *, value: str, observed: str, recorded: str | None = None, subject_ref: str = "shared-asset"):
+def _claim(client: TestClient, scenario: str, *, value, observed: str, recorded: str | None = None,
+           subject_ref: str = "shared-asset", **fields):
     payload = {
         "scenario_id": scenario,
         "config_version": "demo-v1",
@@ -77,13 +83,14 @@ def _claim(client: TestClient, scenario: str, *, value: str, observed: str, reco
     }
     if recorded:
         payload["recorded_at"] = recorded
+    payload.update(fields)
     response = client.post("/api/claims", json=payload)
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def _read(client: TestClient, scenario: str = "one", **params):
-    response = client.get("/api/facts/shared-asset.status", params={"scenario_id": scenario, **params})
+def _read(client: TestClient, scenario: str = "one", *, prop: str = "status", **params):
+    response = client.get(f"/api/facts/shared-asset.{prop}", params={"scenario_id": scenario, **params})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -217,10 +224,176 @@ def test_explicit_rebuild_replays_compatible_evidence_in_scope(client: TestClien
     (PROFILE.replace("conflict_window_minutes: 15", "conflict_window_minutes: bogus"), "policies.conflict_window_minutes"),
     (PROFILE + "  property_overrides: {status: {surprise: true}}\n", "policies.property_overrides.status.surprise"),
     (PROFILE + "roles: false\n", "roles must be a mapping"),
-    (PROFILE.replace("{status: 60}", "{status: -1}"), "policies.freshness_minutes.status"),
-    (PROFILE.replace("{status: 0}", "{status: .inf}"), "policies.tolerances.status"),
+    (PROFILE.replace("status: 60", "status: -1"), "policies.freshness_minutes.status"),
+    (PROFILE.replace("status: 0", "status: .inf"), "policies.tolerances.status"),
+    (PROFILE.replace("status: 60, metric: 25", "status: 60"), "property 'metric' is missing required policy freshness_minutes"),
+    (PROFILE.replace("status: 0, metric: 0.2", "status: 0"), "property 'metric' is missing required policy tolerance"),
+    (PROFILE.split("  authority:")[0], "missing required settings: ['authority']"),
+    (PROFILE.replace("source-d: reviewer", "source-d: unranked"), "requires a ranked role"),
 ])
 def test_configuration_rejects_invalid_vocabulary_and_policies(client: TestClient, profile, detail):
     response = client.post("/api/configurations", json={"yaml": profile})
     assert response.status_code == 422, response.text
     assert detail in response.json()["detail"]
+
+
+START = datetime.fromisoformat("2026-01-01T00:00:00+00:00")
+
+
+def _at(minutes=0, **offset):
+    return (START + timedelta(minutes=minutes, **offset)).isoformat()
+
+
+def _submit(client, value, *, scenario="one", source="source-a", field=0, known=0, **fields):
+    return _claim(
+        client, scenario, value=value, source_id=source, observed=_at(field), recorded=_at(known), **fields,
+    )["claim"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_authority_cannot_resolve_disagreement(client: TestClient, reverse):
+    projection = _load_profile(client)
+    reports = [
+        ("ready", {"source": "source-a", "field": 1, "known": 2}),
+        ("stopped", {"source": "source-b", "field": 0, "known": 3}),
+    ]
+    for scenario in ("one", "two"):
+        evidence = {
+            params["source"]: _submit(client, value, scenario=scenario, **params)["id"]
+            for value, params in (reversed(reports) if reverse else reports)
+        }
+        [conflict] = _read(client, scenario, projection_id=projection, valid_at=_at(1), known_at=_at(3))["conflicts"]
+        assert conflict["status"] == "open"
+        assert conflict["known_at"] == "2026-01-01T00:03:00Z"
+        assert conflict["preferred_claim_id"] == evidence["source-a"]
+        assert {side["id"]: (side["value"], side["authority_rank"], side["provenance"]["source_id"])
+                for side in conflict["sides"]} == {
+            evidence["source-a"]: ("ready", 5, "source-a"), evidence["source-b"]: ("stopped", 0, "source-b"),
+        }
+        assert not _read(client, scenario, valid_at=_at(1), known_at=_at(2))["conflicts"]
+        assert not _read(client, scenario, valid_at=_at(0), known_at=_at(3))["conflicts"]
+        if scenario == "one":
+            first_id = conflict["id"]
+    for i, source in enumerate(("source-c", "source-d"), start=4):
+        support = _submit(client, "ready", source=source, field=i, known=i)
+        conflicts = {c["id"]: c for c in _read(client, projection_id=projection)["conflicts"]}
+        assert conflicts[first_id]["status"] == "open"
+        supporting_pair = next(c for c in conflicts.values() if support["id"] in {s["id"] for s in c["sides"]})
+        assert supporting_pair["preferred_claim_id"] == support["id"]
+    url = f"/api/facts/shared-asset.status/conflicts/{first_id}/resolve"
+    payload = {"projection_id": projection, "operator_id": "operator-1", "reason": "Evidence reviewed", "valid_at": _at(10)}
+    assert client.post(url, json={**payload, "scenario_id": "two"}).status_code == 404
+    result = client.post(url, json={**payload, "scenario_id": "one"}).raise_for_status().json()
+    assert client.post(url, json={**payload, "scenario_id": "one"}).status_code == 409
+    resolution = result["resolution"]
+    assert (resolution["operator_id"], resolution["reason"]) == ("operator-1", "Evidence reviewed")
+    current = {c["id"]: c for c in _read(client, projection_id=projection, valid_at=_at(10),
+                                        known_at=resolution["known_at"])["conflicts"]}
+    assert current[first_id]["status"] == "resolved"
+    assert current[first_id]["resolution"] == resolution
+    assert any(c["status"] == "open" for c in current.values())
+    for field, known in [(_at(9), resolution["known_at"]), (_at(10), _at(9))]:
+        past = {c["id"]: c for c in _read(client, valid_at=field, known_at=known)["conflicts"]}
+        assert past[first_id]["status"] == "open"
+        assert past[first_id]["resolution"] is None
+    assert [c["status"] for c in _read(client, "two", projection_id=projection)["conflicts"]] == ["open"]
+
+
+def test_correction_keeps_original_and_independent_disagreement(client: TestClient):
+    projection = _load_profile(client)
+    independent = _submit(client, 20, source="source-b", property="metric")
+    original = _submit(client, 10, field=1, known=1, property="metric")
+    [original_conflict] = _read(client, prop="metric", projection_id=projection)["conflicts"]
+    corrected = _submit(client, 12, field=2, known=4, property="metric", corrects_claim_id=original["id"])
+    for field, known in [(1, 4), (2, 3)]:
+        past = _read(client, prop="metric", projection_id=projection, valid_at=_at(field), known_at=_at(known))
+        assert past["fact"]["claim_id"] == original["id"]
+        assert past["conflicts"] == [original_conflict]
+    current = _read(client, prop="metric", projection_id=projection, valid_at=_at(2), known_at=_at(4))
+    assert current["fact"]["claim_id"] == corrected["id"]
+    assert current["evidence"] == [independent, original, corrected]
+    assert corrected["corrects_claim_id"] == original["id"]
+    assert {frozenset(s["id"] for s in c["sides"] if s["active"]) for c in current["conflicts"]} == {
+        frozenset([independent["id"]]), frozenset([independent["id"], corrected["id"]]),
+    }
+    assert {c["status"] for c in current["conflicts"]} == {"open"}
+    change = _submit(client, 30, field=100, known=100, property="metric")
+    later = _read(client, prop="metric", projection_id=projection, valid_at=_at(100))
+    assert change["corrects_claim_id"] is None
+    assert later["fact"]["claim_id"] == change["id"]
+    assert later["conflicts"] == current["conflicts"]
+    removed = client.post(f"/api/claims/{corrected['id']}/retract").raise_for_status().json()["claim"]
+    after = _read(client, prop="metric", projection_id=projection, valid_at=_at(2), known_at=removed["retracted_at"])
+    assert after["fact"]["claim_id"] == original["id"]
+    assert {c["id"] for c in after["conflicts"]} == {c["id"] for c in current["conflicts"]}
+    assert {c["status"] for c in after["conflicts"]} == {"open"}
+
+
+@pytest.mark.parametrize("mutation", [
+    {"scenario_id": "two"}, {"source_id": "source-b"}, {"subject_ref": "another"},
+    {"property": "metric", "value": 10}, {"observed_at": _at(0)}, {"recorded_at": _at(0)},
+])
+def test_invalid_correction_cannot_supersede_evidence(client: TestClient, mutation):
+    _load_profile(client)
+    original = _submit(client, "ready", field=1, known=1)
+    payload = {
+        "scenario_id": "one", "config_version": "demo-v1", "subject_ref": "shared-asset",
+        "property": "status", "value": "stopped", "source_id": "source-a",
+        "observed_at": _at(2), "recorded_at": _at(2), "corrects_claim_id": original["id"],
+    }
+    response = client.post("/api/claims", json={**payload, **mutation})
+    assert response.status_code == 422, response.text
+    assert _read(client)["evidence"] == [original]
+
+
+@pytest.mark.parametrize(("overrides", "boundary", "values", "expected"), [
+    ("", 15, [11] * 3, [True, True, False]),
+    ("conflict_window_minutes: 8", 8, [11] * 3, [True, True, False]),
+    ("freshness_minutes: 4", 4, [11] * 3, [True, True, False]),
+    ("", None, [10.299, 10.3, 10.301], [False, False, True]),
+    ("tolerance: 0.05", None, [10.149, 10.15, 10.151], [False, False, True]),
+])
+def test_configured_conflict_boundaries(client: TestClient, overrides, boundary, values, expected):
+    profile = PROFILE + f"  property_overrides: {{metric: {{{overrides}}}}}\n"
+    projection = client.post("/api/configurations", json={"yaml": profile}).raise_for_status().json()["projection_id"]
+    client.post("/api/reference-records", json={"config_version": "demo-v1", "records": [{"id": "shared-asset"}]}).raise_for_status()
+    for offset, value, should_conflict in zip([-1, 0, 1], values, expected, strict=True):
+        scenario = f"edge-{offset}"
+        baseline = _submit(client, 10.1, scenario=scenario, property="metric")
+        observed = _at(boundary, microseconds=offset) if boundary is not None else _at(0)
+        comparison = _claim(client, scenario, value=value, observed=observed, recorded=_at(100),
+                            source_id="source-b", property="metric")["claim"]
+        conflicts = _read(client, scenario, prop="metric", projection_id=projection,
+                          valid_at=observed, known_at=_at(100))["conflicts"]
+        assert [{s["id"] for s in c["sides"]} for c in conflicts] == (
+            [{baseline["id"], comparison["id"]}] if should_conflict else []
+        )
+
+
+def test_rebuild_uses_new_policy_without_relabeling_old_decisions(client: TestClient):
+    old = _load_profile(client)
+    a = _submit(client, 10, property="metric")
+    b = _submit(client, 11, source="source-b", field=1, known=1, property="metric")
+    _submit(client, 20, source="source-c", field=9, known=9, property="metric")
+    before = _read(client, prop="metric", projection_id=old)
+    assert len(before["conflicts"]) == 3
+    url = f"/api/facts/shared-asset.metric/conflicts/{before['conflicts'][0]['id']}/resolve"
+    client.post(url, json={"projection_id": old, "scenario_id": "one", "operator_id": "op",
+                           "reason": "Checked original reports"}).raise_for_status()
+    original = _read(client, prop="metric", projection_id=old)["conflicts"]
+    updated = PROFILE.replace("demo-v1", "demo-v2") + """\
+  property_overrides:
+    metric:
+      conflict_window_minutes: 2
+      authority: {unmapped_rank: 10, role_ranks: {}, source_roles: {}}
+"""
+    client.post("/api/configurations", json={"yaml": updated}).raise_for_status()
+    assert _read(client, prop="metric")["conflicts"] == original
+    rebuilt = client.post("/api/rebuild", json={"config_version": "demo-v2", "source_config_version": "demo-v1"})
+    rebuilt.raise_for_status()
+    [conflict] = _read(client, prop="metric", projection_id=rebuilt.json()["projection_id"])["conflicts"]
+    assert conflict["id"] != original[0]["id"]
+    assert conflict["status"] == "open"
+    assert conflict["preferred_claim_id"] == b["id"]
+    assert {side["id"]: side["authority_rank"] for side in conflict["sides"]} == {a["id"]: 10, b["id"]: 10}
+    assert _read(client, prop="metric", projection_id=old)["conflicts"] == original

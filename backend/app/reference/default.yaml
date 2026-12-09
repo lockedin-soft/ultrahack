@@ -1,4 +1,4 @@
-version: generic-test-v1
+version: generic-test-v2
 things:
   asset:
     properties: [operational_state, temperature_c]
@@ -17,5 +17,11 @@ policies:
   conflict_window_minutes: 15
   freshness_minutes:
     operational_state: 60
+    temperature_c: 30
+    name: 120
   tolerances:
     temperature_c: 0.5
+  authority:
+    unmapped_rank: 0
+    role_ranks: {}
+    source_roles: {}

@@ -20,11 +20,12 @@ from .claims import (
     parse_time,
     read_fact,
     rebuild,
+    resolve_conflict,
     retract_claim,
     submit_claim,
 )
 
-EXPECTED_MIGRATION_REVISION = "0002_generic_claims_backend"
+EXPECTED_MIGRATION_REVISION = "0003_conflicts_and_corrections"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
@@ -157,6 +158,11 @@ def fact_get(
 ) -> dict[str, Any]:
     valid, known = _read_times(valid_at, known_at)
     return read_fact(database(), fact_key, scenario_id, valid, known, projection_id)
+
+
+@app.post("/api/facts/{fact_key}/conflicts/{conflict_id}/resolve")
+def conflict_resolve(fact_key: str, conflict_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return resolve_conflict(database(), fact_key, conflict_id, body)
 
 
 @app.post("/api/rebuild")

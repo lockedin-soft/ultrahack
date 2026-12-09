@@ -13,6 +13,8 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import Engine, text
 
+from .conflicts import Evidence, find_disagreements, policy_value, source_authority
+
 
 _EXECUTABLE = re.compile(
     r"(?:!!python|__import__|\bimport\b|\bexec\b|\beval\b|\blambda\b|javascript:|<script)",
@@ -20,9 +22,9 @@ _EXECUTABLE = re.compile(
 )
 _ALLOWED_CONFIG_KEYS = {"version", "things", "properties", "policies", "roles", "relations"}
 _REQUIRED_CONFIG_KEYS = {"version", "things", "properties", "policies"}
-_REQUIRED_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerances"}
+_REQUIRED_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerances", "authority"}
 _ALLOWED_POLICY_KEYS = _REQUIRED_POLICY_KEYS | {"property_overrides"}
-_PROPERTY_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerance"}
+_PROPERTY_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerance", "authority"}
 
 
 def utc_now() -> datetime:
@@ -96,7 +98,24 @@ def _validate_policies(policies: dict[str, Any], properties: dict[str, Any]) -> 
             for setting, override in _mapping(value, field).items():
                 if setting not in _PROPERTY_POLICY_KEYS:
                     raise HTTPException(422, f"unsupported policy setting {field}.{setting}")
-                _policy_number(override, f"{field}.{setting}")
+                if setting == "authority":
+                    _validate_authority(override, f"{field}.authority")
+                else:
+                    _policy_number(override, f"{field}.{setting}")
+    _validate_authority(policies["authority"], "policies.authority")
+
+
+def _validate_authority(value: Any, field: str) -> None:
+    authority = _mapping(value, field)
+    if set(authority) != {"unmapped_rank", "role_ranks", "source_roles"}:
+        raise HTTPException(422, f"{field} requires unmapped_rank, role_ranks and source_roles")
+    _policy_number(authority["unmapped_rank"], f"{field}.unmapped_rank")
+    ranks = _mapping(authority["role_ranks"], f"{field}.role_ranks")
+    for role, rank in ranks.items():
+        _policy_number(rank, f"{field}.role_ranks.{role}")
+    for source, role in _mapping(authority["source_roles"], f"{field}.source_roles").items():
+        if not source or not isinstance(role, str) or role not in ranks:
+            raise HTTPException(422, f"{field}.source_roles.{source} requires a ranked role")
 
 
 def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
@@ -134,6 +153,12 @@ def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
         for key in ("freshness_minutes", "tolerance"):
             if key in definition:
                 _policy_number(definition[key], f"properties.{name}.{key}")
+        settings = ("freshness_minutes", "tolerance") if definition["datatype"] == "number" else ("freshness_minutes",)
+        for key in settings:
+            try:
+                policy_value(document, name, key)
+            except KeyError as exc:
+                raise HTTPException(422, f"property {name!r} is missing required policy {key}") from exc
     for string in _walk_strings(document):
         if _EXECUTABLE.search(string):
             raise HTTPException(422, "executable YAML constructs are not allowed")
@@ -196,7 +221,7 @@ def _claim_value_matches(definition: dict[str, Any], value: Any) -> bool:
         case "text" | "string" | "datetime":
             return isinstance(value, str)
         case "number":
-            return type(value) in (int, float)
+            return type(value) is int or (type(value) is float and math.isfinite(value))
         case "boolean":
             return isinstance(value, bool)
         case "enum":
@@ -299,6 +324,7 @@ def _claim_response(row: Any, known_at: datetime | None = None) -> dict[str, Any
         "property": row["property_name"],
         "value": loads(row["value_json"]),
         "source_id": row["source_id"],
+        "corrects_claim_id": row["corrects_claim_id"],
         "observed_at": iso(row["observed_at"]),
         "known_at": iso(row["recorded_at"]),
         "retracted_at": iso(retracted_at),
@@ -326,7 +352,12 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
         recorded_at = observed_at
     claim_id = str(body.get("id") or uuid.uuid4())
     projection_id = body.get("projection_id") or latest_projection(engine, config_version)
-    source_id = body.get("source_id", body.get("source", "unknown"))
+    corrected_id = body.get("corrects_claim_id")
+    if corrected_id is not None and (not isinstance(corrected_id, str) or not corrected_id):
+        raise HTTPException(422, "corrects_claim_id must be a non-empty string")
+    source_id = body.get("source_id", body.get("source"))
+    if source_id is None and corrected_id is None and "authority" not in config["policies"]:
+        source_id = "unknown"
     if not isinstance(source_id, str) or not source_id:
         raise HTTPException(422, "source_id must be a non-empty string")
     with engine.begin() as conn:
@@ -339,17 +370,39 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
             text("INSERT INTO scenarios(id, created_at) VALUES (:id, :created_at) ON CONFLICT (id) DO NOTHING"),
             {"id": scenario_id, "created_at": utc_now()},
         )
+        if "authority" in config["policies"]:
+            # Serialize claim writes in this scenario so simultaneous reports
+            # cannot both miss the other side of a disagreement.
+            conn.execute(text("SELECT id FROM scenarios WHERE id = :id FOR NO KEY UPDATE"), {"id": scenario_id})
         resolved_id, resolution, candidates = _resolve_reference(conn, config_version, subject_ref)
+        if corrected_id is not None:
+            original = conn.execute(
+                text("""
+                    SELECT c.* FROM claims AS c
+                    WHERE c.id = :id AND c.scenario_id = :scenario_id AND c.property_name = :property
+                      AND c.source_id = :source AND (c.projection_id = :projection_id OR EXISTS (
+                          SELECT 1 FROM fact_versions AS f
+                          WHERE f.projection_id = :projection_id AND f.claim_id = c.id AND NOT f.withdrawn
+                      ))
+                """),
+                {"id": corrected_id, "scenario_id": scenario_id, "property": property_name,
+                 "source": source_id, "projection_id": projection_id},
+            ).mappings().one_or_none()
+            if (original is None or original["resolved_subject_id"] != resolved_id
+                    or (resolved_id is None and original["subject_ref"] != subject_ref)):
+                raise HTTPException(422, "correction must target evidence of the same source, scenario, projection, subject and property")
+            if original["recorded_at"] > recorded_at or original["observed_at"] > observed_at:
+                raise HTTPException(422, "correction cannot precede the original observation or record time")
         conn.execute(
             text("""
                 INSERT INTO claims
                   (id, scenario_id, config_version, projection_id, subject_ref, resolved_subject_id,
                    resolution_status, candidate_ids_json, property_name, value_json, observed_at, recorded_at,
-                   source_id, provenance_json, retracted_at, retraction_reason)
+                   source_id, provenance_json, retracted_at, retraction_reason, corrects_claim_id)
                 VALUES
                   (:id, :scenario_id, :config_version, :projection_id, :subject_ref, :resolved_subject_id,
                    :resolution_status, :candidate_ids_json, :property_name, :value_json, :observed_at, :recorded_at,
-                   :source_id, :provenance_json, NULL, NULL)
+                   :source_id, :provenance_json, NULL, NULL, :corrected_id)
             """),
             {
                 "id": claim_id,
@@ -365,6 +418,7 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                 "observed_at": observed_at,
                 "recorded_at": recorded_at,
                 "source_id": source_id,
+                "corrected_id": corrected_id,
                 "provenance_json": dumps(body.get("provenance", {"source_id": source_id})),
             },
         )
@@ -390,32 +444,66 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                     "label": "reported",
                 },
             )
+            _persist_conflicts(conn, config, projection_id, scenario_id, f"{resolved_id}.{property_name}", claim_id)
         row = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one()
     return {"claim": _claim_response(row), "fact_key": f"{resolved_id}.{property_name}" if resolved_id else None}
 
 
-def _visible_evidence(conn: Any, params: dict[str, Any]) -> list[dict[str, Any]]:
+def _fact_evidence(conn: Any, params: dict[str, Any]) -> Evidence:
     rows = conn.execute(
         text("""
-            SELECT c.* FROM claims AS c
-            WHERE c.scenario_id = :scenario_id
-              AND c.observed_at <= :valid_at AND c.recorded_at <= :known_at
-              AND EXISTS (
-                  SELECT 1 FROM fact_versions AS f
-                  WHERE f.claim_id = c.id AND f.projection_id = :projection_id
-                    AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
-                    AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at
-                    AND NOT f.withdrawn
-              )
+            SELECT c.*, f.id AS fact_version_id, f.label AS fact_label
+            FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
+            WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
+              AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at AND NOT f.withdrawn
             ORDER BY c.observed_at, c.recorded_at, c.id
         """),
         params,
-    ).mappings()
-    return [_claim_response(row, params["known_at"]) for row in rows]
+    ).mappings().all()
+    return Evidence(rows)
+
+
+def _persist_conflicts(
+    conn: Any, config: dict, projection_id: str, scenario_id: str, fact_key: str, new_claim_id: str | None = None,
+) -> None:
+    if "authority" not in config["policies"]:
+        return
+    scope = {"projection_id": projection_id, "scenario_id": scenario_id, "fact_key": fact_key}
+    horizon = datetime.max.replace(tzinfo=UTC)
+    evidence = _fact_evidence(conn, {**scope, "valid_at": horizon, "known_at": horizon})
+    pairs = [{**scope, **pair} for pair in find_disagreements(evidence, config, projection_id, new_claim_id)]
+    if pairs:
+        conn.execute(
+            text("""
+                INSERT INTO conflicts
+                    (id, projection_id, scenario_id, fact_key, first_id, second_id, opened_at, opened_recorded_at)
+                VALUES
+                    (:id, :projection_id, :scenario_id, :fact_key, :first_id, :second_id, :opened_at, :opened_recorded_at)
+            """),
+            pairs,
+        )
+
+
+def _projection_config(conn: Any, projection_id: str) -> dict[str, Any]:
+    document = conn.execute(
+        text("""
+            SELECT c.document_json FROM projections AS p
+            JOIN ontology_configurations AS c ON c.version = p.config_version WHERE p.id = :id
+        """),
+        {"id": projection_id},
+    ).scalar_one_or_none()
+    if document is None:
+        raise HTTPException(404, "projection not found")
+    return loads(document)
+
+
+def _decision(row: Any) -> dict[str, Any]:
+    return {"operator_id": row["operator_id"], "reason": row["reason"],
+            "valid_at": iso(row["valid_at"]), "known_at": iso(row["recorded_at"])}
 
 
 def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str | None) -> dict[str, Any]:
-    with engine.connect() as conn:
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         if not projection_id:
             projection_id = conn.execute(
                 text("""
@@ -438,43 +526,109 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
             "projection_id": projection_id, "scenario_id": scenario_id, "fact_key": fact_key,
             "valid_at": valid_at, "known_at": known_at,
         }
-        row = conn.execute(
-            text("""
-                SELECT f.* FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
-                WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
-                  AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at
-                  AND NOT f.withdrawn AND (c.retracted_at IS NULL OR c.retracted_at > :known_at)
-                ORDER BY f.valid_from DESC, f.recorded_at DESC, f.id DESC
-                LIMIT 1
-            """),
-            params,
-        ).mappings().one_or_none()
-        projection = conn.execute(
-            text("SELECT config_version FROM projections WHERE id = :projection_id"),
-            {"projection_id": projection_id},
-        ).first()
-        evidence = _visible_evidence(conn, params)
-    if projection is None:
-        raise HTTPException(404, "projection not found")
+        config = _projection_config(conn, projection_id)
+        evidence = _fact_evidence(conn, params)
+        conflicts = _read_conflicts(conn, params, evidence, config) if len(evidence.rows) >= 2 else []
+    current = max(
+        (row for row in evidence.rows if evidence.active(row, valid_at, known_at)),
+        key=lambda r: (r["observed_at"], r["recorded_at"], r["fact_version_id"]),
+        default=None,
+    )
     return {
         "fact_key": fact_key,
         "scenario_id": scenario_id,
         "projection_id": projection_id,
-        "config_version": projection[0],
-        "fact": None if row is None else {
-            "value": loads(row["value_json"]),
-            "subject_id": row["subject_id"],
-            "property": row["property_name"],
-            "observed_at": iso(row["valid_from"]),
-            "known_at": iso(row["recorded_at"]),
-            "configuration_version": projection[0],
-            "label": row["label"],
-            "claim_id": row["claim_id"],
+        "config_version": config["version"],
+        "fact": None if current is None else {
+            "value": loads(current["value_json"]),
+            "subject_id": current["resolved_subject_id"],
+            "property": current["property_name"],
+            "observed_at": iso(current["observed_at"]),
+            "known_at": iso(current["recorded_at"]),
+            "configuration_version": config["version"],
+            "label": current["fact_label"],
+            "claim_id": current["id"],
         },
-        "evidence": evidence,
+        "evidence": [_claim_response(report, known_at) for report in evidence.rows],
+        "conflicts": conflicts,
         "observation_time": iso(valid_at),
         "knowledge_time": iso(known_at),
     }
+
+
+def _read_conflicts(conn: Any, params: dict, evidence: Evidence, config: dict) -> list[dict]:
+    rows = conn.execute(
+        text("""
+            SELECT c.*, r.operator_id, r.reason, r.valid_at, r.recorded_at
+            FROM conflicts AS c LEFT JOIN conflict_resolutions AS r
+              ON r.id = c.id AND r.valid_at <= :valid_at AND r.recorded_at <= :known_at
+            WHERE c.projection_id = :projection_id AND c.scenario_id = :scenario_id AND c.fact_key = :fact_key
+              AND c.opened_at <= :valid_at AND c.opened_recorded_at <= :known_at
+            ORDER BY c.opened_at, c.opened_recorded_at, c.id
+        """),
+        params,
+    ).mappings()
+    valid_at, known_at = params["valid_at"], params["known_at"]
+    reports = {row["id"]: row for row in evidence.rows}
+    sides_by_id = {}
+    conflicts = []
+    for row in rows:
+        ids = (row["first_id"], row["second_id"])
+        for claim_id in ids:
+            if claim_id not in sides_by_id:
+                claim = reports[claim_id]
+                report = _claim_response(claim, known_at)
+                role, rank = source_authority(config, report)
+                sides_by_id[claim_id] = {
+                    **report, "source_role": role, "authority_rank": rank,
+                    "active": evidence.active(claim, valid_at, known_at),
+                }
+        sides = [sides_by_id[claim_id] for claim_id in ids]
+        preferred = max(
+            (side for side in sides if side["active"]),
+            key=lambda side: (side["authority_rank"], reports[side["id"]]["observed_at"], side["id"]),
+            default=None,
+        )
+        decision = _decision(row) if row["operator_id"] is not None else None
+        conflicts.append({
+            "id": row["id"], "observed_at": iso(row["opened_at"]), "known_at": iso(row["opened_recorded_at"]),
+            "sides": sides, "preferred_claim_id": preferred["id"] if preferred is not None else None,
+            "status": "resolved" if decision is not None else "open", "resolution": decision,
+        })
+    return conflicts
+
+
+def resolve_conflict(engine: Engine, fact_key: str, conflict_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    fields = ("scenario_id", "projection_id", "operator_id", "reason")
+    if any(not isinstance(body.get(key), str) or not body[key].strip() for key in fields):
+        raise HTTPException(422, "scenario_id, projection_id, operator_id and reason are required")
+    known_at = utc_now()
+    valid_at = parse_time(body["valid_at"], "valid_at") if "valid_at" in body else known_at
+    params = {key: body[key] for key in fields}
+    params.update(id=conflict_id, fact_key=fact_key, valid_at=valid_at, known_at=known_at)
+    with engine.begin() as conn:
+        found = conn.execute(
+            text("""
+                SELECT 1 FROM conflicts
+                WHERE id = :id AND projection_id = :projection_id AND scenario_id = :scenario_id
+                  AND fact_key = :fact_key AND opened_at <= :valid_at AND opened_recorded_at <= :known_at
+            """),
+            params,
+        ).scalar_one_or_none()
+        if found is None:
+            raise HTTPException(404, "conflict not found at the requested scope and time")
+        decision = conn.execute(
+            text("""
+                INSERT INTO conflict_resolutions
+                    (id, operator_id, reason, valid_at, recorded_at)
+                VALUES (:id, :operator_id, :reason, :valid_at, :known_at)
+                ON CONFLICT (id) DO NOTHING RETURNING *
+            """),
+            params,
+        ).mappings().one_or_none()
+        if decision is None:
+            raise HTTPException(409, "conflict already has an operator resolution")
+    return {"id": conflict_id, "status": "resolved", "resolution": _decision(decision)}
 
 
 def get_claim(engine: Engine, claim_id: str) -> dict[str, Any]:
@@ -508,7 +662,8 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     config_version = body.get("config_version")
     if not isinstance(config_version, str):
         raise HTTPException(422, "config_version is required")
-    properties = _config(engine, config_version)["properties"]
+    config = _config(engine, config_version)
+    properties = config["properties"]
     source_version = body.get("source_config_version", config_version)
     if not isinstance(source_version, str):
         raise HTTPException(422, "source_config_version must be a string")
@@ -519,6 +674,7 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     projection_id = str(uuid.uuid4())
     created = utc_now()
     rebuilt_claims = 0
+    fact_scopes = set()
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO projections(id, config_version, reason, created_at) VALUES (:id, :version, :reason, :created_at)"),
@@ -537,6 +693,7 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
             definition = properties.get(claim["property_name"])
             if definition is None or not _claim_value_matches(definition, loads(claim["value_json"])):
                 continue
+            fact_key = f"{claim['resolved_subject_id']}.{claim['property_name']}"
             conn.execute(
                 text("""
                     INSERT INTO fact_versions
@@ -547,13 +704,16 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                 """),
                 {
                     "projection_id": projection_id, "scenario_id": claim["scenario_id"],
-                    "fact_key": f"{claim['resolved_subject_id']}.{claim['property_name']}",
+                    "fact_key": fact_key,
                     "subject_id": claim["resolved_subject_id"], "property_name": claim["property_name"],
                     "value_json": claim["value_json"], "valid_from": claim["observed_at"],
-                    "recorded_at": claim["recorded_at"], "withdrawn": False, "claim_id": claim["id"], "label": "reported",
+                    "recorded_at": claim["recorded_at"], "claim_id": claim["id"], "label": "reported",
                 },
             )
             rebuilt_claims += 1
+            fact_scopes.add((claim["scenario_id"], fact_key))
+        for scenario, fact_key in fact_scopes:
+            _persist_conflicts(conn, config, projection_id, scenario, fact_key)
     return {
         "projection_id": projection_id,
         "config_version": config_version,

@@ -47,7 +47,7 @@ references and submit scenario-scoped claims:
 ```sh
 curl -X POST http://127.0.0.1:8080/api/configurations \
   -H 'content-type: application/json' \
-  --data '{"yaml":"version: demo-v1\nthings: {}\nproperties:\n  status: {datatype: text}\npolicies:\n  conflict_window_minutes: 15\n  freshness_minutes: {}\n  tolerances: {}"}'
+  --data '{"yaml":"version: demo-v1\nthings: {}\nproperties:\n  status: {datatype: text}\npolicies:\n  conflict_window_minutes: 15\n  freshness_minutes: {status: 60}\n  tolerances: {}\n  authority: {unmapped_rank: 0, role_ranks: {}, source_roles: {}}"}'
 curl -X POST http://127.0.0.1:8080/api/reference-records \
   -H 'content-type: application/json' \
   --data '{"config_version":"demo-v1","records":[{"id":"asset-1","reference":"asset-1","type":"asset"}]}'
@@ -61,6 +61,29 @@ curl 'http://127.0.0.1:8080/api/facts/asset-1.status?scenario_id=scenario-a'
 reads fall back to the latest surviving observation; historical reads before
 the retraction do not show it.
 
+Fact reads also return `conflicts`, with both reports, their source roles and
+ranks, and any visible operator decision. A conflict records two incompatible
+reports from different `source_id`s. Their observation gap must be at most
+both the configured window and freshness limit; numeric differences must
+exceed the configured tolerance. Set freshness for every property and a
+tolerance for every numeric property. `policies.property_overrides` can
+override window, freshness, tolerance, or authority for one property.
+`authority.source_roles` maps source IDs to roles, `role_ranks` ranks the
+roles, and `unmapped_rank` explicitly ranks unlisted sources. Rank indicates
+preference; it does not change fact selection or close a conflict.
+
+To correct a report, submit another claim with `corrects_claim_id` set to the
+original claim ID. The source, scenario, projected subject and property must
+match. The original remains inspectable but is no longer active when the
+correction is visible at both requested times. Retractions likewise preserve
+evidence. Neither a correction nor a retraction closes a recorded conflict.
+
+To close a conflict, `POST /api/facts/{fact_key}/conflicts/{id}/resolve` with
+`scenario_id`, `projection_id`, `operator_id`, and `reason`. An optional ISO-8601
+`valid_at` sets the decision's observation time; the backend records the
+knowledge time. The decision closes only that pair in that projection, does
+not rewrite the fact, and is hidden from reads before either decision clock.
+
 Registering YAML does not switch existing default fact reads. An unpinned read
 uses the newest projection with evidence for the requested scenario at the
 knowledge cutoff. `/api/rebuild` creates a separate projection from resolved,
@@ -68,6 +91,8 @@ non-retracted source claims compatible with the target profile. Pass its ID
 to inspect the rebuild, including an empty result, or the original ID to
 inspect the old projection. Ambiguous and unmatched references never update
 an asset.
+Older stored profiles without conflict policy remain readable and unchanged;
+rebuild under a new profile to evaluate their evidence for disagreements.
 
 Run the focused checks against PostgreSQL as a role that can create schemas:
 
