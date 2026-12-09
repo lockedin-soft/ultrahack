@@ -1,43 +1,60 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_MIGRATION_REVISION = "0001_infrastructure_baseline"
+from .claims import (
+    add_reference_records,
+    get_claim,
+    load_configuration,
+    parse_query_time,
+    parse_time,
+    read_fact,
+    rebuild,
+    retract_claim,
+    submit_claim,
+)
+
+EXPECTED_MIGRATION_REVISION = "0002_generic_claims_backend"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
 )
 FRONTEND_DIR = Path(os.getenv("FRONTEND_DIR", "/app/web/dist"))
 
-app = FastAPI(title="Ultrahack standalone backend", docs_url=None, redoc_url=None)
+app = FastAPI(title="Ultrahack generic ontology backend", docs_url="/docs", redoc_url=None)
+_engine: Engine | None = None
+
+
+def database() -> Engine:
+    global _engine
+    if _engine is None:
+        _engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    return _engine
 
 
 def _database_is_ready() -> bool:
     if not DATABASE_URL:
         return False
-
     try:
-        engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-    except SQLAlchemyError:
-        return False
-
-    try:
-        with engine.connect() as connection:
-            revision = connection.execute(
-                text("SELECT version_num FROM alembic_version")
-            ).scalar_one_or_none()
+        with database().connect() as connection:
+            revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
         return revision == EXPECTED_MIGRATION_REVISION
     except (SQLAlchemyError, OSError):
         return False
-    finally:
-        engine.dispose()
+
+
+def _clock(value: str | None, field: str, fallback: datetime) -> datetime:
+    return parse_query_time(value, field, fallback)
 
 
 @app.get("/healthz")
@@ -49,10 +66,113 @@ def healthz() -> dict[str, str]:
 def readyz() -> JSONResponse:
     if not _database_is_ready():
         raise HTTPException(status_code=503, detail="database or migrations are not ready")
-    return JSONResponse(
-        status_code=200,
-        content={"status": "ready", "migration_revision": EXPECTED_MIGRATION_REVISION},
-    )
+    return JSONResponse(status_code=200, content={"status": "ready", "migration_revision": EXPECTED_MIGRATION_REVISION})
+
+
+@app.post("/api/configurations")
+def configuration_create(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    yaml_text = body.get("yaml", body.get("yaml_text"))
+    return load_configuration(database(), yaml_text, body.get("config_version"))
+
+
+@app.get("/api/configurations/{version}")
+def configuration_get(version: str) -> dict[str, Any]:
+    from .claims import _config
+
+    return _config(database(), version)
+
+
+@app.get("/api/ontology")
+def ontology(version: str | None = None) -> dict[str, Any]:
+    from .claims import _config
+
+    if version is None:
+        with database().connect() as conn:
+            row = conn.execute(text("SELECT version FROM ontology_configurations ORDER BY created_at DESC LIMIT 1")).first()
+        if row is None:
+            raise HTTPException(404, "no ontology configuration has been loaded")
+        version = row[0]
+    return _config(database(), version)
+
+
+@app.post("/api/reference-records")
+@app.post("/api/reference-data")
+@app.post("/api/references")
+def reference_records(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return add_reference_records(database(), body)
+
+
+@app.post("/api/claims")
+@app.post("/api/normalized-claims")
+def claim_create(body: dict[str, Any] | list[dict[str, Any]] = Body(...)) -> dict[str, Any]:
+    if isinstance(body, list):
+        return {"claims": [submit_claim(database(), item) for item in body]}
+    if "claims" in body:
+        claims = body["claims"]
+        if not isinstance(claims, list):
+            raise HTTPException(422, "claims must be a list")
+        return {"claims": [submit_claim(database(), item) for item in claims]}
+    return submit_claim(database(), body)
+
+
+@app.get("/api/claims/{claim_id}")
+def claim_get(claim_id: str) -> dict[str, Any]:
+    return get_claim(database(), claim_id)
+
+
+@app.post("/api/claims/{claim_id}/retract")
+def claim_retract(claim_id: str, body: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+    return retract_claim(database(), claim_id, (body or {}).get("reason"))
+
+
+def _read_times(valid_at: str | None, known_at: str | None) -> tuple[datetime, datetime]:
+    now = datetime.now(UTC)
+    if known_at and not valid_at:
+        valid = known = parse_time(known_at, "known_at")
+    else:
+        valid = _clock(valid_at, "valid_at", now)
+        known = _clock(known_at, "known_at", now)
+    return valid, known
+
+
+@app.get("/api/facts")
+def fact_query(
+    fact_key: str,
+    scenario_id: str,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+    projection_id: str | None = None,
+) -> dict[str, Any]:
+    valid, known = _read_times(valid_at, known_at)
+    return read_fact(database(), fact_key, scenario_id, valid, known, projection_id)
+
+
+@app.get("/api/facts/{fact_key}")
+def fact_get(
+    fact_key: str,
+    scenario_id: str,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+    projection_id: str | None = None,
+) -> dict[str, Any]:
+    valid, known = _read_times(valid_at, known_at)
+    return read_fact(database(), fact_key, scenario_id, valid, known, projection_id)
+
+
+@app.post("/api/rebuild")
+def projection_rebuild(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    return rebuild(database(), body)
+
+
+@app.get("/api/projections/{projection_id}")
+def projection_get(projection_id: str) -> dict[str, Any]:
+    with database().connect() as conn:
+        row = conn.execute(
+            text("SELECT id, config_version, reason, created_at FROM projections WHERE id = :id"), {"id": projection_id}
+        ).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "projection not found")
+    return {"id": row["id"], "config_version": row["config_version"], "reason": row["reason"], "created_at": row["created_at"].isoformat()}
 
 
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False), name="frontend")

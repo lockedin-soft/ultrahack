@@ -38,6 +38,30 @@ docker compose up app
 
 Reset the local database with `docker compose down -v`.
 
+## Generic claims backend
+
+The backend stores normalized claims and immutable fact projections in the
+Ultrahack database. Load a versioned declarative profile, then load shared
+references and submit scenario-scoped claims:
+
+```sh
+curl -X POST http://127.0.0.1:8080/api/configurations \
+  -H 'content-type: application/json' \
+  --data '{"yaml":"version: demo-v1\nthings: {}\nproperties:\n  status: {datatype: text}\npolicies:\n  conflict_window_minutes: 15\n  freshness_minutes: {}\n  tolerances: {}"}'
+curl -X POST http://127.0.0.1:8080/api/reference-records \
+  -H 'content-type: application/json' \
+  --data '{"config_version":"demo-v1","records":[{"id":"asset-1","reference":"asset-1","type":"asset"}]}'
+curl -X POST http://127.0.0.1:8080/api/claims \
+  -H 'content-type: application/json' \
+  --data '{"scenario_id":"scenario-a","config_version":"demo-v1","subject_ref":"asset-1","property":"status","value":"ready","source_id":"operator","observed_at":"2026-01-01T00:00:00Z"}'
+curl 'http://127.0.0.1:8080/api/facts/asset-1.status?scenario_id=scenario-a'
+```
+
+`/api/claims/{id}/retract` records a retraction without deleting evidence.
+`/api/rebuild` creates a new projection identity from retained evidence; pass
+the original projection ID to historical fact reads. Ambiguous and unmatched
+references remain claims with unresolved status and never update an asset.
+
 ## Container build and smoke check
 
 Build the image once; its frontend build stage runs the frontend typecheck and
