@@ -57,10 +57,27 @@ curl -X POST http://127.0.0.1:8080/api/claims \
 curl 'http://127.0.0.1:8080/api/facts/asset-1.status?scenario_id=scenario-a'
 ```
 
-`/api/claims/{id}/retract` records a retraction without deleting evidence.
-`/api/rebuild` creates a new projection identity from retained evidence; pass
-the original projection ID to historical fact reads. Ambiguous and unmatched
-references remain claims with unresolved status and never update an asset.
+`/api/claims/{id}/retract` records a retraction without deleting evidence. Fact
+reads fall back to the latest surviving observation; historical reads before
+the retraction do not show it.
+
+Registering YAML does not switch existing default fact reads. An unpinned read
+uses the newest projection with evidence for the requested scenario at the
+knowledge cutoff. `/api/rebuild` creates a separate projection from resolved,
+non-retracted source claims compatible with the target profile. Pass its ID
+to inspect the rebuild, including an empty result, or the original ID to
+inspect the old projection. Ambiguous and unmatched references never update
+an asset.
+
+Run the focused checks against PostgreSQL as a role that can create schemas:
+
+```sh
+python -m pip install -r requirements.txt pytest httpx
+DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack \
+  python -m pytest -q tests/test_claims_backend.py
+```
+
+The tests migrate an isolated schema per case and drop only that schema.
 
 ## Container build and smoke check
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import uuid
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ _ALLOWED_CONFIG_KEYS = {"version", "things", "properties", "policies", "roles", 
 _REQUIRED_CONFIG_KEYS = {"version", "things", "properties", "policies"}
 _REQUIRED_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerances"}
 _ALLOWED_POLICY_KEYS = _REQUIRED_POLICY_KEYS | {"property_overrides"}
+_PROPERTY_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerance"}
 
 
 def utc_now() -> datetime:
@@ -61,17 +63,51 @@ def _walk_strings(value: Any) -> list[str]:
     return []
 
 
+def _mapping(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise HTTPException(422, f"{field} must be a mapping with string keys")
+    return value
+
+
+def _policy_number(value: Any, field: str) -> None:
+    if not (
+        type(value) is int and value >= 0
+        or type(value) is float and math.isfinite(value) and value >= 0
+    ):
+        raise HTTPException(422, f"{field} must be a finite non-negative number")
+
+
+def _validate_policies(policies: dict[str, Any], properties: dict[str, Any]) -> None:
+    missing = _REQUIRED_POLICY_KEYS - policies.keys()
+    unknown = policies.keys() - _ALLOWED_POLICY_KEYS
+    if missing:
+        raise HTTPException(422, f"policies are missing required settings: {sorted(missing)}")
+    if unknown:
+        raise HTTPException(422, f"unsupported policy settings: {sorted(unknown)}")
+    _policy_number(policies["conflict_window_minutes"], "policies.conflict_window_minutes")
+    for key in ("freshness_minutes", "tolerances", "property_overrides"):
+        for name, value in _mapping(policies.get(key, {}), f"policies.{key}").items():
+            field = f"policies.{key}.{name}"
+            if name not in properties:
+                raise HTTPException(422, f"{field} refers to an undeclared property")
+            if key != "property_overrides":
+                _policy_number(value, field)
+                continue
+            for setting, override in _mapping(value, field).items():
+                if setting not in _PROPERTY_POLICY_KEYS:
+                    raise HTTPException(422, f"unsupported policy setting {field}.{setting}")
+                _policy_number(override, f"{field}.{setting}")
+
+
 def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
     if not isinstance(yaml_text, str) or not yaml_text.strip():
         raise HTTPException(422, "yaml must be a non-empty declarative YAML document")
     if _EXECUTABLE.search(yaml_text):
         raise HTTPException(422, "executable YAML constructs are not allowed")
     try:
-        document = yaml.safe_load(yaml_text)
+        document = _mapping(yaml.safe_load(yaml_text), "configuration")
     except yaml.YAMLError as exc:
         raise HTTPException(422, f"invalid YAML: {exc}") from exc
-    if not isinstance(document, dict):
-        raise HTTPException(422, "configuration must be a YAML mapping")
     missing = _REQUIRED_CONFIG_KEYS - set(document)
     unknown = set(document) - _ALLOWED_CONFIG_KEYS
     if missing:
@@ -80,21 +116,13 @@ def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
         raise HTTPException(422, f"unsupported configuration settings: {sorted(unknown)}")
     if not isinstance(document["version"], str) or not document["version"].strip():
         raise HTTPException(422, "configuration version must be a non-empty string")
-    for key in ("things", "properties", "policies"):
-        if not isinstance(document[key], dict):
-            raise HTTPException(422, f"{key} must be a mapping")
-    policy_keys = set(document["policies"])
-    missing_policy = _REQUIRED_POLICY_KEYS - policy_keys
-    unsupported_policy = policy_keys - _ALLOWED_POLICY_KEYS
-    if missing_policy:
-        raise HTTPException(422, f"policies are missing required settings: {sorted(missing_policy)}")
-    if unsupported_policy:
-        raise HTTPException(422, f"unsupported policy settings: {sorted(unsupported_policy)}")
-    if "property_overrides" in document["policies"] and not isinstance(document["policies"]["property_overrides"], dict):
-        raise HTTPException(422, "property_overrides must be a mapping")
-    for name, definition in document["properties"].items():
-        if not isinstance(name, str) or not isinstance(definition, dict):
-            raise HTTPException(422, "each property definition must be a mapping")
+    for key in ("things", "roles", "relations"):
+        for name, definition in _mapping(document.get(key, {}), key).items():
+            _mapping(definition, f"{key}.{name}")
+    properties = _mapping(document["properties"], "properties")
+    _validate_policies(_mapping(document["policies"], "policies"), properties)
+    for name, definition in properties.items():
+        definition = _mapping(definition, f"properties.{name}")
         if set(definition) - {"datatype", "values", "unit", "freshness_minutes", "tolerance"}:
             raise HTTPException(422, f"unsupported settings for property {name!r}")
         if not isinstance(definition.get("datatype"), str):
@@ -103,6 +131,9 @@ def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
             raise HTTPException(422, f"unsupported datatype for property {name!r}")
         if definition["datatype"] == "enum" and not isinstance(definition.get("values"), list):
             raise HTTPException(422, f"enum property {name!r} is missing values")
+        for key in ("freshness_minutes", "tolerance"):
+            if key in definition:
+                _policy_number(definition[key], f"properties.{name}.{key}")
     for string in _walk_strings(document):
         if _EXECUTABLE.search(string):
             raise HTTPException(422, "executable YAML constructs are not allowed")
@@ -160,21 +191,27 @@ def latest_projection(engine: Engine, config_version: str) -> str:
     return row[0]
 
 
+def _claim_value_matches(definition: dict[str, Any], value: Any) -> bool:
+    match definition["datatype"]:
+        case "text" | "string" | "datetime":
+            return isinstance(value, str)
+        case "number":
+            return type(value) in (int, float)
+        case "boolean":
+            return isinstance(value, bool)
+        case "enum":
+            return value in definition["values"]
+        case "json":
+            return True
+        case _:
+            return False
+
+
 def _validate_claim_value(config: dict[str, Any], property_name: str, value: Any) -> None:
     definition = config["properties"].get(property_name)
     if definition is None:
         raise HTTPException(422, f"property {property_name!r} is not declared by configuration")
-    datatype = definition["datatype"]
-    valid = {
-        "text": isinstance(value, str),
-        "string": isinstance(value, str),
-        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
-        "boolean": isinstance(value, bool),
-        "enum": value in definition.get("values", []),
-        "datetime": isinstance(value, str),
-        "json": True,
-    }[datatype]
-    if not valid:
+    if not _claim_value_matches(definition, value):
         raise HTTPException(422, f"value does not match datatype for property {property_name!r}")
 
 
@@ -246,7 +283,10 @@ def add_reference_records(engine: Engine, body: dict[str, Any]) -> dict[str, Any
     return {"config_version": config_version, "loaded": len(inserted), "records": inserted}
 
 
-def _claim_response(row: Any) -> dict[str, Any]:
+def _claim_response(row: Any, known_at: datetime | None = None) -> dict[str, Any]:
+    retracted_at = row["retracted_at"]
+    if retracted_at is not None and known_at is not None and retracted_at > known_at:
+        retracted_at = None
     return {
         "id": row["id"],
         "scenario_id": row["scenario_id"],
@@ -261,7 +301,7 @@ def _claim_response(row: Any) -> dict[str, Any]:
         "source_id": row["source_id"],
         "observed_at": iso(row["observed_at"]),
         "known_at": iso(row["recorded_at"]),
-        "retracted_at": iso(row["retracted_at"]),
+        "retracted_at": iso(retracted_at),
         "provenance": loads(row["provenance_json"], {}),
     }
 
@@ -346,7 +386,6 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                     "value_json": dumps(body.get("value")),
                     "valid_from": observed_at,
                     "recorded_at": recorded_at,
-                    "withdrawn": False,
                     "claim_id": claim_id,
                     "label": "reported",
                 },
@@ -355,46 +394,66 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     return {"claim": _claim_response(row), "fact_key": f"{resolved_id}.{property_name}" if resolved_id else None}
 
 
-def _visible_evidence(conn: Any, scenario_id: str, fact_key: str, valid_at: datetime, known_at: datetime) -> list[dict[str, Any]]:
+def _visible_evidence(conn: Any, params: dict[str, Any]) -> list[dict[str, Any]]:
     rows = conn.execute(
         text("""
-            SELECT * FROM claims
-            WHERE scenario_id = :scenario_id
-              AND resolved_subject_id IS NOT NULL
-              AND resolved_subject_id || '.' || property_name = :fact_key
-              AND observed_at <= :valid_at AND recorded_at <= :known_at
-            ORDER BY observed_at, recorded_at, id
+            SELECT c.* FROM claims AS c
+            WHERE c.scenario_id = :scenario_id
+              AND c.observed_at <= :valid_at AND c.recorded_at <= :known_at
+              AND EXISTS (
+                  SELECT 1 FROM fact_versions AS f
+                  WHERE f.claim_id = c.id AND f.projection_id = :projection_id
+                    AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
+                    AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at
+                    AND NOT f.withdrawn
+              )
+            ORDER BY c.observed_at, c.recorded_at, c.id
         """),
-        {"scenario_id": scenario_id, "fact_key": fact_key, "valid_at": valid_at, "known_at": known_at},
-    ).mappings().all()
-    return [_claim_response(row) for row in rows]
+        params,
+    ).mappings()
+    return [_claim_response(row, params["known_at"]) for row in rows]
 
 
 def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str | None) -> dict[str, Any]:
-    if not projection_id:
-        with engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT id FROM projections ORDER BY created_at DESC, id DESC LIMIT 1")
-            ).first()
-        if row is None:
-            raise HTTPException(404, "no projections exist")
-        projection_id = row[0]
     with engine.connect() as conn:
+        if not projection_id:
+            projection_id = conn.execute(
+                text("""
+                    SELECT COALESCE(
+                        (SELECT p.id FROM projections AS p
+                         WHERE p.created_at <= :known_at AND EXISTS (
+                             SELECT 1 FROM fact_versions AS f
+                             WHERE f.projection_id = p.id AND f.scenario_id = :scenario_id
+                               AND f.recorded_at <= :known_at
+                         )
+                         ORDER BY p.created_at DESC, p.id DESC LIMIT 1),
+                        (SELECT id FROM projections ORDER BY created_at, id LIMIT 1)
+                    )
+                """),
+                {"scenario_id": scenario_id, "known_at": known_at},
+            ).scalar_one()
+            if projection_id is None:
+                raise HTTPException(404, "no projections exist")
+        params = {
+            "projection_id": projection_id, "scenario_id": scenario_id, "fact_key": fact_key,
+            "valid_at": valid_at, "known_at": known_at,
+        }
         row = conn.execute(
             text("""
-                SELECT * FROM fact_versions
-                WHERE projection_id = :projection_id AND scenario_id = :scenario_id AND fact_key = :fact_key
-                  AND valid_from <= :valid_at AND recorded_at <= :known_at
-                ORDER BY valid_from DESC, recorded_at DESC, id DESC
+                SELECT f.* FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
+                WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
+                  AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at
+                  AND NOT f.withdrawn AND (c.retracted_at IS NULL OR c.retracted_at > :known_at)
+                ORDER BY f.valid_from DESC, f.recorded_at DESC, f.id DESC
                 LIMIT 1
             """),
-            {"projection_id": projection_id, "scenario_id": scenario_id, "fact_key": fact_key, "valid_at": valid_at, "known_at": known_at},
+            params,
         ).mappings().one_or_none()
         projection = conn.execute(
             text("SELECT config_version FROM projections WHERE id = :projection_id"),
             {"projection_id": projection_id},
         ).first()
-        evidence = _visible_evidence(conn, scenario_id, fact_key, valid_at, known_at)
+        evidence = _visible_evidence(conn, params)
     if projection is None:
         raise HTTPException(404, "projection not found")
     return {
@@ -402,7 +461,7 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
         "scenario_id": scenario_id,
         "projection_id": projection_id,
         "config_version": projection[0],
-        "fact": None if row is None or row["withdrawn"] else {
+        "fact": None if row is None else {
             "value": loads(row["value_json"]),
             "subject_id": row["subject_id"],
             "property": row["property_name"],
@@ -429,45 +488,19 @@ def get_claim(engine: Engine, claim_id: str) -> dict[str, Any]:
 def retract_claim(engine: Engine, claim_id: str, reason: str | None) -> dict[str, Any]:
     at = utc_now()
     with engine.begin() as conn:
-        row = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one_or_none()
-        if row is None:
-            raise HTTPException(404, "claim not found")
-        if row["retracted_at"] is not None:
-            return {"claim": _claim_response(row), "already_retracted": True}
-        conn.execute(
-            text("UPDATE claims SET retracted_at = :at, retraction_reason = :reason WHERE id = :id"),
+        updated = conn.execute(
+            text("""
+                UPDATE claims SET retracted_at = :at, retraction_reason = :reason
+                WHERE id = :id AND retracted_at IS NULL
+                RETURNING *
+            """),
             {"at": at, "reason": reason, "id": claim_id},
-        )
-        if row["resolved_subject_id"] is not None:
-            key = f"{row['resolved_subject_id']}.{row['property_name']}"
-            replacement = conn.execute(
-                text("""
-                    SELECT * FROM claims
-                    WHERE scenario_id = :scenario_id AND projection_id = :projection_id
-                      AND resolved_subject_id = :subject_id AND property_name = :property_name
-                      AND retracted_at IS NULL AND recorded_at <= :at
-                    ORDER BY observed_at DESC, recorded_at DESC, id DESC LIMIT 1
-                """),
-                {"scenario_id": row["scenario_id"], "projection_id": row["projection_id"], "subject_id": row["resolved_subject_id"], "property_name": row["property_name"], "at": at},
-            ).mappings().one_or_none()
-            conn.execute(
-                text("""
-                    INSERT INTO fact_versions
-                      (projection_id, scenario_id, fact_key, subject_id, property_name, value_json,
-                       valid_from, recorded_at, withdrawn, claim_id, label)
-                    VALUES (:projection_id, :scenario_id, :fact_key, :subject_id, :property_name, :value_json,
-                            :valid_from, :recorded_at, :withdrawn, :claim_id, :label)
-                """),
-                {
-                    "projection_id": row["projection_id"], "scenario_id": row["scenario_id"], "fact_key": key,
-                    "subject_id": row["resolved_subject_id"], "property_name": row["property_name"],
-                    "value_json": dumps(loads(replacement["value_json"]) if replacement else None),
-                    "valid_from": replacement["observed_at"] if replacement else row["observed_at"],
-                    "recorded_at": at, "withdrawn": replacement is None,
-                    "claim_id": replacement["id"] if replacement else claim_id, "label": "reported" if replacement else "retracted",
-                },
-            )
-        updated = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one()
+        ).mappings().one_or_none()
+        if updated is None:
+            row = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one_or_none()
+            if row is None:
+                raise HTTPException(404, "claim not found")
+            return {"claim": _claim_response(row), "already_retracted": True}
     return {"claim": _claim_response(updated), "retracted": True}
 
 
@@ -475,13 +508,17 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     config_version = body.get("config_version")
     if not isinstance(config_version, str):
         raise HTTPException(422, "config_version is required")
-    _config(engine, config_version)
+    properties = _config(engine, config_version)["properties"]
     source_version = body.get("source_config_version", config_version)
     if not isinstance(source_version, str):
         raise HTTPException(422, "source_config_version must be a string")
     _config(engine, source_version)
+    scenario_id = body.get("scenario_id")
+    if scenario_id is not None and (not isinstance(scenario_id, str) or not scenario_id):
+        raise HTTPException(422, "scenario_id must be a non-empty string")
     projection_id = str(uuid.uuid4())
     created = utc_now()
+    rebuilt_claims = 0
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO projections(id, config_version, reason, created_at) VALUES (:id, :version, :reason, :created_at)"),
@@ -491,12 +528,15 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
             text("""
                 SELECT * FROM claims
                 WHERE config_version = :version AND retracted_at IS NULL AND resolved_subject_id IS NOT NULL
-                  AND (:scenario_id IS NULL OR scenario_id = :scenario_id)
+                  AND (CAST(:scenario_id AS VARCHAR) IS NULL OR scenario_id = :scenario_id)
                 ORDER BY recorded_at, observed_at, id
             """),
-            {"version": source_version, "scenario_id": body.get("scenario_id")},
-        ).mappings().all()
+            {"version": source_version, "scenario_id": scenario_id},
+        ).mappings()
         for claim in claims:
+            definition = properties.get(claim["property_name"])
+            if definition is None or not _claim_value_matches(definition, loads(claim["value_json"])):
+                continue
             conn.execute(
                 text("""
                     INSERT INTO fact_versions
@@ -513,11 +553,12 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                     "recorded_at": claim["recorded_at"], "withdrawn": False, "claim_id": claim["id"], "label": "reported",
                 },
             )
+            rebuilt_claims += 1
     return {
         "projection_id": projection_id,
         "config_version": config_version,
         "source_config_version": source_version,
-        "rebuilt_claims": len(claims),
+        "rebuilt_claims": rebuilt_claims,
     }
 
 
