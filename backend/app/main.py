@@ -23,8 +23,9 @@ from .claims import (
     retract_claim,
     submit_claim,
 )
+from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0002_generic_claims_backend"
+EXPECTED_MIGRATION_REVISION = "0003_task_rules"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
@@ -157,6 +158,30 @@ def fact_get(
 ) -> dict[str, Any]:
     valid, known = _read_times(valid_at, known_at)
     return read_fact(database(), fact_key, scenario_id, valid, known, projection_id)
+
+
+@app.get("/api/tasks")
+def task_query(
+    scenario_id: str,
+    projection_id: str,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+    due_by: str | None = None,
+) -> dict[str, Any]:
+    valid, known = _read_times(valid_at, known_at)
+    deadline_cutoff = parse_time(due_by, "due_by") if due_by is not None else None
+    return read_tasks(database(), projection_id, scenario_id, valid, known, deadline_cutoff)
+
+
+@app.post("/api/tasks/evaluate")
+def task_evaluate(
+    scenario_id: str,
+    projection_id: str,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+) -> dict[str, Any]:
+    valid, known = _read_times(valid_at, known_at)
+    return evaluate_projection_tasks(database(), projection_id, scenario_id, valid, known)
 
 
 @app.post("/api/rebuild")
