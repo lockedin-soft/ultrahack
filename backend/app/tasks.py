@@ -6,11 +6,15 @@ import json
 import math
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta
+from itertools import groupby
+from operator import itemgetter
 from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
+
+from .conflicts import Evidence, has_open_conflict
 
 
 def _settings(value: Any, path: str, required: set[str], optional: set[str] | frozenset[str] = frozenset()) -> dict:
@@ -76,9 +80,11 @@ def validate_task_rules(config: dict) -> None:
         prop = trigger["property"]
         if not _nonempty(prop) or prop not in config["properties"]:
             raise HTTPException(422, f"{path}.trigger.property must name a declared property")
-        condition = _settings(rule["condition"], f"{path}.condition", {"equals"})
+        condition = _settings(rule["condition"], f"{path}.condition", {"equals"}, {"requires_no_open_conflict"})
         if not _valid_literal(config["properties"][prop], condition["equals"]):
             raise HTTPException(422, f"{path}.condition.equals must be a scalar matching property {prop!r}")
+        if type(condition.get("requires_no_open_conflict", False)) is not bool:
+            raise HTTPException(422, f"{path}.condition.requires_no_open_conflict must be a boolean")
         action = _settings(
             rule["action"], f"{path}.action", {"kind", "title", "deadline_seconds"}, {"assignee_role"}
         )
@@ -92,16 +98,33 @@ def validate_task_rules(config: dict) -> None:
 
 
 _HISTORY = """
-    SELECT DISTINCT ON (f.subject_id, f.valid_from)
-           f.subject_id, f.valid_from, f.value_json, f.claim_id
+    SELECT f.subject_id, f.fact_key, f.valid_from, f.value_json,
+           c.id, c.corrects_claim_id, c.observed_at, c.recorded_at, c.retracted_at
     FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
     WHERE f.scenario_id = :scenario_id AND f.projection_id = :projection_id
       AND f.property_name = :property AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at
-      AND NOT f.withdrawn AND (c.retracted_at IS NULL OR c.retracted_at > :known_at)
+      AND NOT f.withdrawn
 """
 _HISTORY_ORDER = " ORDER BY f.subject_id, f.valid_from, f.recorded_at DESC, f.id DESC"
 _SCOPE_HISTORY = text(_HISTORY + _HISTORY_ORDER)
 _SUBJECT_HISTORY = text(_HISTORY + " AND f.subject_id = :subject_id" + _HISTORY_ORDER)
+
+
+def _history_winners(rows: Iterator[Mapping], known_at: datetime) -> Iterator[Mapping]:
+    # A correction cannot precede its target. Only corrections at this same
+    # observation time can change its winner; later ones start a new interval.
+    for (_, observed_at), group in groupby(rows, itemgetter("subject_id", "valid_from")):
+        first = next(group)
+        second = next(group, None)
+        if second is None:
+            if first["retracted_at"] is None or first["retracted_at"] > known_at:
+                yield first
+            continue
+        evidence = Evidence([first, second, *group])
+        for row in evidence.rows:
+            if evidence.active(row, observed_at, known_at):
+                yield row
+                break
 
 
 def _runs(rows: Iterator[Mapping], expected: Any, valid_at: datetime) -> Iterator[tuple[Mapping, datetime]]:
@@ -136,12 +159,15 @@ def materialize_tasks(
     valid_at: datetime, known_at: datetime, subject_id: str | None = None, property_name: str | None = None,
 ) -> int:
     scope = {"projection_id": projection_id, "scenario_id": scenario_id, "known_at": known_at}
+    open_conflicts: dict[str, bool] = {}
     created = 0
     for rule_id, rule in rules.items():
         trigger = rule["trigger"]
         prop = trigger["property"]
         if property_name is not None and prop != property_name:
             continue
+        condition = rule["condition"]
+        requires_clear = condition.get("requires_no_open_conflict", False)
         duration = timedelta(seconds=trigger["duration_seconds"]) if trigger["kind"] == "duration" else timedelta()
         action = rule["action"]
         deadline = timedelta(seconds=action["deadline_seconds"])
@@ -149,17 +175,25 @@ def materialize_tasks(
             _SCOPE_HISTORY if subject_id is None else _SUBJECT_HISTORY,
             {**scope, "property": prop, "valid_at": valid_at, "subject_id": subject_id},
         ).mappings()
-        for start, end in _runs(rows, rule["condition"]["equals"], valid_at):
+        for start, end in _runs(_history_winners(rows, known_at), condition["equals"], valid_at):
             started_at = start["valid_from"]
             if end - started_at < duration:
                 continue
+            if requires_clear:
+                fact_key = start["fact_key"]
+                if fact_key not in open_conflicts:
+                    open_conflicts[fact_key] = has_open_conflict(
+                        conn, {**scope, "fact_key": fact_key, "valid_at": valid_at},
+                    )
+                if open_conflicts[fact_key]:
+                    continue
             triggered_at = started_at + duration
             try:
                 due_at = triggered_at + deadline
             except OverflowError as exc:
                 raise HTTPException(422, f"task rule {rule_id!r} produces an out-of-range deadline") from exc
             created += conn.execute(_INSERT_TASK, {
-                **scope, "rule_id": rule_id, "subject_id": start["subject_id"], "claim_id": start["claim_id"],
+                **scope, "rule_id": rule_id, "subject_id": start["subject_id"], "claim_id": start["id"],
                 "title": action["title"], "assignee_role": action.get("assignee_role"), "started_at": started_at,
                 "triggered_at": triggered_at, "due_at": due_at, "id": str(uuid4()),
             }).rowcount
@@ -177,10 +211,18 @@ def evaluate_projection_tasks(
         """), {"projection_id": projection_id}).mappings().one_or_none()
         if projection is None:
             raise HTTPException(404, "projection not found")
-        created = materialize_tasks(
-            conn, json.loads(projection["document_json"]).get("task_rules", {}),
-            projection_id=projection_id, scenario_id=scenario_id, valid_at=valid_at, known_at=known_at,
-        )
+        rules = json.loads(projection["document_json"]).get("task_rules", {})
+        created = 0
+        if rules:
+            # Use the same lock as claim submission and conflict resolution.
+            scenario = conn.execute(
+                text("SELECT id FROM scenarios WHERE id = :id FOR NO KEY UPDATE"), {"id": scenario_id},
+            ).scalar_one_or_none()
+            if scenario is not None:
+                created = materialize_tasks(
+                    conn, rules, projection_id=projection_id, scenario_id=scenario_id,
+                    valid_at=valid_at, known_at=known_at,
+                )
     return {"projection_id": projection_id, "scenario_id": scenario_id, "created": created}
 
 

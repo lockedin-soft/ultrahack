@@ -141,6 +141,25 @@ def test_duration_respects_knowledge_cutoff_and_preserves_issued_tasks(client, m
     assert _query(client, projection, 76)["tasks"] == [issued]
 
 
+@pytest.mark.parametrize(("correction_at", "fires"), [(0, False), (59, False), (61, True)])
+def test_duration_uses_corrected_observation_timeline(client, correction_at, fires):
+    projection = _profile(client)
+    original = _claim(client, 0)
+    client.post("/api/claims", json={
+        "scenario_id": "one", "config_version": "rules-v1", "property": "status",
+        "subject_ref": "shared-item", "value": "stopped", "source_id": "test-source",
+        "observed_at": _time(correction_at), "recorded_at": _time(80), "corrects_claim_id": original["id"],
+    }).raise_for_status()
+    _evaluate(client, projection, 90)
+    tasks = _query(client, projection, 90)["tasks"]
+    if fires:
+        task, = tasks
+        assert task["claim_id"] == original["id"]
+        assert datetime.fromisoformat(task["triggered_at"]) == START + timedelta(seconds=60)
+    else:
+        assert tasks == []
+
+
 def test_rebuild_changes_rules_only_in_the_new_projection(client, monkeypatch):
     original = _profile(client, OCCURRENCE)
     first_evidence = _claim(client, 1)

@@ -13,7 +13,7 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import Engine, text
 
-from .conflicts import Evidence, conflict_candidates, policy_value, source_authority
+from .conflicts import Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, source_authority
 from .tasks import materialize_tasks, validate_task_rules
 
 
@@ -473,20 +473,6 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     return {"claim": _claim_response(row), "fact_key": f"{resolved_id}.{property_name}" if resolved_id else None}
 
 
-def _fact_evidence(conn: Any, params: dict[str, Any]) -> Evidence:
-    rows = conn.execute(
-        text("""
-            SELECT c.*, f.id AS fact_version_id, f.label AS fact_label
-            FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
-            WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
-              AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at AND NOT f.withdrawn
-            ORDER BY c.observed_at, c.recorded_at, c.id
-        """),
-        params,
-    ).mappings().all()
-    return Evidence(rows)
-
-
 def _persist_conflicts(
     conn: Any, config: dict, projection_id: str, scenario_id: str, fact_key: str, new_claim_id: str | None = None,
 ) -> None:
@@ -494,7 +480,7 @@ def _persist_conflicts(
         return
     scope = {"projection_id": projection_id, "scenario_id": scenario_id, "fact_key": fact_key}
     horizon = datetime.max.replace(tzinfo=UTC)
-    evidence = _fact_evidence(conn, {**scope, "valid_at": horizon, "known_at": horizon})
+    evidence = fact_evidence(conn, {**scope, "valid_at": horizon, "known_at": horizon})
     # Persist policy-compatible pairs independently of correction arrival.
     # Reads and operator writes qualify candidates against their opening clocks.
     pairs = [{**scope, **pair} for pair in conflict_candidates(evidence, config, projection_id, new_claim_id)]
@@ -553,7 +539,7 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
             "valid_at": valid_at, "known_at": known_at,
         }
         config = _projection_config(conn, projection_id)
-        evidence = _fact_evidence(conn, params)
+        evidence = fact_evidence(conn, params)
         conflicts = _read_conflicts(conn, params, evidence, config) if len(evidence.rows) >= 2 else []
     current = max(
         (row for row in evidence.rows if evidence.active(row, valid_at, known_at)),
@@ -583,21 +569,10 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
 
 
 def _read_conflicts(conn: Any, params: dict, evidence: Evidence, config: dict) -> list[dict]:
-    rows = conn.execute(
-        text("""
-            SELECT c.*, r.operator_id, r.reason, r.valid_at, r.recorded_at
-            FROM conflicts AS c LEFT JOIN conflict_resolutions AS r
-              ON r.id = c.id AND r.valid_at <= :valid_at AND r.recorded_at <= :known_at
-            WHERE c.projection_id = :projection_id AND c.scenario_id = :scenario_id AND c.fact_key = :fact_key
-              AND c.opened_at <= :valid_at AND c.opened_recorded_at <= :known_at
-            ORDER BY c.opened_at, c.opened_recorded_at, c.id
-        """),
-        params,
-    ).mappings()
     valid_at, known_at = params["valid_at"], params["known_at"]
     sides_by_id = {}
     conflicts = []
-    for row in rows:
+    for row in conflict_rows(conn, params):
         if not evidence.conflict_opened(row):
             continue
         ids = (row["first_id"], row["second_id"])
@@ -645,7 +620,7 @@ def resolve_conflict(engine: Engine, fact_key: str, conflict_id: str, body: dict
             """),
             params,
         ).mappings().one_or_none()
-        if found is None or not _fact_evidence(conn, params).conflict_opened(found):
+        if found is None or not fact_evidence(conn, params).conflict_opened(found):
             raise HTTPException(404, "conflict not found at the requested scope and time")
         decision = conn.execute(
             text("""
