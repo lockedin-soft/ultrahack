@@ -29,6 +29,7 @@ def source_authority(config: dict, report: dict) -> tuple[str | None, int | floa
 class Evidence:
     def __init__(self, rows: list):
         self.rows = rows
+        self.by_id = {row["id"]: row for row in rows}
         self.corrections = defaultdict(list)
         for row in rows:
             if row["corrects_claim_id"] is not None:
@@ -49,14 +50,23 @@ class Evidence:
             pending.extend(self.corrections.get(correction["id"], ()))
         return True
 
-def find_disagreements(evidence: Evidence, config: dict, projection_id: str, new_claim_id: str | None):
+    def conflict_opened(self, pair: Any) -> bool:
+        # A backdated correction can arrive after this pair was persisted.
+        # Evaluate both sides at the opening clocks, not at arrival or read time.
+        return all(
+            self.active(self.by_id[pair[key]], pair["opened_at"], pair["opened_recorded_at"])
+            for key in ("first_id", "second_id")
+        )
+
+
+def conflict_candidates(evidence: Evidence, config: dict, projection_id: str, new_claim_id: str | None):
     rows = evidence.rows
     if len(rows) < 2:
         return
     if new_claim_id is None:
         pairs = combinations(rows, 2)
     else:
-        new = next(row for row in rows if row["id"] == new_claim_id)
+        new = evidence.by_id[new_claim_id]
         pairs = ((row, new) for row in rows if row is not new)
     policies = {}
     for first, second in pairs:
@@ -85,9 +95,6 @@ def find_disagreements(evidence: Evidence, config: dict, projection_id: str, new
         if agree:
             continue
         record_time = max(first["recorded_at"], second["recorded_at"])
-        if not (evidence.active(first, field_time, record_time) and
-                evidence.active(second, field_time, record_time)):
-            continue
         first_id, second_id = sorted((first["id"], second["id"]))
         identifier = str(uuid5(NAMESPACE_URL, f"ultrahack:conflict:{projection_id}:{(first_id, second_id)!r}"))
         yield {

@@ -329,6 +329,46 @@ def test_correction_keeps_original_and_independent_disagreement(client: TestClie
     assert {c["status"] for c in after["conflicts"]} == {"open"}
 
 
+@pytest.mark.parametrize("peer_first", [False, True])
+@pytest.mark.parametrize(("field", "known", "original_opened"), [
+    (1, 1, False),  # Correction precedes the candidate opening on both clocks.
+    (2, 2, False),  # Correction is already visible at the exact opening cutoffs.
+    (1, 3, True),   # Observation is backdated but knowledge arrives after opening.
+    (3, 1, True),   # Knowledge is backdated but observation follows opening.
+])
+def test_backdated_correction_only_invalidates_pairs_that_never_opened(client, peer_first, field, known, original_opened):
+    projection = _load_profile(client)
+    original = _submit(client, "ready")
+
+    def submit_peer():
+        return _submit(client, "stopped", source="source-b", field=2, known=2)
+
+    def submit_correction():
+        return _submit(client, "stopped", field=field, known=known, corrects_claim_id=original["id"])
+
+    if peer_first:
+        peer = submit_peer()
+        [provisional] = _read(client, valid_at=_at(2), known_at=_at(2))["conflicts"]
+        correction = submit_correction()
+    else:
+        correction = submit_correction()
+        peer = submit_peer()
+
+    for cutoff in (2, 4):
+        state = _read(client, projection_id=projection, valid_at=_at(cutoff), known_at=_at(cutoff))
+        assert [{s["id"] for s in c["sides"]} for c in state["conflicts"]] == (
+            [{original["id"], peer["id"]}] if original_opened else []
+        )
+        assert all(c["status"] == "open" for c in state["conflicts"])
+    assert {row["id"] for row in state["evidence"]} == {original["id"], peer["id"], correction["id"]}
+    if peer_first and not original_opened:
+        url = f"/api/facts/shared-asset.status/conflicts/{provisional['id']}/resolve"
+        response = client.post(url, json={
+            "scenario_id": "one", "projection_id": projection, "operator_id": "op", "reason": "Stale view",
+        })
+        assert response.status_code == 404, response.text
+
+
 @pytest.mark.parametrize("mutation", [
     {"scenario_id": "two"}, {"source_id": "source-b"}, {"subject_ref": "another"},
     {"property": "metric", "value": 10}, {"observed_at": _at(0)}, {"recorded_at": _at(0)},

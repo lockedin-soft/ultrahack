@@ -13,7 +13,7 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import Engine, text
 
-from .conflicts import Evidence, find_disagreements, policy_value, source_authority
+from .conflicts import Evidence, conflict_candidates, policy_value, source_authority
 
 
 _EXECUTABLE = re.compile(
@@ -471,7 +471,9 @@ def _persist_conflicts(
     scope = {"projection_id": projection_id, "scenario_id": scenario_id, "fact_key": fact_key}
     horizon = datetime.max.replace(tzinfo=UTC)
     evidence = _fact_evidence(conn, {**scope, "valid_at": horizon, "known_at": horizon})
-    pairs = [{**scope, **pair} for pair in find_disagreements(evidence, config, projection_id, new_claim_id)]
+    # Persist policy-compatible pairs independently of correction arrival.
+    # Reads and operator writes qualify candidates against their opening clocks.
+    pairs = [{**scope, **pair} for pair in conflict_candidates(evidence, config, projection_id, new_claim_id)]
     if pairs:
         conn.execute(
             text("""
@@ -569,14 +571,15 @@ def _read_conflicts(conn: Any, params: dict, evidence: Evidence, config: dict) -
         params,
     ).mappings()
     valid_at, known_at = params["valid_at"], params["known_at"]
-    reports = {row["id"]: row for row in evidence.rows}
     sides_by_id = {}
     conflicts = []
     for row in rows:
+        if not evidence.conflict_opened(row):
+            continue
         ids = (row["first_id"], row["second_id"])
         for claim_id in ids:
             if claim_id not in sides_by_id:
-                claim = reports[claim_id]
+                claim = evidence.by_id[claim_id]
                 report = _claim_response(claim, known_at)
                 role, rank = source_authority(config, report)
                 sides_by_id[claim_id] = {
@@ -586,7 +589,7 @@ def _read_conflicts(conn: Any, params: dict, evidence: Evidence, config: dict) -
         sides = [sides_by_id[claim_id] for claim_id in ids]
         preferred = max(
             (side for side in sides if side["active"]),
-            key=lambda side: (side["authority_rank"], reports[side["id"]]["observed_at"], side["id"]),
+            key=lambda side: (side["authority_rank"], evidence.by_id[side["id"]]["observed_at"], side["id"]),
             default=None,
         )
         decision = _decision(row) if row["operator_id"] is not None else None
@@ -607,15 +610,18 @@ def resolve_conflict(engine: Engine, fact_key: str, conflict_id: str, body: dict
     params = {key: body[key] for key in fields}
     params.update(id=conflict_id, fact_key=fact_key, valid_at=valid_at, known_at=known_at)
     with engine.begin() as conn:
+        conn.execute(
+            text("SELECT id FROM scenarios WHERE id = :scenario_id FOR NO KEY UPDATE"), params,
+        )
         found = conn.execute(
             text("""
-                SELECT 1 FROM conflicts
+                SELECT first_id, second_id, opened_at, opened_recorded_at FROM conflicts
                 WHERE id = :id AND projection_id = :projection_id AND scenario_id = :scenario_id
                   AND fact_key = :fact_key AND opened_at <= :valid_at AND opened_recorded_at <= :known_at
             """),
             params,
-        ).scalar_one_or_none()
-        if found is None:
+        ).mappings().one_or_none()
+        if found is None or not _fact_evidence(conn, params).conflict_opened(found):
             raise HTTPException(404, "conflict not found at the requested scope and time")
         decision = conn.execute(
             text("""
