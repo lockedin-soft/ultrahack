@@ -14,8 +14,9 @@ properties:
   status: {datatype: enum, values: [ready, stopped]}
 policies:
   conflict_window_minutes: 15
-  freshness_minutes: {}
+  freshness_minutes: {status: 60}
   tolerances: {}
+  authority: {unmapped_rank: 0, role_ranks: {}, source_roles: {}}
 task_rules:
   inspect:
     trigger: {kind: duration, property: status, duration_seconds: 60}
