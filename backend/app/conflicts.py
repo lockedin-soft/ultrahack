@@ -7,6 +7,26 @@ from itertools import combinations
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from sqlalchemy import Connection, text
+
+
+_FACT_EVIDENCE = text("""
+    SELECT c.*, f.id AS fact_version_id, f.label AS fact_label
+    FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
+    WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
+      AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at AND NOT f.withdrawn
+    ORDER BY c.observed_at, c.recorded_at, c.id
+""")
+
+_CONFLICT_ROWS = text("""
+    SELECT c.*, r.operator_id, r.reason, r.valid_at, r.recorded_at
+    FROM conflicts AS c LEFT JOIN conflict_resolutions AS r
+      ON r.id = c.id AND r.valid_at <= :valid_at AND r.recorded_at <= :known_at
+    WHERE c.projection_id = :projection_id AND c.scenario_id = :scenario_id AND c.fact_key = :fact_key
+      AND c.opened_at <= :valid_at AND c.opened_recorded_at <= :known_at
+    ORDER BY c.opened_at, c.opened_recorded_at, c.id
+""")
+
 
 def policy_value(config: dict, prop: str, key: str) -> Any:
     policies = config["policies"]
@@ -57,6 +77,22 @@ class Evidence:
             self.active(self.by_id[pair[key]], pair["opened_at"], pair["opened_recorded_at"])
             for key in ("first_id", "second_id")
         )
+
+
+def fact_evidence(conn: Connection, params: dict) -> Evidence:
+    return Evidence(conn.execute(_FACT_EVIDENCE, params).mappings().all())
+
+
+def conflict_rows(conn: Connection, params: dict):
+    return conn.execute(_CONFLICT_ROWS, params).mappings()
+
+
+def has_open_conflict(conn: Connection, params: dict) -> bool:
+    undecided = (row for row in conflict_rows(conn, params) if row["operator_id"] is None)
+    if (first := next(undecided, None)) is None:
+        return False
+    evidence = fact_evidence(conn, params)
+    return evidence.conflict_opened(first) or any(evidence.conflict_opened(row) for row in undecided)
 
 
 def conflict_candidates(evidence: Evidence, config: dict, projection_id: str, new_claim_id: str | None):

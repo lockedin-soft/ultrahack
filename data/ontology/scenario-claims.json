@@ -1,0 +1,87 @@
+[
+  {
+    "config_version": "grid-v1",
+    "scenario_id": "SYN-2027-S1",
+    "subject_ref": "station:328",
+    "property": "incident_event",
+    "value": "icing",
+    "source_id": "koenraad.verbist@elia.example",
+    "observed_at": "2027-01-19T15:36:00Z",
+    "recorded_at": "2027-01-19T15:37:00Z",
+    "provenance": {
+      "file": "data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml",
+      "impact": "Ice prevented operation of the disconnectors at Bastogne 220 kV."
+    }
+  },
+  {
+    "config_version": "grid-v1",
+    "scenario_id": "SYN-2027-S1",
+    "subject_ref": "station:328",
+    "property": "operating_status",
+    "value": "restricted",
+    "source_id": "koenraad.verbist@elia.example",
+    "observed_at": "2027-01-19T15:36:00Z",
+    "recorded_at": "2027-01-19T15:37:00Z",
+    "provenance": {
+      "file": "data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml"
+    }
+  },
+  {
+    "config_version": "grid-v1",
+    "scenario_id": "SYN-2027-S2",
+    "subject_ref": "station:1590",
+    "property": "incident_event",
+    "value": "transformer_fire",
+    "source_id": "michiel.de.smet@elia.example",
+    "observed_at": "2027-02-11T06:42:00Z",
+    "recorded_at": "2027-02-11T06:47:00Z",
+    "provenance": {
+      "file": "data/1_dataset_for_teams/SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+      "message_id": "180232842000001",
+      "impact": "The transformer fire was reported with loss of all 380 kV bays at Pepingen and a wider outage."
+    }
+  },
+  {
+    "config_version": "grid-v1",
+    "scenario_id": "SYN-2027-S2",
+    "subject_ref": "station:1590",
+    "property": "operating_status",
+    "value": "out_of_service",
+    "source_id": "michiel.de.smet@elia.example",
+    "observed_at": "2027-02-11T06:42:00Z",
+    "recorded_at": "2027-02-11T06:47:00Z",
+    "provenance": {
+      "file": "data/1_dataset_for_teams/SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+      "message_id": "180232842000001"
+    }
+  },
+  {
+    "config_version": "grid-v1",
+    "scenario_id": "SYN-2027-S3",
+    "subject_ref": "station:190",
+    "property": "incident_event",
+    "value": "service_interruption",
+    "source_id": "kristof.aerts@elia.example",
+    "observed_at": "2027-02-25T09:53:00Z",
+    "recorded_at": "2027-02-25T09:54:00Z",
+    "provenance": {
+      "file": "data/1_dataset_for_teams/SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+      "message_id": "180354918000012",
+      "impact": "Loss of supply at Zwijndrecht-Kanaal affected Scheldechem and approximately 6,000 Fluvius customers."
+    }
+  },
+  {
+    "config_version": "grid-v1",
+    "scenario_id": "SYN-2027-S3",
+    "subject_ref": "station:190",
+    "property": "operating_status",
+    "value": "out_of_service",
+    "source_id": "kristof.aerts@elia.example",
+    "observed_at": "2027-02-25T09:53:00Z",
+    "recorded_at": "2027-02-25T09:54:00Z",
+    "provenance": {
+      "file": "data/1_dataset_for_teams/SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+      "message_id": "180354918000012"
+    }
+  }
+]

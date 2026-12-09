@@ -2,8 +2,7 @@
 
 Crisis response intelligence workspace with a standalone backend and
 infrastructure foundation. The backend and frontend ship together in one
-container image; no authentication, business schema, seed data, or external
-integrations are included.
+container image; authentication and live external integrations are not included.
 
 ## Local development
 
@@ -94,6 +93,47 @@ an asset.
 Older stored profiles without conflict policy remain readable and unchanged;
 rebuild under a new profile to evaluate their evidence for disagreements.
 
+### Synthetic grid profile and replay
+
+From the repository root, with the local Python setup above and `DATABASE_URL`
+pointing at an Ultrahack database:
+
+```sh
+alembic upgrade head
+python -m backend.grid_dataset
+```
+
+The loader registers `data/ontology/grid-v1.yaml` and imports the supplied
+station, circuit and crisis-contact CSVs under `data/1_dataset_for_teams/`.
+It prints the configuration version, projection ID and reference count. Run
+once per configuration version. To load a revised profile, pass
+`--profile path/to/profile.yaml` with a new `version`. No tables or existing
+records are cleared. The grid and rosters are synthetic.
+
+Use the stable station and branch IDs (`station:<geo_node_id>`,
+`circuit:<branch_uid>`) or exact, unique aliases from the supplied data.
+For example, `Bastogne 220 kV` identifies one node; `Bastogne` is ambiguous
+between voltage levels and is retained as evidence without changing either
+node. Contacts can be referenced by email or unique name; use the roster
+email as the normalized `source_id`. The profile's authority and timing
+values are exercise settings, not operating standards. It creates no tasks
+unless a separate version explicitly declares rules.
+
+With the backend running, submit the manually prepared normalized event and
+status claims for winter icing, the substation fire and the service
+interruption during the cyber/sabotage exercise:
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/claims \
+  -H 'content-type: application/json' \
+  --data-binary @data/ontology/scenario-claims.json
+curl -fsS 'http://127.0.0.1:8080/api/facts/station:328.incident_event?scenario_id=SYN-2027-S1&valid_at=2027-03-01T00:00:00Z&known_at=2027-03-01T00:00:00Z'
+```
+
+Each claim retains its source, exercise document reference and both clocks.
+Use the returned `projection_id` to pin fact and task reads when comparing
+results across builds. The loader does not parse the scenario documents.
+
 ### Declarative tasks
 
 Add `task_rules` to a versioned profile to generate tasks from the projected
@@ -117,6 +157,13 @@ is the trigger time plus the required `deadline_seconds`. Both offsets take
 non-negative integer seconds. `assignee_role` is optional and must reference
 a declared role; no messages are sent.
 
+Set `condition.requires_no_open_conflict: true` to block new tasks while the
+trigger property has an open conflict for that subject, scenario and
+projection at the evaluation's two cutoffs. The default does not gate on
+conflicts. After the operator resolves all visible conflicts for that fact,
+evaluate again. This does not reset the trigger/deadline or revoke a task
+already issued.
+
 Claim submission evaluates rules for the affected subject and property.
 `POST /api/tasks/evaluate?scenario_id=…&projection_id=…&valid_at=…&known_at=…`
 evaluates a scenario at supplied clocks without needing a new claim (for example
@@ -136,10 +183,21 @@ Run the focused checks against PostgreSQL as a role that can create schemas:
 ```sh
 python -m pip install -r requirements.txt pytest httpx
 DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack \
-  python -m pytest -q tests/test_claims_backend.py tests/test_task_rules.py
+  python -m pytest -q tests/test_grid_dataset.py tests/test_claims_backend.py tests/test_task_rules.py
 ```
 
 The tests migrate an isolated schema per case and drop only that schema.
+
+| Acceptance area | Focused evidence |
+|---|---|
+| Schema readiness, standalone loading, three exercises, attributable events/status, reference resolution and shared identities | `test_supplied_references_and_three_scenario_replay` |
+| Observation/knowledge history, late evidence, retraction, conflict window, freshness and tolerance boundaries | `test_dataset_policy_boundaries_and_bitemporal_retraction` |
+| Equal/higher authority, source correction, operator resolution, task isolation, history and explicit rebuild | `test_operator_gates_exercise_task_and_rebuild_preserves_history` |
+| Missing, invalid, unsupported and executable YAML; invalid conflict gate | `test_claims_backend.py`, `test_task_rules.py`, `test_conflict_gate_rejects_nonboolean_condition` |
+
+Dataset vocabulary, roles, aliases and thresholds live in `data/ontology/`
+and the supplied CSVs. The data importer is separate from the generic
+claims, conflicts and task engines in `backend/app/`.
 
 ## Container build and smoke check
 
