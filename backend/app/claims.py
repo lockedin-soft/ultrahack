@@ -13,12 +13,14 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import Engine, text
 
+from .tasks import materialize_tasks, validate_task_rules
+
 
 _EXECUTABLE = re.compile(
     r"(?:!!python|__import__|\bimport\b|\bexec\b|\beval\b|\blambda\b|javascript:|<script)",
     re.IGNORECASE,
 )
-_ALLOWED_CONFIG_KEYS = {"version", "things", "properties", "policies", "roles", "relations"}
+_ALLOWED_CONFIG_KEYS = {"version", "things", "properties", "policies", "roles", "relations", "task_rules"}
 _REQUIRED_CONFIG_KEYS = {"version", "things", "properties", "policies"}
 _REQUIRED_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerances"}
 _ALLOWED_POLICY_KEYS = _REQUIRED_POLICY_KEYS | {"property_overrides"}
@@ -99,13 +101,30 @@ def _validate_policies(policies: dict[str, Any], properties: dict[str, Any]) -> 
                 _policy_number(override, f"{field}.{setting}")
 
 
+class _DeclarativeLoader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.AliasEvent):
+            raise yaml.YAMLError("YAML aliases are unsupported")
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            raise yaml.YAMLError("YAML mapping tag requires a mapping")
+        if any(key.tag == "tag:yaml.org,2002:merge" for key, _ in node.value):
+            raise yaml.YAMLError("YAML merge keys are unsupported")
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise yaml.YAMLError("duplicate YAML mapping key")
+        return mapping
+
+
 def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
     if not isinstance(yaml_text, str) or not yaml_text.strip():
         raise HTTPException(422, "yaml must be a non-empty declarative YAML document")
     if _EXECUTABLE.search(yaml_text):
         raise HTTPException(422, "executable YAML constructs are not allowed")
     try:
-        document = _mapping(yaml.safe_load(yaml_text), "configuration")
+        document = _mapping(yaml.load(yaml_text, Loader=_DeclarativeLoader), "configuration")
     except yaml.YAMLError as exc:
         raise HTTPException(422, f"invalid YAML: {exc}") from exc
     missing = _REQUIRED_CONFIG_KEYS - set(document)
@@ -137,6 +156,7 @@ def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
     for string in _walk_strings(document):
         if _EXECUTABLE.search(string):
             raise HTTPException(422, "executable YAML constructs are not allowed")
+    validate_task_rules(document)
     return document["version"], document
 
 
@@ -390,6 +410,11 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                     "label": "reported",
                 },
             )
+            if rules := config.get("task_rules"):
+                materialize_tasks(
+                    conn, rules, projection_id=projection_id, scenario_id=scenario_id,
+                    valid_at=observed_at, known_at=recorded_at, subject_id=resolved_id, property_name=property_name,
+                )
         row = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one()
     return {"claim": _claim_response(row), "fact_key": f"{resolved_id}.{property_name}" if resolved_id else None}
 
@@ -508,7 +533,9 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     config_version = body.get("config_version")
     if not isinstance(config_version, str):
         raise HTTPException(422, "config_version is required")
-    properties = _config(engine, config_version)["properties"]
+    config = _config(engine, config_version)
+    properties = config["properties"]
+    rules = config.get("task_rules", {})
     source_version = body.get("source_config_version", config_version)
     if not isinstance(source_version, str):
         raise HTTPException(422, "source_config_version must be a string")
@@ -519,6 +546,7 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
     projection_id = str(uuid.uuid4())
     created = utc_now()
     rebuilt_claims = 0
+    task_scenarios: set[str] = set()
     with engine.begin() as conn:
         conn.execute(
             text("INSERT INTO projections(id, config_version, reason, created_at) VALUES (:id, :version, :reason, :created_at)"),
@@ -554,6 +582,13 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                 },
             )
             rebuilt_claims += 1
+            if rules:
+                task_scenarios.add(claim["scenario_id"])
+        for task_scenario in task_scenarios:
+            materialize_tasks(
+                conn, rules, projection_id=projection_id, scenario_id=task_scenario,
+                valid_at=created, known_at=created,
+            )
     return {
         "projection_id": projection_id,
         "config_version": config_version,

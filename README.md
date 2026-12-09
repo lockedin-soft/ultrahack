@@ -69,12 +69,49 @@ to inspect the rebuild, including an empty result, or the original ID to
 inspect the old projection. Ambiguous and unmatched references never update
 an asset.
 
+### Declarative tasks
+
+Add `task_rules` to a versioned profile to generate tasks from the projected
+timeline of a resolved subject property. For example:
+
+```yaml
+roles:
+  reviewer: {}
+task_rules:
+  inspect:
+    trigger: {kind: duration, property: status, duration_seconds: 60}
+    condition: {equals: ready}
+    action: {kind: create_task, title: Inspect item, deadline_seconds: 120, assignee_role: reviewer}
+```
+
+`occurrence` fires at the start of a matching run and does not take
+`duration_seconds`. `duration` fires when a matching run reaches its required
+duration, including exactly at the boundary. Repeated matching reports do not
+restart a run. `equals` is a typed scalar for the trigger property. The deadline
+is the trigger time plus the required `deadline_seconds`. Both offsets take
+non-negative integer seconds. `assignee_role` is optional and must reference
+a declared role; no messages are sent.
+
+Claim submission evaluates rules for the affected subject and property.
+`POST /api/tasks/evaluate?scenario_id=…&projection_id=…&valid_at=…&known_at=…`
+evaluates a scenario at supplied clocks without needing a new claim (for example
+when a duration elapses). `GET /api/tasks` uses the same query parameters and
+never creates tasks. Add `due_by` for an inclusive deadline cutoff.
+Omitted clocks use the same rules as fact reads.
+
+Tasks are issued once per matching run, rule, scenario and projection. Each
+task cites the claim that started the run and retains its trigger, knowledge
+and deadline timestamps. Retraction can prevent a new task from being issued
+but does not erase tasks already issued. A rebuild evaluates the new profile
+against its own replayed facts; read either projection explicitly to compare
+results without changing old tasks.
+
 Run the focused checks against PostgreSQL as a role that can create schemas:
 
 ```sh
 python -m pip install -r requirements.txt pytest httpx
 DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack \
-  python -m pytest -q tests/test_claims_backend.py
+  python -m pytest -q tests/test_claims_backend.py tests/test_task_rules.py
 ```
 
 The tests migrate an isolated schema per case and drop only that schema.
