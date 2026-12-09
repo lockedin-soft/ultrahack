@@ -1,0 +1,13 @@
+image:
+  repository: postgres
+  tag: 16-alpine
+
+postgres:
+  database: ultrahack
+  user: ultrahack
+  secretName: ""
+
+storage:
+  # null omits storageClassName; "" selects a classless volume.
+  className: null
+  size: 5Gi

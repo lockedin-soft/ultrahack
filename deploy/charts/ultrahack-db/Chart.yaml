@@ -1,0 +1,5 @@
+apiVersion: v2
+name: ultrahack-db
+description: Dedicated PostgreSQL for Ultrahack, managed separately from the app
+type: application
+version: 0.1.0

@@ -1,0 +1,14 @@
+image:
+  repository: ""
+  tag: ""
+  pullSecret: ""
+
+database:
+  secretName: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tlsSecretName: ""

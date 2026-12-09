@@ -53,6 +53,11 @@ The smoke check applies the empty infrastructure-only Alembic baseline, starts
 the image, and verifies `/`, `/healthz`, and `/readyz`. It uses only local
 container credentials and removes its containers and network on exit.
 
+## Kubernetes deployment
+
+See the [deployment runbook](deploy/README.md) for the application and
+PostgreSQL Helm releases, the local render check, and operator bootstrap.
+
 ## Frontend
 
 `web/` contains the React and TypeScript application, Vite configuration,

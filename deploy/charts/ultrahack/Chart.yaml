@@ -1,0 +1,5 @@
+apiVersion: v2
+name: ultrahack
+description: Combined Ultrahack web application and migration job
+type: application
+version: 0.1.0

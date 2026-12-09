@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ultrahack.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ultrahack.selector" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with (include "ultrahack.imagePullSecrets" .) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: app
+          {{- include "ultrahack.container" . | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
