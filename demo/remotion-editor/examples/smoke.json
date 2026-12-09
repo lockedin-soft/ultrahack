@@ -1,0 +1,16 @@
+{
+  "mode": "smoke",
+  "title": "Browser capture → local edit",
+  "footageLabel": "Isolated synthetic browser test · SAME TAKE REPEATED FOR TEMPLATE CHECKS",
+  "chapterTitles": {"collect": "Collect", "understand": "Understand", "approve": "Approve"},
+  "shots": [
+    {"chapter": "collect", "src": "media/recorder-smoke.mp4", "trimBefore": 0, "durationInFrames": 72, "callout": "Real browser capture · neutral recorder test, not ultrahack"},
+    {"chapter": "understand", "src": "media/recorder-smoke.mp4", "trimBefore": 0, "durationInFrames": 72, "zoom": {"from": 1, "to": 1.04}, "callout": "Same take repeated · restrained whole-frame zoom; no crop"},
+    {"chapter": "approve", "src": "media/recorder-smoke.mp4", "trimBefore": 0, "durationInFrames": 72, "callout": "Chapter template only · no product approval is demonstrated"}
+  ],
+  "captions": [
+    {"from": 0, "to": 72, "text": "SMOKE ONLY · Fresh synthetic browser context; no personal session."},
+    {"from": 72, "to": 144, "text": "The same short take repeats to verify editing, not product capabilities."},
+    {"from": 144, "to": 216, "text": "Not the final hackathon video. The live replay remains separate."}
+  ]
+}

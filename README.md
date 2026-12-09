@@ -66,3 +66,10 @@ resolves to `web/src/`.
 
 The initial workspace is an empty state without connected incident sources,
 authentication or outbound integrations.
+
+## Demo capture and editing
+
+`demo/` is the source of truth for the isolated desktop-web capture and local
+Remotion workflow. See [demo/README.md](demo/README.md) for installation,
+synthetic smoke capture, Studio preview, rendering and real-footage retakes.
+Its dependencies and generated media are separate from the product workspace.

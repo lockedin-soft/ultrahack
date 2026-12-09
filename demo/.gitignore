@@ -1,0 +1,6 @@
+.cache/
+.remotion/
+local/
+recordings/
+out/
+remotion-editor/public/media/

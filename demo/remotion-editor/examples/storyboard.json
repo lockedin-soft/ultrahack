@@ -1,0 +1,16 @@
+{
+  "mode": "demo",
+  "title": "One shared, sourced picture",
+  "footageLabel": "Synthetic demonstrator · capture only capabilities the real app can perform",
+  "chapterTitles": {"collect": "Collect", "understand": "Understand", "approve": "Approve"},
+  "shots": [
+    {"chapter": "collect", "src": "media/opening.mp4", "trimBefore": 0, "durationInFrames": 420, "callout": "Operator problem · real input before technology"},
+    {"chapter": "collect", "src": "media/reports.mp4", "trimBefore": 0, "durationInFrames": 390, "callout": "Inspect actual source messages and their times"},
+    {"chapter": "understand", "src": "media/conflict.mp4", "trimBefore": 0, "durationInFrames": 450, "zoom": {"from": 1, "to": 1.04}, "callout": "Hold both sources, timestamps and the actual coherence indicator"},
+    {"chapter": "understand", "src": "media/picture.mp4", "trimBefore": 0, "durationInFrames": 330, "callout": "Keep the same text/map picture and uncertainty visible"},
+    {"chapter": "approve", "src": "media/review.mp4", "trimBefore": 0, "durationInFrames": 390, "callout": "Show genuine human review; no invented confirmation"},
+    {"chapter": "approve", "src": "media/approval.mp4", "trimBefore": 0, "durationInFrames": 390, "callout": "Preserve the approval action and the resulting app wording"},
+    {"chapter": "approve", "src": "media/outcome.mp4", "trimBefore": 0, "durationInFrames": 180, "callout": "Synthetic demonstrator · mandatory live replay presented separately"}
+  ],
+  "captions": []
+}
