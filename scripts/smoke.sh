@@ -28,13 +28,13 @@ docker run --detach --name "$DB_CONTAINER" --network "$NETWORK" \
   postgres:16-alpine >/dev/null
 
 for _ in {1..30}; do
-  if docker exec "$DB_CONTAINER" pg_isready -U postgres -d ultrahack >/dev/null 2>&1; then
+  if docker exec "$DB_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d ultrahack >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
 
-docker exec "$DB_CONTAINER" pg_isready -U postgres -d ultrahack >/dev/null
+docker exec "$DB_CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d ultrahack >/dev/null
 docker run --rm --network "$NETWORK" \
   --env DATABASE_URL=postgresql+psycopg://postgres:postgres@${DB_CONTAINER}:5432/ultrahack \
   "$IMAGE" alembic upgrade head >/dev/null
