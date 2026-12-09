@@ -1,5 +1,6 @@
 image:
-  repository: ""
+  repository: ghcr.io/lockedin-soft/ultrahack
+  # Published charts default to their own version. Set a tag for a local chart.
   tag: ""
   pullSecret: ""
 

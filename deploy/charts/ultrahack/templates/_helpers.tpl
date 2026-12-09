@@ -11,7 +11,11 @@ imagePullSecrets:
 {{- end -}}
 
 {{- define "ultrahack.container" -}}
-image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" .Values.image.tag) | quote }}
+{{- $tag := .Values.image.tag -}}
+{{- if .Chart.AppVersion -}}
+{{- $tag = default .Chart.Version $tag -}}
+{{- end -}}
+image: {{ printf "%s:%s" (required "image.repository is required" .Values.image.repository) (required "image.tag is required" $tag) | quote }}
 env:
   - name: DATABASE_URL
     valueFrom:

@@ -1,0 +1,41 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ultrahack
+  namespace: argocd
+spec:
+  sourceRepos:
+    - ghcr.io/lockedin-soft/charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: ultrahack
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ultrahack
+  namespace: argocd
+spec:
+  project: ultrahack
+  source:
+    repoURL: ghcr.io/lockedin-soft/charts
+    chart: ultrahack
+    targetRevision: "0.x"
+    helm:
+      valuesObject:
+        image:
+          pullSecret: ultrahack-registry
+        database:
+          secretName: ultrahack-db
+        ingress:
+          enabled: true
+          className: public-ingress
+          host: ultrahack.example.invalid
+          tlsSecretName: ultrahack-tls
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ultrahack
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

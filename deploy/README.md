@@ -12,6 +12,20 @@ bash scripts/helm-smoke.sh
 
 This renders both charts with representative image, ingress, secret references and storage settings. It does not pull images, read secrets or access Kubernetes.
 
+## CI and release versions
+
+The `Ultrahack delivery` workflow runs `Validate` for pull requests to `main` and pushes to `main`. It builds the combined image once (including frontend typecheck and production build), then runs the disposable PostgreSQL smoke check and renders the packaged application chart and the database chart. Pull requests do not transfer or publish releases.
+
+On `main`, the workflow transfers the tested image and packaged chart to a separate publisher job. It pushes the image to `ghcr.io/lockedin-soft/ultrahack` first and the chart to `oci://ghcr.io/lockedin-soft/charts/ultrahack` last. The chart tag is what makes a release eligible for deployment: an image left behind by a failed chart push is not eligible. The image tag and chart version are both `0.<workflow run number>.<run attempt>`. The image's `org.opencontainers.image.revision` label and the chart's `appVersion` record the full source SHA. The application and migration job default to the image tag matching the chart version.
+
+Argo CD's Helm OCI support resolves `0.x` to the highest published matching version and auto-syncs when a new one appears. Run number sorts before attempt, so a late finish or rerun of an older run cannot displace a newer release. Each ref has one running workflow and a bounded queue. Do not rename or replace the workflow with a new run-number sequence, overwrite release tags with different artifacts, or publish other charts into this package. If retrying only a failed publish job, it reuses the validated release; after the seven-day transfer artifact expires, rerun all jobs. Keep deployed and rollback versions of both packages.
+
+### GitHub and GHCR setup (one time)
+
+1. Enable GitHub Actions and fork PR validation without sending write tokens or secrets to forks. Protect `main` against unreviewed changes and force pushes, and require `Validate` to pass.
+2. Before the first `main` run, create the `ultrahack-release` Actions environment. Under **Deployment branches and tags**, allow only the `main` **branch**, not tags or pull request refs. Do not require manual approval. Set the environment variable `ULTRAHACK_GHCR_USERNAME` and environment secret `ULTRAHACK_GHCR_TOKEN` there only. Use a dedicated machine account with a classic PAT scoped to `write:packages` (no `repo` or `delete:packages` scope); authorize it for org SSO if required. The account needs permission to create the two packages on first publish and write to them thereafter. Do not give it write access to other applications' packages.
+3. Use granular permissions on both Ultrahack GHCR packages. Do not inherit repository permissions or grant repository Actions tokens write access to either package; only the dedicated publisher should have routine write access. For private packages, grant a dedicated pull-only identity `read:packages` and access to the Ultrahack packages it pulls. Keep the chart reader and Kubernetes image credentials separate from the publisher. No workflow needs cluster credentials.
+
 ## Bootstrap order (operator)
 
 1. Select the target cluster explicitly and create the dedicated `ultrahack` namespace (or consistently substitute the approved namespace). Check that a suitable `ReadWriteOnce` volume can bind there. The database chart omits `storageClassName` by default; confirm a suitable default class exists or specify `storage.className`. Set `storage.className: ""` only for a matching classless PV. Set `storage.size` to the required capacity before first install. Check the provisioner's reclaim policy before deploying.
@@ -19,7 +33,7 @@ This renders both charts with representative image, ingress, secret references a
 3. For a private app repository, provision a dedicated `kubernetes.io/dockerconfigjson` Secret with pull-only access to the Ultrahack image. Use only a registry config provisioned for this release. Set `image.pullSecret` to its name; both the application and migration Job use it. Omit the setting for a public image. Ensure nodes can pull the PostgreSQL image configured in the database chart.
 4. Install PostgreSQL and wait for readiness before deploying the application. In this example, the service name is `ultrahack-db` and the retained claim is `data-ultrahack-db-0`.
 5. Prepare a public ingress class/controller, its HTTPS endpoint and HTTPS-only routing (disable or redirect HTTP according to the controller). Point the chosen hostname's DNS at the controller and provision a valid certificate for that hostname as a TLS Secret in the same namespace. The chart references that Secret; it does not provision certificates or DNS. Supply controller-specific options through `ingress.annotations` if needed. The foundation has no authentication; publish only synthetic demo data.
-6. Configure a standalone Argo CD Application for the app chart (preferred), **or** install the app chart with Helm. Never manage the same app resources through both. The first rollout needs an already-published, uniquely tagged app image from the Ultrahack registry repository. `image.repository` and `image.tag` are separate values so release delivery can update the tag automatically without operator approval or digest edits. Automatic release selection is not part of this package.
+6. Wait for the first successful `main` publication. Bootstrap the dedicated Argo CD project and Application as described below, **or** install the app chart with Helm. Never manage the same app resources through both.
 
 ### Namespace-local secret and database setup
 
@@ -46,42 +60,20 @@ helm upgrade --install ultrahack-db deploy/charts/ultrahack-db \
 
 ### Application release
 
-Example Argo CD Application. Replace the illustrative project, image and ingress settings. Use an Argo CD project that permits this source and destination; set the metadata namespace to the Argo CD control namespace. The example uses the Argo CD cluster and an existing destination namespace. It tracks **only** the application chart and does not create or own the namespace. Sync the entire Application, not selected resources; selective sync skips hooks.
+Use Argo CD with Helm OCI repository support and automated sync. Register `ghcr.io/lockedin-soft/charts` as a Helm repository with **Enable OCI** (type `helm`, not `oci`; no `oci://` prefix in Argo CD). For a private chart, configure the pull-only username and token in the Argo CD repository settings or materialize a repository Secret with `type: helm`, `enableOCI: "true"`, `url: ghcr.io/lockedin-soft/charts`, `username`, and `password` from the operator's secret store. Do not put credentials in the Application.
 
-```yaml
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: ultrahack
-  namespace: argocd
-spec:
-  project: ultrahack
-  source:
-    repoURL: https://github.com/lockedin-soft/ultrahack.git
-    targetRevision: main
-    path: deploy/charts/ultrahack
-    helm:
-      valuesObject:
-        image:
-          repository: registry.example.invalid/ultrahack
-          tag: release-123
-          pullSecret: ultrahack-registry
-        database:
-          secretName: ultrahack-db
-        ingress:
-          enabled: true
-          className: public-ingress
-          host: ultrahack.example.invalid
-          tlsSecretName: ultrahack-tls
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: ultrahack
-```
-
-With Helm instead, use the same `valuesObject` contents in `app-values.yaml`:
+In an operator copy of `deploy/argocd/ultrahack.yaml`, set the Argo CD control namespace and ingress host, class, and TLS Secret for the cluster. Adjust the image pull Secret and database Secret names if needed. Do not override `image.repository` or `image.tag` when using GHCR releases. Apply the manifest once after the database is ready:
 
 ```sh
-helm upgrade --install ultrahack deploy/charts/ultrahack \
+kubectl apply -f ultrahack-argocd.yaml
+```
+
+The Application targets the existing `ultrahack` namespace; it does not manage the namespace, database, or operator Secrets. Argo CD polls the chart repository; allow the installation's normal reconciliation interval for a new version to appear. Sync the entire Application, not individual resources; selective sync skips hooks.
+
+For a manual Helm install instead, put the same `valuesObject` contents in `app-values.yaml`, authenticate to GHCR if needed, and select an exact published version:
+
+```sh
+helm upgrade --install ultrahack oci://ghcr.io/lockedin-soft/charts/ultrahack --version "$RELEASE_VERSION" \
   --namespace ultrahack --values app-values.yaml --wait
 ```
 
@@ -89,6 +81,6 @@ Argo CD `PreSync` and Helm pre-install/pre-upgrade hooks run `alembic upgrade he
 
 ## Rollback and retention
 
-- Roll back the app only to a release that supports the **current database schema**. With Argo CD, restore the compatible app revision and values in the source of truth and run a full sync. With Helm, run `helm rollback ultrahack <revision> --namespace ultrahack --wait`. An app rollback does not downgrade Alembic or undo a migration, including one that completed before a later rollout failure. If revisions are incompatible, fix forward or make a separate database recovery plan. Downtime is acceptable.
+- Roll back the app only to a release that supports the **current database schema**. In the operator's source of truth for the Argo CD Application, change `spec.source.targetRevision` from `0.x` to the exact previous chart version (for example `0.41.1`) and apply it. Argo CD syncs that version using its matching image. Leave the exact version pinned until ready to resume automatic selection; then restore `0.x` and apply it. With Helm, run `helm rollback ultrahack <revision> --namespace ultrahack --wait`. An app rollback does not downgrade Alembic or undo a migration, including one that completed before a later rollout failure. If revisions are incompatible, fix forward or make a separate database recovery plan. Downtime is acceptable.
 - Upgrading, rolling back or removing the application does not touch the database release or its storage. The database StatefulSet retains `data-ultrahack-db-0` after database release removal; keep the namespace and PVC intact. Reusing the same database release name and namespace reattaches that claim. Do not change the PostgreSQL major version against existing data without a database upgrade plan.
 - **No HA or automated backups.** A retained PVC persists across restarts and release changes, not volume loss or corruption. Deleting the namespace or PVC can delete the data; what happens to the backing volume also depends on the PV reclaim policy.

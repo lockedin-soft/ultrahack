@@ -55,8 +55,8 @@ container credentials and removes its containers and network on exit.
 
 ## Kubernetes deployment
 
-See the [deployment runbook](deploy/README.md) for the application and
-PostgreSQL Helm releases, the local render check, and operator bootstrap.
+See the [deployment runbook](deploy/README.md) for pull request validation,
+GHCR releases, and automatic deployment through Argo CD.
 
 ## Frontend
 

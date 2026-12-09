@@ -1,0 +1,97 @@
+name: Ultrahack delivery
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ultrahack-delivery-${{ github.ref }}
+  queue: max
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+
+      - name: Build combined image
+        id: build
+        run: |
+          version="0.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "ghcr.io/lockedin-soft/ultrahack:$version" .
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test image and render Helm charts
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          image="ghcr.io/lockedin-soft/ultrahack:$VERSION"
+          bash scripts/smoke.sh "$image"
+          helm package deploy/charts/ultrahack --version "$VERSION" --app-version "$GITHUB_SHA" \
+            --destination "$RUNNER_TEMP/ultrahack-release"
+          bash scripts/helm-smoke.sh "$RUNNER_TEMP/ultrahack-release/ultrahack-$VERSION.tgz" "$image"
+
+      - name: Save tested release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -o pipefail
+          docker image save "ghcr.io/lockedin-soft/ultrahack:$VERSION" \
+            | gzip -1 > "$RUNNER_TEMP/ultrahack-release/image.tar.gz"
+      - name: Transfer tested release to publish job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ultrahack-${{ steps.build.outputs.version }}
+          path: ${{ runner.temp }}/ultrahack-release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish to GHCR
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ultrahack-release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ultrahack-${{ needs.validate.outputs.version }}
+          path: ${{ runner.temp }}/ultrahack-release/
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+      - name: Publish image, then chart
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          GHCR_USERNAME: ${{ vars.ULTRAHACK_GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ secrets.ULTRAHACK_GHCR_TOKEN }}
+        run: |
+          : "${GHCR_USERNAME:?Configure the Ultrahack GHCR publisher account}"
+          : "${GHCR_TOKEN:?Configure the Ultrahack GHCR publisher token}"
+          cd "$RUNNER_TEMP/ultrahack-release"
+          docker image load --input image.tar.gz
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+          docker push "ghcr.io/lockedin-soft/ultrahack:$VERSION"
+          # The chart tag is the release marker. Never publish it before its image.
+          helm push "ultrahack-$VERSION.tgz" oci://ghcr.io/lockedin-soft/charts
