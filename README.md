@@ -40,8 +40,9 @@ Reset the local database with `docker compose down -v`.
 
 ## Container build and smoke check
 
-Build the image once, then run the deterministic disposable-PostgreSQL smoke
-check:
+Build the image once; its frontend build stage runs the frontend typecheck and
+production build before the backend runtime image is assembled. Then run the
+deterministic disposable-PostgreSQL smoke check:
 
 ```sh
 docker build -t ultrahack:local .

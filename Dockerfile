@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 COPY web/package.json web/package.json
 RUN npm ci
 COPY web web
-RUN npm run build --workspace web
+RUN npm run typecheck --workspace web && npm run build --workspace web
 
 FROM python:3.12-slim AS runtime
 
