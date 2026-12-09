@@ -38,6 +38,47 @@ docker compose up app
 
 Reset the local database with `docker compose down -v`.
 
+## Generic claims backend
+
+The backend stores normalized claims and immutable fact projections in the
+Ultrahack database. Load a versioned declarative profile, then load shared
+references and submit scenario-scoped claims:
+
+```sh
+curl -X POST http://127.0.0.1:8080/api/configurations \
+  -H 'content-type: application/json' \
+  --data '{"yaml":"version: demo-v1\nthings: {}\nproperties:\n  status: {datatype: text}\npolicies:\n  conflict_window_minutes: 15\n  freshness_minutes: {}\n  tolerances: {}"}'
+curl -X POST http://127.0.0.1:8080/api/reference-records \
+  -H 'content-type: application/json' \
+  --data '{"config_version":"demo-v1","records":[{"id":"asset-1","reference":"asset-1","type":"asset"}]}'
+curl -X POST http://127.0.0.1:8080/api/claims \
+  -H 'content-type: application/json' \
+  --data '{"scenario_id":"scenario-a","config_version":"demo-v1","subject_ref":"asset-1","property":"status","value":"ready","source_id":"operator","observed_at":"2026-01-01T00:00:00Z"}'
+curl 'http://127.0.0.1:8080/api/facts/asset-1.status?scenario_id=scenario-a'
+```
+
+`/api/claims/{id}/retract` records a retraction without deleting evidence. Fact
+reads fall back to the latest surviving observation; historical reads before
+the retraction do not show it.
+
+Registering YAML does not switch existing default fact reads. An unpinned read
+uses the newest projection with evidence for the requested scenario at the
+knowledge cutoff. `/api/rebuild` creates a separate projection from resolved,
+non-retracted source claims compatible with the target profile. Pass its ID
+to inspect the rebuild, including an empty result, or the original ID to
+inspect the old projection. Ambiguous and unmatched references never update
+an asset.
+
+Run the focused checks against PostgreSQL as a role that can create schemas:
+
+```sh
+python -m pip install -r requirements.txt pytest httpx
+DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack \
+  python -m pytest -q tests/test_claims_backend.py
+```
+
+The tests migrate an isolated schema per case and drop only that schema.
+
 ## Container build and smoke check
 
 Build the image once; its frontend build stage runs the frontend typecheck and

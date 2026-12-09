@@ -1,0 +1,21 @@
+version: generic-test-v1
+things:
+  asset:
+    properties: [operational_state, temperature_c]
+  organisation:
+    properties: [name]
+properties:
+  operational_state:
+    datatype: enum
+    values: [normal, degraded, unavailable]
+  temperature_c:
+    datatype: number
+    unit: celsius
+  name:
+    datatype: text
+policies:
+  conflict_window_minutes: 15
+  freshness_minutes:
+    operational_state: 60
+  tolerances:
+    temperature_c: 0.5
