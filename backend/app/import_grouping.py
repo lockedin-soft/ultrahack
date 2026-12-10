@@ -8,10 +8,14 @@ from hashlib import sha256
 from fastapi import HTTPException
 from sqlalchemy import text
 
-POLICY_VERSION = "grouping-v2"
+POLICY_VERSION = "grouping-v3"
 OCCURRENCE_STATES = {"open", "active", "closed", "reopened"}
 _OPEN = {"open", "active", "reopened"}
 _WORK_TERMINAL = {"completed", "cancelled"}
+
+
+def evidence_only_source(record) -> bool:
+    return bool(record.channel == "eecomm" or record.metadata.get("draft") or record.metadata.get("snapshot"))
 
 
 def validate_grouping(config: dict) -> None:
@@ -60,7 +64,7 @@ _ORIGIN_RECORD = """
 """
 
 
-def _origin(conn, scope, record, result, relay):
+def _origin(conn, scope, record, result, relay, evidence_only):
     def decision(kind, reason, **evidence):
         return {"type": kind, "reason": reason, **evidence}
 
@@ -115,6 +119,8 @@ def _origin(conn, scope, record, result, relay):
 
     if relay or result["modality"] == "hearsay":
         return decision("unknown", "unresolved_relay"), True
+    if evidence_only:
+        return decision("unknown", "evidence_only_source"), False
     if declared == "independent":
         return decision("independent", "source_attested_report", metadata=hint), False
     if result["modality"] == "observed" and result["attribution"]["status"] == "resolved":
@@ -168,7 +174,7 @@ def _episodes(rows, event, work):
         yield identifier, anchor, states, next(iter(values)) if len(values) == 1 else None, bool(terminal), latest_assignments
 
 
-def _group(conn, scope, result, config, blocked):
+def _group(conn, scope, result, config, blocked, evidence_only):
     kind = result["kind"]
     work = kind == "work"
     name = result["name"]
@@ -187,6 +193,8 @@ def _group(conn, scope, result, config, blocked):
         return {"status": status, "reason": reason, "evidence": evidence, **details}
 
     def anchor(reason, **details):
+        if evidence_only:
+            return decision("unresolved", "evidence_only_source")
         cite = result["citation"]
         key = json.dumps([scope["record"], kind, name, cite["start"], cite["end"], reference], separators=(",", ":"))
         return decision("anchor", reason, group_id=sha256(key.encode()).hexdigest(), reference=reference,
@@ -242,10 +250,11 @@ def _group(conn, scope, result, config, blocked):
         return decision("unresolved", "ambiguous_reference" if reference else "ambiguous_inference", candidates=eligible)
     if eligible:
         match = eligible[0]
-        if not work and state == "reopened":
+        if not work and state == "reopened" and not evidence_only:
             return anchor("explicit_reopening", previous_episode=match)
         return decision("matched", "explicit_reference" if reference else "work_assignment" if work else "equipment_window",
-                        group_id=match["group_id"], reference=match["reference"], state=state, terminal=terminal,
+                        group_id=match["group_id"], reference=match["reference"],
+                        state=None if evidence_only else state, terminal=terminal and not evidence_only,
                         target=match)
     ineligible = [{"group_id": identifier, "anchor": _target(root)} for identifier, root, *_ in sorted(episodes)]
     if terminal or work and not opens_work:
@@ -263,11 +272,14 @@ def _group(conn, scope, result, config, blocked):
 def apply_grouping(conn, projection, record, result, config, relay):
     scope = {"dataset": record.dataset, "scenario": record.scenario, "record": record.id,
              "available": record.source_time if result["source_available_at"] else None, "projection": projection}
-    origin, blocked = _origin(conn, scope, record, result, relay)
+    evidence_only = evidence_only_source(record)
+    origin, blocked = _origin(conn, scope, record, result, relay, evidence_only)
     result["origin"] = {**origin, "policy_version": POLICY_VERSION}
     if blocked:
         result["projectable"] = False
     if result["kind"] in {"occurrence", "work"}:
-        result["grouping"] = {**_group(conn, scope, result, config, blocked), "policy_version": POLICY_VERSION}
+        result["grouping"] = {
+            **_group(conn, scope, result, config, blocked, evidence_only), "policy_version": POLICY_VERSION,
+        }
         if result["kind"] == "work" and result["grouping"]["status"] == "matched":
             result["work_target"] = result["grouping"]["target"]

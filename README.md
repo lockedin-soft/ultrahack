@@ -228,6 +228,8 @@ links only when the native message ID identifies a unique earlier record and
 the copied passage is cited. A generic forward marker and matching text
 leave the origin unknown. Copies, repeats and unresolved forwards retain
 their citations but do not project another observation or change a lifecycle.
+Evidence-only drafts and exports can link to eligible existing groups, but do
+not start an episode, change its lifecycle, or establish an independent report.
 
 Inspect `import_candidates.interpretation->'grouping'` and `->'origin'` for
 policy version, match reason, candidate/target evidence and lifecycle state.

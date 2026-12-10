@@ -987,6 +987,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
     client.post("/api/reference-records", json={"config_version": "grid-grouping-v1", "records": [
         {"id": "circuit:test", "type": "circuit", "aliases": ["220.142"]},
         {"id": "circuit:other", "type": "circuit", "aliases": ["220.143"]},
+        {"id": "contact:amelie@example.test", "type": "contact", "aliases": ["Amélie Masson"], "rosters": {S1: {}}},
     ]}).raise_for_status()
     sources = _DocumentImport(client, "grid-grouping-v1")
 
@@ -996,9 +997,28 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
 
     opened = report("opened", "00:00", "Line 220.142 failed; incident EQ-1 opened.",
                     occurrence_reference="EQ-1", occurrence_state="open")
-    boundary = report("boundary", "01:00", "Line 220.142 failure is active.", occurrence_state="active")
+    exported = sources.report("exported-closure", "2027-01-19T13:02:00Z",
+                              "Line 220.142 incident EQ-1 closed at 14:01.",
+                              metadata={"snapshot": True, "attribution": {"sender": "Amélie Masson"}},
+                              kind="occurrence", name="equipment_failure", subject="220.142",
+                              occurrence_reference="EQ-1", occurrence_state="closed",
+                              time_text="14:01", modality="observed")
+    assert exported["grouping"]["status"] == "matched"
+    assert exported["grouping"]["group_id"] == opened["group_id"]
+    assert exported["grouping"]["state"] is None and not exported["grouping"]["terminal"]
+    assert exported["attribution"]["status"] == "resolved" and exported["origin"]["type"] == "unknown"
+    exported_header = report("overview-export", "00:03", "Status Open", subject=None, name="status_report",
+                             metadata={"snapshot": True}, occurrence_state="active")
+    assert exported_header["status"] == "unresolved" and exported_header["reason"] == "evidence_only_source"
+    assert "group_id" not in exported_header
+    observation = sources.report("boundary", "2027-01-19T13:01:00Z", "Line 220.142 failure is active.",
+                                 metadata={"attribution": {"sender": "Amélie Masson"}},
+                                 kind="occurrence", name="equipment_failure", subject="220.142",
+                                 occurrence_state="active", modality="observed")
+    assert observation["origin"]["type"] == "independent"
+    boundary = observation["grouping"]
     assert boundary["group_id"] == opened["group_id"]
-    assert boundary["reason"] == "equipment_window" and boundary["policy_version"] == "grouping-v2"
+    assert boundary["reason"] == "equipment_window" and boundary["policy_version"] == "grouping-v3"
     assert boundary["target"]["prior_state"] == "open"
     assert boundary["target"]["anchor"]["event_at"] == "2027-01-19T13:00:00Z"
     cross = report("across", "01:01", "Line 220.142 incident EQ-1 closed.", scenario=S2,
@@ -1037,7 +1057,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v10+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v10+grouping-v3/grouping-qa"}
     ]
 
 
@@ -1131,6 +1151,7 @@ def test_normalized_documents_keep_repeat_unknown_and_independent_reports(client
         "report_origin": {"type": "copy_of", "record_id": first, "evidence": "explicit attachment reference"},
     })
     copy = sources.add("explicit-copy", "2027-01-19T13:01:00Z", body, metadata={
+        "snapshot": True,
         "report_origin": {"type": "copy_of", "record_id": first, "evidence": "explicit attachment reference"},
     })
     conflict_body = "220.142 remains in service."
@@ -1149,7 +1170,7 @@ def test_normalized_documents_keep_repeat_unknown_and_independent_reports(client
         result, claim_id = sources.extract(identifier, fields["evidence"], **{k: v for k, v in fields.items() if k != "evidence"})
         origin = result["origin"]
         assert (origin["type"], origin["reason"], bool(claim_id)) == (expected_type, reason, projects)
-        assert origin["policy_version"] == "grouping-v2"
+        assert origin["policy_version"] == "grouping-v3"
         if identifier in (repeat, copy):
             assert origin["record_id"] == first and origin["locator"] == "page:2/paragraph:3"
     assert len(_query("SELECT id FROM import_records WHERE id = ANY(:ids)",

@@ -15,7 +15,7 @@ from sqlalchemy import Connection, text
 from ..import_dataset import LOCAL_ZONE
 
 from .claims import _claim_value_matches, iso, loads
-from .import_grouping import OCCURRENCE_STATES
+from .import_grouping import OCCURRENCE_STATES, evidence_only_source
 
 VERSION = "conversational-v10"
 DOCUMENT_VERSION = "document-v1"
@@ -216,10 +216,6 @@ def _event_date(phrase: str | None) -> str | None:
     return None
 
 
-def _evidence_only(record: Any) -> bool:
-    return bool(record.channel == "eecomm" or record.metadata.get("draft") or record.metadata.get("snapshot"))
-
-
 def messages(current: Any, context: list, config: dict, references: References) -> list[dict[str, str]]:
     def content(record):
         return {"record_id": record.id, "locator": record.locator, "body": record.body,
@@ -235,7 +231,7 @@ def messages(current: Any, context: list, config: dict, references: References) 
         if _monitoring_row(current):
             payload["time_policy_version"] = MONITORING_TIME_VERSION
         system += DOCUMENT_PROMPT
-    if _evidence_only(current):
+    if evidence_only_source(current):
         payload["evidence_only"] = True
         payload["properties"] = {}
         system += EVIDENCE_ONLY_PROMPT
@@ -367,7 +363,7 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
-                and not _evidence_only(record)
+                and not evidence_only_source(record)
                 and can_assert_fact and not relay and not qualifier
                 and (corrects is not None or not CORRECTION.search(line)))
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,
