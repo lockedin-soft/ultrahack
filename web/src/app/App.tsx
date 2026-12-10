@@ -30,7 +30,7 @@ const incidentFromHash = () => {
 const replaySpeeds = [15, 30, 120];
 const replayDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-export function App({ account }: { account: WorkspaceAccount }) {
+export function App({ account }: { account: WorkspaceAccount | null }) {
   const [screen, setScreenState] = useState(P.screens[0].id);
   const [incidentId, setIncidentId] = useState(incidentFromHash);
   useEffect(() => {
@@ -147,11 +147,13 @@ export function App({ account }: { account: WorkspaceAccount }) {
             <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setPlaying(false); setScreen('activity'); }} />
             <AssistantButton ref={assistantTrigger} label={P.assistant.label} controls={P.assistant.panelId} expanded={assistant.open}
               onToggle={assistant.toggle} />
-            <UserMenu name={account.name} triggerLabel={P.user.triggerLabel} menuLabel={P.user.menuLabel}
-              items={[{
-                id: 'sign-out', label: account.signingOut ? 'Signing out…' : 'Sign out',
-                onSelect: account.signOut, disabled: account.signingOut, keepOpen: true,
-              }]} error={account.signOutError} />
+            {account && (
+              <UserMenu name={account.name} triggerLabel={P.user.triggerLabel} menuLabel={P.user.menuLabel}
+                items={[{
+                  id: 'sign-out', label: account.signingOut ? 'Signing out…' : 'Sign out',
+                  onSelect: account.signOut, disabled: account.signingOut, keepOpen: true,
+                }]} error={account.signOutError} />
+            )}
           </>
         )}
       />

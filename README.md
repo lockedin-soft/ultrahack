@@ -357,6 +357,12 @@ workspace and the `#/design-system` reference are available. The gate controls
 access through the browser UI. The demo assets are served as static files, and
 the backend APIs use their own access rules.
 
+For local UI testing without Google sign-in, set `VITE_DISABLE_AUTH=1` in
+`web/.env.local` and start the Vite dev server on `http://127.0.0.1:5173/`.
+Set it to `0` and restart Vite to test sign-in again. The flag only applies
+to the Vite dev server on a loopback host. Vite preview and built releases
+require sign-in.
+
 For local sign-in, set `ULTRAHACK_SUPABASE_URL` and
 `ULTRAHACK_SUPABASE_PUBLISHABLE_KEY` in the repository root's `.env` file.
 Use the project URL and publishable key from a Supabase project with Google
