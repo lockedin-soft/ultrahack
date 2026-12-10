@@ -272,7 +272,8 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
           <PopoverAnchor className="map-anchor" style={{ left: anchor.x, top: anchor.y }} />
           <PopoverContent variant="card" aria-label={selected.title} side={side} align={vertical ? 'center' : 'start'}
             sideOffset={CARD_SIDE_OFFSET} alignOffset={vertical ? 0 : CARD_ALIGN_OFFSET} sticky="always"
-            className="max-w-[calc(100vw-(--spacing(4)))]" updatePositionStrategy="always" collisionPadding={COLLISION_PADDING}
+            className="max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-(--spacing(4)))] overflow-y-auto"
+            updatePositionStrategy="always" collisionPadding={COLLISION_PADDING}
             onInteractOutside={(event) => { if (event.target instanceof Element && event.target.closest('.map-surface')) event.preventDefault(); }}
             onFocusOutside={(event) => event.preventDefault()}
             onCloseAutoFocus={(event) => { event.preventDefault(); focusMap(); }}>

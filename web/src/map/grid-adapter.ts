@@ -15,7 +15,7 @@ type GridLine = {
     circuit_id?: string; circuit_group?: string; from_name?: string; to_name?: string };
 };
 type GridGeometry = { features: (GridPoint | GridLine)[] };
-type Station = Omit<MapMarker, 'onSelect'> & { station: string; municipality: string | null; voltage: number };
+type Station = Omit<MapMarker, 'onSelect'> & { subjectRef: string; station: string; municipality: string | null; voltage: number };
 type GridConnection = Omit<MapLine, 'status'> & { voltage: number; circuit?: string };
 type ResolvedScenario = Omit<Scenario, 'assets'> & {
   assets: { id: string; kind: 'line' | 'station'; name: string; changes: StateChange[] }[];
@@ -68,7 +68,7 @@ export function adaptGrid({ features }: GridGeometry) {
     const { id, uid, display_name, municipality, station, node_kind, kv } = properties;
     stationIds.add(id);
     stations.push({ id: uid, position: geometry.coordinates, label: display_name,
-      secondaryLabel: node_kind, status: 'unknown', station, municipality, voltage: kv });
+      subjectRef: `station:${id}`, secondaryLabel: node_kind, status: 'unknown', station, municipality, voltage: kv });
     if (municipality && !places.has(municipality)) places.set(municipality, geometry.coordinates);
   }
 

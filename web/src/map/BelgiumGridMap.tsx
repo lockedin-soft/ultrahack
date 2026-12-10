@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { AssetFacts } from './AssetFacts';
 import { InteractiveMap } from './InteractiveMap';
 import { bounds, incidentLines, legend, situationAt, stateLook, views, type GridData } from './grid-adapter';
 
@@ -50,6 +51,7 @@ export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, 
                 <span className="text-2xs wrap-anywhere text-muted-foreground">{stationState.change.source}</span>
               </span>
             )}
+            <AssetFacts scenario={scenario} subjectRef={station.subjectRef} minute={minute} />
           </>
         ),
         actions: onDetails ? [{ label: 'View details', onClick: () => onDetails(station.id) }] : [],

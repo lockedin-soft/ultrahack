@@ -7,6 +7,8 @@ data/**
 !data/1_dataset_for_teams/
 !data/1_dataset_for_teams/grid/
 !data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json
+!data/ontology/
+!data/ontology/scenario-claims.json
 *.tsbuildinfo
 .env
 .env.*
