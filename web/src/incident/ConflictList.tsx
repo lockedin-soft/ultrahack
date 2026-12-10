@@ -1,9 +1,11 @@
-import { ChevronDown, GitFork } from 'lucide-react';
+import { ChevronDown, GitFork, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
+import { missing, reviewAt, STAGE_LABEL, waitingOn } from './conflict-review';
 import { conflictsAt, type IncidentConflict } from './model';
+import { useReviews } from './review-context';
 
 /**
  * Conflicts at `now`: two sources report one fact differently. Open ones first; settled ones fold away with their resolution.
@@ -39,6 +41,9 @@ export function ConflictList({ conflicts, now, open = false }: { conflicts: read
 }
 
 function ConflictCard({ conflict, open = false, settled = false }: { conflict: IncidentConflict; open?: boolean; settled?: boolean }) {
+  const { events, people, now, actingAs, openConflict } = useReviews();
+  const review = reviewAt(conflict, events, people, now);
+  const yours = waitingOn(review, actingAs);
   return (
     <Collapsible defaultOpen={open} className={cn('group/conflict rounded-md border bg-card', settled ? 'border-border' : 'border-iq-conflict/40')}>
       <div className="flex items-start gap-3 p-3">
@@ -60,11 +65,25 @@ function ConflictCard({ conflict, open = false, settled = false }: { conflict: I
             <span className="t max-w-full min-w-0 break-words text-foreground">{conflict.reports[1].value}</span>
           </p>
           {settled && conflict.resolution && <p className="mt-1.5 text-xs text-text-tertiary">{conflict.resolution}</p>}
-          <CollapsibleTrigger asChild>
-            <Button variant="outline" size="xs" className="mt-2.5">
-              Review evidence <ChevronDown className="transition-transform group-data-[state=open]/conflict:rotate-180" />
+          {!settled && (
+            <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+              <span className="text-iq-conflict">{STAGE_LABEL[review.stage]}</span>
+              <span className="flex items-center gap-1"><Users aria-hidden="true" className="size-3" />{review.participants.length} in review</span>
+              {review.proposal && <span className="t text-text-secondary">{review.agreed.length} of {review.quorum} agree</span>}
+              <span>{missing(review)}</span>
+              {yours && <Badge variant="notification" size="sm">{yours}</Badge>}
+            </p>
+          )}
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <Button variant={settled ? 'outline' : 'secondary'} size="xs" onClick={() => openConflict(conflict.id)}>
+              <Users />{settled ? 'Open review' : 'Join review'}
             </Button>
-          </CollapsibleTrigger>
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" size="xs">
+                Evidence <ChevronDown className="transition-transform group-data-[state=open]/conflict:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+          </div>
         </div>
       </div>
       <CollapsibleContent>

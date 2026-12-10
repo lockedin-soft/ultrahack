@@ -5,16 +5,14 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { actionStatus, seconds, waited, type ActionStatus, type IncidentAction } from './model';
 
-const ORDER: ActionStatus[] = ['blocked', 'waiting-parts', 'waiting-response', 'in-progress', 'planned'];
+const ORDER: ActionStatus[] = ['open', 'in-progress', 'prepared'];
 const BAR: Record<ActionStatus, string> = {
-  blocked: 'bg-op-out',
-  'waiting-parts': 'bg-op-degraded',
-  'waiting-response': 'bg-op-degraded',
+  open: 'bg-op-degraded',
   'in-progress': 'bg-primary',
-  planned: 'bg-op-unknown',
+  prepared: 'bg-op-unknown',
 };
 
-/** Open actions at `now`, the ones that block or wait first, with a filter by status. Each action shows its owner and how long it has waited. */
+/** Open actions at `now`, the ones nobody has logged progress on first, with a filter by status. Each action shows its owner and how long it has waited. */
 export function ActionList({ actions, now, filters = true, showIncident }: {
   actions: readonly (IncidentAction & { incident?: string })[];
   now: number;
@@ -47,7 +45,10 @@ export function ActionList({ actions, now, filters = true, showIncident }: {
             <li key={action.id} className="relative overflow-hidden rounded-md border bg-card py-2.5 pr-3 pl-4">
               <span aria-hidden="true" className={cn('absolute inset-y-0 left-0 w-1', BAR[action.status])} />
               <div className="flex items-start justify-between gap-3">
-                <p className="text-ui font-semibold text-foreground">{action.title}</p>
+                <p className="text-ui font-semibold text-foreground">
+                  {action.conflict && <Badge variant="conflict" shape="square" size="tag" className="mr-1.5 align-middle">Check</Badge>}
+                  {action.title}
+                </p>
                 <Badge variant={look.badge} shape="square" size="tag" className="shrink-0">{look.label}</Badge>
               </div>
               <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground">

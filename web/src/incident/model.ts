@@ -32,7 +32,8 @@ export type LogEntry = {
   hidden?: boolean;
 };
 
-export type ActionStatus = 'waiting-parts' | 'waiting-response' | 'in-progress' | 'blocked' | 'planned';
+/** The status of an action in the workbook's ACTIES list: open, in progress ("ongoing", "en cours") or prepared. Closing is `closedAt`. */
+export type ActionStatus = 'open' | 'in-progress' | 'prepared';
 
 export type IncidentAction = {
   id: string;
@@ -42,6 +43,10 @@ export type IncidentAction = {
   owner: string;
   status: ActionStatus;
   closedAt?: Clock;
+  /** The status as written in the workbook, for example "en cours" or "closed 17:30". */
+  logged?: string;
+  /** A check raised in a conflict review: the conflict's id. */
+  conflict?: string;
   due?: string;
   detail?: string;
 };
@@ -53,6 +58,8 @@ export type IncidentConflict = {
   id: string;
   subject: string;
   property: string;
+  /** Who the fact reaches: an external one (press, NCCN, FOD, partners) needs more people to settle it. */
+  audience: 'internal' | 'external';
   reports: readonly [ConflictReport, ConflictReport];
   impact?: string;
   suggestion?: string;
@@ -81,6 +88,22 @@ export type SiteSchema = {
   utilities?: SiteGroup;
   /** Connections between nodes, drawn as right-angled lines. */
   links: readonly (readonly [string, string])[];
+};
+
+/** What the crisis team told the press: a press release, a statement sent to an agency, or an answer to a journalist. */
+export type ExternalMessage = {
+  id: string;
+  at: Clock;
+  kind: 'release' | 'statement' | 'answer';
+  /** A draft was written but not sent. */
+  status: 'sent' | 'draft';
+  /** Who received it: "All media", "Belga" or an outlet. */
+  to: string;
+  /** Who sent or said it. */
+  by: string;
+  title: string;
+  text?: string;
+  lang: Lang;
 };
 
 export type Figure = { label: string; points: readonly { at: Clock; value: string }[] };
@@ -129,6 +152,8 @@ export type Crisis = {
   actions: readonly IncidentAction[];
   conflicts: readonly IncidentConflict[];
   log: readonly LogEntry[];
+  /** Messages sent to the press. */
+  external: readonly ExternalMessage[];
 };
 
 /* ───── time ───── */
@@ -187,15 +212,14 @@ export const stateTone: Record<StateKey, { colour: string; text: string; label: 
 /** Severity for sorting: what needs attention first. */
 export const SEVERITY: Record<StateKey, number> = { out: 0, atRisk: 1, underControl: 2, planned: 3, unknown: 4, restored: 5, normal: 6 };
 
-export const actionStatus: Record<ActionStatus, { label: string; badge: 'out' | 'degraded' | 'outline' | 'unknown' }> = {
-  blocked: { label: 'Blocked', badge: 'out' },
-  'waiting-parts': { label: 'Waiting for parts', badge: 'degraded' },
-  'waiting-response': { label: 'Waiting for response', badge: 'degraded' },
+export const actionStatus: Record<ActionStatus, { label: string; badge: 'degraded' | 'outline' | 'unknown' }> = {
+  open: { label: 'Open', badge: 'degraded' },
   'in-progress': { label: 'In progress', badge: 'outline' },
-  planned: { label: 'Planned', badge: 'unknown' },
+  prepared: { label: 'Prepared', badge: 'unknown' },
 };
 
-export const isWaiting = ({ status }: IncidentAction) => status === 'blocked' || status === 'waiting-parts' || status === 'waiting-response';
+/** An action still marked open in the workbook: nobody has logged progress on it. */
+export const isOpen = ({ status }: IncidentAction) => status === 'open';
 
 /** Teams in a fixed order: the crisis rooms first, then the regions, the field, and partners. */
 export function groupByTeam(people: readonly Person[], order: readonly string[]) {
@@ -203,15 +227,4 @@ export function groupByTeam(people: readonly Person[], order: readonly string[])
   for (const person of people) groups.set(person.team, [...groups.get(person.team) ?? [], person]);
   const rank = (team: string) => (order.includes(team) ? order.indexOf(team) : order.length);
   return [...groups].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
-}
-
-/** Facts per time bucket between two moments, for activity bars. */
-export function activity(entries: readonly { at: Clock }[], from: number, to: number, buckets: number) {
-  const span = Math.max(1, to - from);
-  const counts = Array.from({ length: buckets }, () => 0);
-  for (const { at } of entries) {
-    const index = Math.floor((seconds(at) - from) / span * buckets);
-    if (index >= 0 && index < buckets) counts[index] += 1;
-  }
-  return counts;
 }

@@ -1523,7 +1523,9 @@
    "sender": "KMI forecaster on duty",
    "text": "KMI: gusts up to 110 km/h on the coast between 14:00 and 19:00. Freezing rain in the Ardennes until about 18:00, then snow. Temperatures -4 to -7 tonight.",
    "lang": "en",
-   "file": "calls/1408_call_KMI_to_CCP.txt"
+   "file": "calls/1408_call_KMI_to_CCP.txt",
+   "to": "Thomas Lemaire (CCP lead (Transmission), Elia)",
+   "role": "Meteorologist, KMI-IRM"
   },
   {
    "time": "14:12",
@@ -1568,7 +1570,8 @@
    "sender": "Thomas Lemaire",
    "text": "Dear colleagues, Due to storm Aurel our offshore wind fleet is going into high-wind shutdown. We expect a loss of injection in the range of 2 GW within the next hour. We kindly request any available emergency import margin on the BE-NL and BE-FR borders for the period 14:30-21:00. Best regards, CCP lead, Elia",
    "lang": "en",
-   "file": "email/1418_EXERCISE_Request_for_emergency_import_ma.eml"
+   "file": "email/1418_EXERCISE_Request_for_emergency_import_ma.eml",
+   "to": "TenneT NL control room (tennet), RTE Lille dispatcher (rte)"
   },
   {
    "time": "14:23",
@@ -1577,7 +1580,9 @@
    "sender": "North Sea Wind Ops control",
    "text": "Offshore control: all farms going into high-wind shutdown progressively. \"Whole fleet\" will be affected. Installed capacity 2.8 GW mentioned. No restart before wind drops below 25 m/s, earliest 19:00.",
    "lang": "en",
-   "file": "calls/1423_call_Grid_user_to_CCP.txt"
+   "file": "calls/1423_call_Grid_user_to_CCP.txt",
+   "to": "Thomas Lemaire (CCP lead (Transmission), Elia)",
+   "role": "Offshore wind operator control room (fictional), North Sea Wind Operations"
   },
   {
    "time": "14:25",
@@ -1667,7 +1672,8 @@
    "sender": "TenneT NL control room",
    "text": "Hi, We can offer up to 900 MW additional on BE-NL until 22:00, subject to our own offshore situation (also in storm shutdown). Please call our control room for the activation. Regards, TenneT NL control room",
    "lang": "en",
-   "file": "email/1447_RE_EXERCISE_Request_for_emergency_import.eml"
+   "file": "email/1447_RE_EXERCISE_Request_for_emergency_import.eml",
+   "to": "Thomas Lemaire (elia)"
   },
   {
    "time": "14:49",
@@ -1676,7 +1682,9 @@
    "sender": "North Sea Wind Ops control",
    "text": "Offshore control confirms: production before storm was 1.9 GW (not at full capacity). That is what we lost. Fleet fully stopped since 14:48.",
    "lang": "en",
-   "file": "calls/1449_call_Grid_user_to_CCP.txt"
+   "file": "calls/1449_call_Grid_user_to_CCP.txt",
+   "to": "Sofie De Wulf (CCP adequacy & balancing expert, Elia)",
+   "role": "Offshore wind operator control room (fictional), North Sea Wind Operations"
   },
   {
    "time": "14:52",
@@ -1694,7 +1702,8 @@
    "sender": "RTE Lille dispatcher",
    "text": "Bonjour, RTE peut proposer 600 MW sur la frontière FR-BE jusqu'à 20h00, au-delà à reconfirmer selon notre propre pointe du soir (vague de froid). Cordialement, Dispatching RTE Lille",
    "lang": "fr",
-   "file": "email/1455_RE_EXERCISE_Request_for_emergency_import.eml"
+   "file": "email/1455_RE_EXERCISE_Request_for_emergency_import.eml",
+   "to": "Thomas Lemaire (elia)"
   },
   {
    "time": "14:58",
@@ -1712,7 +1721,8 @@
    "sender": "Laure Dethier",
    "text": "Statement Elia (EN): Due to storm Aurel, offshore wind farms in the Belgian North Sea have automatically shut down to protect the turbines. Approximately 2.8 GW of wind production is temporarily unavailable. Elia is compensating with imports and reserves. Security of supply is not at risk at this moment. Elia press office",
    "lang": "en",
-   "file": "email/1502_EXERCISE_Elia_statement_storm_Aurel.eml"
+   "file": "email/1502_EXERCISE_Elia_statement_storm_Aurel.eml",
+   "to": "Ruth Smets (belga)"
   },
   {
    "time": "15:05",
@@ -1811,7 +1821,8 @@
    "sender": "Bram Hendrickx",
    "text": "Verklaring Elia (NL): Door storm Aurel zijn de windparken op zee automatisch stilgelegd om de turbines te beschermen. Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar. Elia compenseert dit met invoer en reserves. De bevoorradingszekerheid komt momenteel niet in het gedrang. Persdienst Elia",
    "lang": "nl",
-   "file": "email/1521_EXERCISE_Verklaring_Elia_storm_Aurel.eml"
+   "file": "email/1521_EXERCISE_Verklaring_Elia_storm_Aurel.eml",
+   "to": "Ruth Smets (belga)"
   },
   {
    "time": "15:22",
@@ -1874,7 +1885,9 @@
    "sender": "Julien Lambotte",
    "text": "Appel Creos: informé que Sud-Luxembourg est en N-0 suite à la perte 220.142/143. Creos peut aider max 80 MW. Demande d'être informé de toute évolution.",
    "lang": "fr",
-   "file": "calls/1530_call_CC_Sud_to_Neighbouring_TSO.txt"
+   "file": "calls/1530_call_CC_Sud_to_Neighbouring_TSO.txt",
+   "to": "Luc Weber (Control room operator, Creos Luxembourg)",
+   "role": "Regional crisis cell lead South, Elia"
   },
   {
    "time": "15:30",
@@ -1910,7 +1923,8 @@
    "sender": "Julien Lambotte",
    "text": "Bonjour, Suite à la perte des liaisons 220.142 et 220.143 Arlon-Bastogne (15h12), la région Arlon / Sud-Luxembourg est alimentée en N-0 via 220.149/150. Un incident supplémentaire entraînerait une perte totale d'alimentation de la région. Nous vous tiendrons informés de l'évolution. CC-Sud Elia",
    "lang": "fr",
-   "file": "email/1531_EXERCISE_Situation_N_0_Sud_Luxembourg.eml"
+   "file": "email/1531_EXERCISE_Situation_N_0_Sud_Luxembourg.eml",
+   "to": "Luc Weber (creos luxembourg), Nathalie Pirard (ores)"
   },
   {
    "time": "15:31",
@@ -2009,7 +2023,8 @@
    "sender": "Luc Weber",
    "text": "Thank you. Creos is preparing to support via the Luxembourg side if needed (max 80 MW via the 220 kV interconnection, to be confirmed with our dispatch). Please inform us immediately of any change. Creos control room",
    "lang": "en",
-   "file": "email/1548_RE_EXERCISE_Situation_N_0_Sud_Luxembourg.eml"
+   "file": "email/1548_RE_EXERCISE_Situation_N_0_Sud_Luxembourg.eml",
+   "to": "Julien Lambotte (elia)"
   },
   {
    "time": "15:51",
@@ -2063,7 +2078,9 @@
    "sender": "Insp. Jan Wouters",
    "text": "Wegpolitie: kabel op E40 km 46, richting Brugge. Voertuig geraakt, brand. Vraagt of de kabel onder spanning staat. Antwoord: lijn is uit, wordt verder bevestigd.",
    "lang": "en",
-   "file": "calls/1602_call_Police_to_CCNO.txt"
+   "file": "calls/1602_call_Police_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "Highway police dispatch, Federale Wegpolitie Oost-Vlaanderen"
   },
   {
    "time": "16:03",
@@ -2180,7 +2197,9 @@
    "sender": "Lt. Ilse Baert",
    "text": "OVD brandweer: vraagt of ze mogen blussen. Antwoord CCI: lijn uitgeschakeld, NIET geaard, 30 m afstand. We bellen terug zodra geaard.",
    "lang": "nl",
-   "file": "calls/1612_call_Fire_rescue_to_CCI.txt"
+   "file": "calls/1612_call_Fire_rescue_to_CCI.txt",
+   "to": "Koenraad Verbist (CCI lead (Infrastructure), Elia)",
+   "role": "Officer on duty (OVD), Brandweerzone Centrum"
   },
   {
    "time": "16:13",
@@ -2225,7 +2244,9 @@
    "sender": "Ruth Smets",
    "text": "Belga vraagt naar E40 en stroomonderbreking Kempen. Reactieve lijn gegeven. Geen cijfers.",
    "lang": "nl",
-   "file": "calls/1617_call_Press_to_CCC.txt"
+   "file": "calls/1617_call_Press_to_CCC.txt",
+   "to": "Bram Hendrickx (Spokesperson NL, Elia)",
+   "role": "Journalist, Belga"
   },
   {
    "time": "16:19",
@@ -2243,7 +2264,9 @@
    "sender": "Ruth Smets",
    "text": "Belga English desk: your 15:02 statement says 2.8 GW, the Dutch one 1,900 MW. Which is right? Answer: 1.9 GW, sorry, correction follows.",
    "lang": "en",
-   "file": "calls/1620_call_Press_to_CCC.txt"
+   "file": "calls/1620_call_Press_to_CCC.txt",
+   "to": "Laure Dethier (CCC lead (Communication), Elia)",
+   "role": "Journalist, Belga"
   },
   {
    "time": "16:21",
@@ -2333,7 +2356,8 @@
    "sender": "Ruben Cools",
    "text": "Main EMS servers shut down automatically at 16:04 due to cooling failure in data room A. Switch-over to back-up EMS started 16:05, expected usable ~16:45 after tests. Main restore requires cooling repair + ~6h.",
    "lang": "en",
-   "file": "email/1630_EXERCISE_EMS_incident_cooling_failure_da.eml"
+   "file": "email/1630_EXERCISE_EMS_incident_cooling_failure_da.eml",
+   "to": "Arnaud Wauters (elia), Thomas Lemaire (elia)"
   },
   {
    "time": "16:30",
@@ -2360,7 +2384,9 @@
    "sender": "Plant manager Polaris Chemicals",
    "text": "Polaris Chemicals Balen: volledige uitval, noodgroep gestart. Vragen hoe lang. Antwoord: nog geen zicht. Ze melden autonomie diesel \"enkele uren\".",
    "lang": "nl",
-   "file": "calls/1632_call_Grid_user_to_CCNO.txt"
+   "file": "calls/1632_call_Grid_user_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "Industrial grid user (fictional), Polaris Chemicals Balen"
   },
   {
    "time": "16:33",
@@ -2396,7 +2422,8 @@
    "sender": "Koenraad Verbist",
    "text": "Dear Captain, Our substation Bastogne 220 kV is completely iced and we cannot operate the disconnectors. Would your zone be able to lend us heat guns (2-4 units) for the coming hours? Our technician on site is Maxime Gillet. Thank you, CCI lead, Elia",
    "lang": "en",
-   "file": "email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml"
+   "file": "email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml",
+   "to": "Cpt. Marc Thiry (zone de secours luxembourg)"
   },
   {
    "time": "16:38",
@@ -2441,7 +2468,8 @@
    "sender": "Cpt. Marc Thiry",
    "text": "Bonjour, Nous pouvons mettre 2 canons à chaleur à disposition. Départ de la caserne de Bastogne vers 17h00, arrivée prévue 17h20. Cpt. Thiry, Zone de secours Luxembourg",
    "lang": "nl",
-   "file": "email/1641_RE_EXERCISE_Request_heat_guns_substation.eml"
+   "file": "email/1641_RE_EXERCISE_Request_heat_guns_substation.eml",
+   "to": "Koenraad Verbist (elia)"
   },
   {
    "time": "16:41",
@@ -2495,7 +2523,9 @@
    "sender": "Cpt. Marc Thiry",
    "text": "Zone de secours Luxembourg: confirme 2 canons à chaleur pour Bastogne, départ 17h00. Demande personne de contact sur place: Maxime Gillet.",
    "lang": "fr",
-   "file": "calls/1644_call_Fire_rescue_to_CC_Sud.txt"
+   "file": "calls/1644_call_Fire_rescue_to_CC_Sud.txt",
+   "to": "Amélie Masson (Regional dispatcher South, Elia)",
+   "role": "Officier de garde, Zone de secours Luxembourg"
   },
   {
    "time": "16:44",
@@ -2585,7 +2615,9 @@
    "sender": "Kris Jacobs",
    "text": "Fluvius (via doorgeschakeld nummer): \"rond de 38.000, misschien meer\". Genoteerd door spokesperson als 83.000?? (slecht verstaanbaar, lawaai crisisruimte).",
    "lang": "nl",
-   "file": "calls/1652_call_DSO_to_CCC.txt"
+   "file": "calls/1652_call_DSO_to_CCC.txt",
+   "to": "Bram Hendrickx (Spokesperson NL, Elia)",
+   "role": "DSO dispatcher Kempen, Fluvius"
   },
   {
    "time": "16:52",
@@ -2666,7 +2698,8 @@
    "sender": "Jolien Van Acker",
    "text": "NCCN duty officer, Elia notifies the following situation (16:55): - Offshore wind production loss due to storm shutdown (1.9 GW), compensated by imports. - Loss of supply in the Kempen region (Mol, Balen, Dessel), approx. 38,000 customers (Fluvius). - South Luxembourg supplied in N-0 (risk of total loss Arlon region). - Conductor down on E40 (Nevele) with vehicle fire; fire brigade and police on site. - Loss of our main control system (back-up in use). - Evening peak: possible shortfall up to 700 MW between 18:00 and 19:00. We request federal coordination. Notification form attached. CCC Elia",
    "lang": "en",
-   "file": "email/1658_EXERCISE_Notification_Elia_multiple_grid.eml"
+   "file": "email/1658_EXERCISE_Notification_Elia_multiple_grid.eml",
+   "to": "NCCN duty officer (nccn)"
   },
   {
    "time": "16:59",
@@ -2684,7 +2717,8 @@
    "sender": "Jolien Van Acker",
    "text": "Dear colleagues, Update v2 (17:00): - Offshore wind loss: 2.8 GW (storm shutdown). - Kempen: approx. 38,000 customers without power. - South Luxembourg N-0. - E40 Nevele: conductor down, vehicle fire, earthed. - Evening peak: possible shortfall, load-shedding plan being prepared. Next update 17:30. CCC Elia",
    "lang": "en",
-   "file": "email/1700_EXERCISE_Elia_update_v2_storm_Aurel.eml"
+   "file": "email/1700_EXERCISE_Elia_update_v2_storm_Aurel.eml",
+   "to": "DG Energie duty officer (fod economie), Cabinet Energy advisor (federal cabinet energy)"
   },
   {
    "time": "17:00",
@@ -2801,7 +2835,9 @@
    "sender": "Lt. Sarah Leloup",
    "text": "Pompiers Liège 2 à Herstal-Zoning: fumée dans bâtiment GIS. Ils demandent si SF6 présent et si haute tension coupée. Réponse: JDB 1 hors tension, JDB 2 sous tension. Ils mesurent avant d'entrer.",
    "lang": "en",
-   "file": "calls/1709_call_Fire_rescue_to_CC_Sud.txt"
+   "file": "calls/1709_call_Fire_rescue_to_CC_Sud.txt",
+   "to": "Amélie Masson (Regional dispatcher South, Elia)",
+   "role": "Officier de garde, Zone de secours Liège 2 IILE-SRI"
   },
   {
    "time": "17:10",
@@ -2810,7 +2846,8 @@
    "sender": "NCCN duty officer",
    "text": "Thank you. NCCN has opened a federal coordination (phase federal crisis monitoring). We ask Elia to delegate a liaison to the NCCN crisis room and to send updates every 30 minutes. Regarding the evening peak: please send us the proposed text for a call to reduce consumption.",
    "lang": "en",
-   "file": "email/1710_RE_EXERCISE_Notification_Elia_multiple_g.eml"
+   "file": "email/1710_RE_EXERCISE_Notification_Elia_multiple_g.eml",
+   "to": "Jolien Van Acker (elia)"
   },
   {
    "time": "17:12",
@@ -2855,7 +2892,9 @@
    "sender": "Thomas Lemaire",
    "text": "Activation additional import BE-NL: TenneT confirms 900 MW from 17:30 to 22:00.",
    "lang": "en",
-   "file": "calls/1716_call_CCP_to_Neighbouring_TSO.txt"
+   "file": "calls/1716_call_CCP_to_Neighbouring_TSO.txt",
+   "to": "TenneT NL control room (Operator on duty, TenneT)",
+   "role": "CCP lead (Transmission), Elia"
   },
   {
    "time": "17:18",
@@ -2882,7 +2921,9 @@
    "sender": "Julien Lambotte",
    "text": "Creos rappelé: toujours N-0, dégel en cours à Bastogne. Prochaine info dès remise en service.",
    "lang": "en",
-   "file": "calls/1720_call_CC_Sud_to_Neighbouring_TSO.txt"
+   "file": "calls/1720_call_CC_Sud_to_Neighbouring_TSO.txt",
+   "to": "Luc Weber (Control room operator, Creos Luxembourg)",
+   "role": "Regional crisis cell lead South, Elia"
   },
   {
    "time": "17:20",
@@ -2954,7 +2995,8 @@
    "sender": "Laure Dethier",
    "text": "Proposed text (NL/FR/EN): EN: Due to the storm and cold, the Belgian electricity system is under pressure this evening. Please limit your electricity use between 17:00 and 20:00: postpone washing machines, dryers and dishwashers and do not charge electric cars during these hours. NL: Door de storm en de koude staat het elektriciteitsnet vanavond onder druk. Beperk je verbruik tussen 17 en 20 uur: stel was- en droogbeurten uit en laad je elektrische wagen niet tijdens deze uren. FR: En raison de la tempête et du froid, le réseau est sous pression ce soir. Limitez votre consommation entre 17h et 20h: reportez lessive, séchage et lave-vaisselle et ne rechargez pas votre voiture électrique pendant ces heures. Important: load shedding is PREPARED as a precaution, it is NOT activated.",
    "lang": "en",
-   "file": "email/1727_EXERCISE_Proposed_public_call_to_reduce_.eml"
+   "file": "email/1727_EXERCISE_Proposed_public_call_to_reduce_.eml",
+   "to": "NCCN duty officer (nccn), DG Energie duty officer (fod economie)"
   },
   {
    "time": "17:28",
@@ -2963,7 +3005,8 @@
    "sender": "Thomas Lemaire",
    "text": "To dispatching and regional cells, Prepare tranches 7 and 8 of the load-shedding plan for possible activation between 18:00 and 19:00. Do NOT activate without explicit order of the CCP lead. DSOs to be pre-informed by regions. CCP lead",
    "lang": "en",
-   "file": "email/1728_EXERCISE_Preparation_load_shedding_plan_.eml"
+   "file": "email/1728_EXERCISE_Preparation_load_shedding_plan_.eml",
+   "to": "Arnaud Wauters (elia), Stijn Goossens (elia), Julien Lambotte (elia)"
   },
   {
    "time": "17:29",
@@ -2999,7 +3042,9 @@
    "sender": "DG Energie duty officer",
    "text": "FOD Economie vraagt update (30-minutenritme). Gegeven: zie update v2 van 17u00, geen wijzigingen. Volgende om 18u00.",
    "lang": "nl",
-   "file": "calls/1730_call_FOD_Economie_to_CCC.txt"
+   "file": "calls/1730_call_FOD_Economie_to_CCC.txt",
+   "to": "Jolien Van Acker (CCC secretary, Elia)",
+   "role": "DG Energie liaison, FOD Economie"
   },
   {
    "time": "17:31",
@@ -3035,7 +3080,9 @@
    "sender": "Cabinet Energy advisor",
    "text": "Cabinet Energy: asks if load shedding will happen tonight. CM: prepared as a precaution, not activated, decision at 17:50 latest.",
    "lang": "en",
-   "file": "calls/1733_call_Cabinet_to_Main_crisis_room.txt"
+   "file": "calls/1733_call_Cabinet_to_Main_crisis_room.txt",
+   "to": "Hilde Vanroose (Crisis Manager, Elia)",
+   "role": "Advisor federal Energy minister, Federal Cabinet Energy"
   },
   {
    "time": "17:34",
@@ -3053,7 +3100,8 @@
    "sender": "Stijn Goossens",
    "text": "Beste, Ter info: Elia bereidt schijven 7 en 8 van het afschakelplan voor als voorzorg voor de avondpiek. Er is GEEN activering. Gelieve jullie dispatching voor te bereiden. CC Noord Elia",
    "lang": "nl",
-   "file": "email/1735_EXERCISE_Voorbereiding_afschakelschijven.eml"
+   "file": "email/1735_EXERCISE_Voorbereiding_afschakelschijven.eml",
+   "to": "Kris Jacobs (fluvius)"
   },
   {
    "time": "17:36",
@@ -3062,7 +3110,8 @@
    "sender": "Julien Lambotte",
    "text": "Bonjour, Pour information: Elia prépare les tranches 7 et 8 du plan de délestage par précaution pour la pointe du soir. Il n'y a PAS d'activation à ce stade. CC-Sud Elia",
    "lang": "fr",
-   "file": "email/1736_EXERCISE_Pr_paration_tranches_7_et_8_du_.eml"
+   "file": "email/1736_EXERCISE_Pr_paration_tranches_7_et_8_du_.eml",
+   "to": "Nathalie Pirard (ores), Olivier Close (resa)"
   },
   {
    "time": "17:37",
@@ -3125,7 +3174,9 @@
    "sender": "Stijn Goossens",
    "text": "CC Noord belt OVD: 380.141 geaard sinds 16u57. Brandweer mag naderen. Excuses voor vertraging. OVD: \"we stonden al een uur stil\".",
    "lang": "nl",
-   "file": "calls/1741_call_CCNO_to_Fire_rescue.txt"
+   "file": "calls/1741_call_CCNO_to_Fire_rescue.txt",
+   "to": "Lt. Ilse Baert (Officer on duty (OVD), Brandweerzone Centrum)",
+   "role": "Regional crisis cell lead North, Elia"
   },
   {
    "time": "17:42",
@@ -3179,7 +3230,9 @@
    "sender": "KMI forecaster on duty",
    "text": "KMI update: freezing rain Ardennes stops around 18:30, then snow. Wind at coast decreasing after 19:00. Refreezing risk overnight.",
    "lang": "en",
-   "file": "calls/1747_call_KMI_to_CCP.txt"
+   "file": "calls/1747_call_KMI_to_CCP.txt",
+   "to": "Thomas Lemaire (CCP lead (Transmission), Elia)",
+   "role": "Meteorologist, KMI-IRM"
   },
   {
    "time": "17:49",
@@ -3260,7 +3313,9 @@
    "sender": "Plant manager Polaris Chemicals",
    "text": "Polaris Chemicals: veiligheidsdienst bevestigt dat installaties veilig staan, diesel 6 uur. Vragen ETA. Antwoord: niet voor 19u.",
    "lang": "nl",
-   "file": "calls/1752_call_Grid_user_to_CCNO.txt"
+   "file": "calls/1752_call_Grid_user_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "Industrial grid user (fictional), Polaris Chemicals Balen"
   },
   {
    "time": "17:55",
@@ -3269,7 +3324,9 @@
    "sender": "Thomas Lemaire",
    "text": "RTE confirms 600 MW until 20:00; after 20:00 only 300 MW (French peak).",
    "lang": "en",
-   "file": "calls/1755_call_CCP_to_Neighbouring_TSO.txt"
+   "file": "calls/1755_call_CCP_to_Neighbouring_TSO.txt",
+   "to": "RTE Lille dispatcher (Operator on duty, RTE)",
+   "role": "CCP lead (Transmission), Elia"
   },
   {
    "time": "17:58",
@@ -3296,7 +3353,9 @@
    "sender": "Jolien Van Acker",
    "text": "Update aan FOD: afschakelplan voorbereid, niet geactiveerd; Kempen nog ca. 30.000 klanten zonder stroom; E40 brand bijna geblust. Offshore-cijfer niet besproken.",
    "lang": "nl",
-   "file": "calls/1800_call_CCC_to_FOD_Economie.txt"
+   "file": "calls/1800_call_CCC_to_FOD_Economie.txt",
+   "to": "DG Energie duty officer (DG Energie liaison, FOD Economie)",
+   "role": "CCC secretary, Elia"
   },
   {
    "time": "18:00",
@@ -3359,7 +3418,8 @@
    "sender": "Plant manager Polaris Chemicals",
    "text": "Beste, Onze site valt sinds 16u24 zonder net. De noodgroepen houden het veilig, maar wij vragen om prioriteit bij het herstel gezien ons chemisch proces. Graag een ETA. Plantmanager Polaris Chemicals Balen",
    "lang": "nl",
-   "file": "email/1802_EXERCISE_Polaris_Chemicals_Balen_vraag_n.eml"
+   "file": "email/1802_EXERCISE_Polaris_Chemicals_Balen_vraag_n.eml",
+   "to": "Stijn Goossens (elia)"
   },
   {
    "time": "18:02",
@@ -3395,7 +3455,8 @@
    "sender": "NCCN duty officer",
    "text": "Situation update 18:00: - Elia has activated load-shedding tranche 7 as a precaution for the evening peak. - Public call to reduce consumption published 17:48 (NL/FR/EN/DE). - E40 Nevele closed direction Brugge. - Kempen: approx. 38,000 households without power. Next update 18:30. NCCN",
    "lang": "en",
-   "file": "email/1805_EXERCISE_NCCN_situation_update_18_00_ele.eml"
+   "file": "email/1805_EXERCISE_NCCN_situation_update_18_00_ele.eml",
+   "to": "DG Energie duty officer (fod economie), Cabinet Energy advisor (federal cabinet energy)"
   },
   {
    "time": "18:06",
@@ -3449,7 +3510,9 @@
    "sender": "Journalist De Dagelijkse Stroom",
    "text": "L'Écho de l'Ardenne (journaliste): y a-t-il du délestage dans la province de Luxembourg? Réponse: non, aucun délestage, préparation par précaution uniquement.",
    "lang": "nl",
-   "file": "calls/1809_call_Press_to_CCC.txt"
+   "file": "calls/1809_call_Press_to_CCC.txt",
+   "to": "Camille Renard (Spokesperson FR, Elia)",
+   "role": "Journalist (fictional outlet), De Dagelijkse Stroom"
   },
   {
    "time": "18:10",
@@ -3494,7 +3557,8 @@
    "sender": "DG Energie duty officer",
    "text": "Stand van zaken: - Door storm Aurel valt ongeveer 2,8 GW windproductie op zee weg. - Elia compenseert met invoer; afschakelplan is voorbereid. - Powerindicator: oranje. De FOD volgt de situatie op met Elia en het NCCN.",
    "lang": "nl",
-   "file": "email/1815_EXERCISE_FOD_Economie_stand_van_zaken_el.eml"
+   "file": "email/1815_EXERCISE_FOD_Economie_stand_van_zaken_el.eml",
+   "to": "NCCN duty officer (nccn), Cabinet Energy advisor (federal cabinet energy)"
   },
   {
    "time": "18:16",
@@ -3521,7 +3585,8 @@
    "sender": "Stijn Goossens",
    "text": "Beste, We doen een herinschakelpoging op de tweede lijn naar Balen-Noord kort voor 19u. Indien geslaagd bent u kort daarna terug gevoed. We houden u telefonisch op de hoogte. CC Noord Elia",
    "lang": "nl",
-   "file": "email/1820_RE_EXERCISE_Polaris_Chemicals_Balen_vraa.eml"
+   "file": "email/1820_RE_EXERCISE_Polaris_Chemicals_Balen_vraa.eml",
+   "to": "Plant manager Polaris Chemicals (polaris chemicals balen)"
   },
   {
    "time": "18:20",
@@ -3584,7 +3649,9 @@
    "sender": "Laure Dethier",
    "text": "CCC calls NCCN: their 18:00 update says tranche 7 activated. Wrong: prepared only. NCCN will send a correction.",
    "lang": "en",
-   "file": "calls/1825_call_CCC_to_NCCN.txt"
+   "file": "calls/1825_call_CCC_to_NCCN.txt",
+   "to": "NCCN duty officer (Crisis Centre duty officer, NCCN)",
+   "role": "CCC lead (Communication), Elia"
   },
   {
    "time": "18:26",
@@ -3611,7 +3678,9 @@
    "sender": "Jolien Van Acker",
    "text": "Update aan FOD: invoer 3,1 GW, marge ok voor piek. NCCN-fout over schijf 7 gecorrigeerd.",
    "lang": "nl",
-   "file": "calls/1830_call_CCC_to_FOD_Economie.txt"
+   "file": "calls/1830_call_CCC_to_FOD_Economie.txt",
+   "to": "DG Energie duty officer (DG Energie liaison, FOD Economie)",
+   "role": "CCC secretary, Elia"
   },
   {
    "time": "18:31",
@@ -3638,7 +3707,8 @@
    "sender": "NCCN duty officer",
    "text": "Correction: load-shedding tranches 7 and 8 are PREPARED by Elia, NOT activated. Our 18:00 update was incorrect on this point. NCCN",
    "lang": "en",
-   "file": "email/1832_EXERCISE_CORRECTION_NCCN_update_18_00.eml"
+   "file": "email/1832_EXERCISE_CORRECTION_NCCN_update_18_00.eml",
+   "to": "DG Energie duty officer (fod economie), Cabinet Energy advisor (federal cabinet energy)"
   },
   {
    "time": "18:33",
@@ -3647,7 +3717,9 @@
    "sender": "Kris Jacobs",
    "text": "Fluvius bevestigt: piek was 38.000 klanten, nu nog 21.000. Nooit 83.000.",
    "lang": "nl",
-   "file": "calls/1833_call_DSO_to_CCNO.txt"
+   "file": "calls/1833_call_DSO_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "DSO dispatcher Kempen, Fluvius"
   },
   {
    "time": "18:34",
@@ -3755,7 +3827,9 @@
    "sender": "Lt. Sarah Leloup",
    "text": "Pompiers Liège 2: quittent Herstal-Zoning. Rapport d'intervention suivra.",
    "lang": "en",
-   "file": "calls/1847_call_Fire_rescue_to_CC_Sud.txt"
+   "file": "calls/1847_call_Fire_rescue_to_CC_Sud.txt",
+   "to": "Amélie Masson (Regional dispatcher South, Elia)",
+   "role": "Officier de garde, Zone de secours Liège 2 IILE-SRI"
   },
   {
    "time": "18:49",
@@ -3836,7 +3910,8 @@
    "sender": "Koenraad Verbist",
    "text": "- Bastogne: disconnectors thawed 18:20, 220.142 back 18:48. - 220.143: broken spacers, min 24h. - 220.135: tower 57 arm bent, min 1 day. - Herstal: all feeders on busbar 2. - E40: contractor on the way, estimate one lane ~19:30. - Kempen: 150.158 back 18:52, 150.157 repair tomorrow 07:00.",
    "lang": "en",
-   "file": "email/1857_EXERCISE_CCI_status_18_55.eml"
+   "file": "email/1857_EXERCISE_CCI_status_18_55.eml",
+   "to": "Hilde Vanroose (elia), Thomas Lemaire (elia)"
   },
   {
    "time": "18:58",
@@ -3854,7 +3929,9 @@
    "sender": "Jolien Van Acker",
    "text": "Update Cabinet: 220.142 back 18:48, Kempen almost all back, peak under control. Minister may tweet a thank-you after 20:00.",
    "lang": "en",
-   "file": "calls/1900_call_CCC_to_Cabinet.txt"
+   "file": "calls/1900_call_CCC_to_Cabinet.txt",
+   "to": "Cabinet Energy advisor (Advisor federal Energy minister, Federal Cabinet Energy)",
+   "role": "CCC secretary, Elia"
   },
   {
    "time": "19:03",
@@ -3890,7 +3967,9 @@
    "sender": "Journalist De Dagelijkse Stroom",
    "text": "De Dagelijkse Stroom: past artikel aan naar 38.000. Vraagt naar timing E40. Antwoord: \"later deze avond\", geen uur.",
    "lang": "nl",
-   "file": "calls/1905_call_Press_to_CCC.txt"
+   "file": "calls/1905_call_Press_to_CCC.txt",
+   "to": "Bram Hendrickx (Spokesperson NL, Elia)",
+   "role": "Journalist (fictional outlet), De Dagelijkse Stroom"
   },
   {
    "time": "19:06",
@@ -3908,7 +3987,9 @@
    "sender": "Plant manager Polaris Chemicals",
    "text": "Polaris Chemicals: terug op net sinds 18u55, diesel gestopt. Bedanken.",
    "lang": "en",
-   "file": "calls/1908_call_Grid_user_to_CCNO.txt"
+   "file": "calls/1908_call_Grid_user_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "Industrial grid user (fictional), Polaris Chemicals Balen"
   },
   {
    "time": "19:10",
@@ -3962,7 +4043,9 @@
    "sender": "North Sea Wind Ops control",
    "text": "Offshore control: wind under 25 m/s at first farms, restart of 450 MW from 19:15. Full fleet not before 23:00.",
    "lang": "en",
-   "file": "calls/1914_call_Grid_user_to_CCP.txt"
+   "file": "calls/1914_call_Grid_user_to_CCP.txt",
+   "to": "Sofie De Wulf (CCP adequacy & balancing expert, Elia)",
+   "role": "Offshore wind operator control room (fictional), North Sea Wind Operations"
   },
   {
    "time": "19:15",
@@ -3971,7 +4054,9 @@
    "sender": "Insp. Jan Wouters",
    "text": "Wegpolitie: plannen vrijgave rijstrook om 21u, gebaseerd op info ter plaatse (1 man van aannemer). Vraagt bevestiging van Elia.",
    "lang": "nl",
-   "file": "calls/1915_call_Police_to_CCNO.txt"
+   "file": "calls/1915_call_Police_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "Highway police dispatch, Federale Wegpolitie Oost-Vlaanderen"
   },
   {
    "time": "19:16",
@@ -4034,7 +4119,9 @@
    "sender": "Camille Renard",
    "text": "CCC vérifie avec CC-Sud: 220.142 en service depuis 18h48, 220.143 hors service. Communiqué 19h00 à corriger.",
    "lang": "fr",
-   "file": "calls/1925_call_CCC_to_CC_Sud.txt"
+   "file": "calls/1925_call_CCC_to_CC_Sud.txt",
+   "to": "Julien Lambotte (Regional crisis cell lead South, Elia)",
+   "role": "Spokesperson FR, Elia"
   },
   {
    "time": "19:27",
@@ -4052,7 +4139,9 @@
    "sender": "Jolien Van Acker",
    "text": "Update aan FOD: piek verloopt rustig, Kempen volledig terug.",
    "lang": "en",
-   "file": "calls/1930_call_CCC_to_FOD_Economie.txt"
+   "file": "calls/1930_call_CCC_to_FOD_Economie.txt",
+   "to": "DG Energie duty officer (DG Energie liaison, FOD Economie)",
+   "role": "CCC secretary, Elia"
   },
   {
    "time": "19:31",
@@ -4124,7 +4213,8 @@
    "sender": "Thomas Lemaire",
    "text": "220.142 Arlon-Bastogne is back in service since 18:48. South Luxembourg is no longer N-0. 220.143 remains out (min 24h). CCP lead, Elia",
    "lang": "en",
-   "file": "email/1940_EXERCISE_Update_south_Luxembourg_220_142.eml"
+   "file": "email/1940_EXERCISE_Update_south_Luxembourg_220_142.eml",
+   "to": "Luc Weber (creos luxembourg), Nathalie Pirard (ores)"
   },
   {
    "time": "19:41",
@@ -4160,7 +4250,8 @@
    "sender": "Lt. Ilse Baert",
    "text": "Beste, Voor de debriefing: onze ploeg heeft van 16u10 tot 17u41 gewacht op bevestiging dat de lijn geaard was, terwijl dat volgens jullie sinds 16u57 het geval was. Graag een vaste contactpersoon en een actieve melding bij elke statuswijziging. Lt. Baert, OVD Brandweerzone Centrum",
    "lang": "nl",
-   "file": "email/1947_EXERCISE_Feedback_interventie_E40_Nevele.eml"
+   "file": "email/1947_EXERCISE_Feedback_interventie_E40_Nevele.eml",
+   "to": "Koenraad Verbist (elia), Stijn Goossens (elia)"
   },
   {
    "time": "19:52",
@@ -4169,7 +4260,9 @@
    "sender": "Luc Weber",
    "text": "Creos acknowledges 220.142 back. Asks for an estimate for 220.143. Answer: min 24h.",
    "lang": "en",
-   "file": "calls/1952_call_Neighbouring_TSO_to_CC_Sud.txt"
+   "file": "calls/1952_call_Neighbouring_TSO_to_CC_Sud.txt",
+   "to": "Amélie Masson (Regional dispatcher South, Elia)",
+   "role": "Control room operator, Creos Luxembourg"
   },
   {
    "time": "19:55",
@@ -4196,7 +4289,8 @@
    "sender": "Sofie De Wulf",
    "text": "Peak 13.6 GW at 18:15 (forecast 13.9). Imports max 3.1 GW, DR 350 MW, offshore loss 1.9 GW. Minimum margin 380 MW at 18:10. No load shedding needed.",
    "lang": "en",
-   "file": "email/2000_EXERCISE_Adequacy_evening_peak_summary.eml"
+   "file": "email/2000_EXERCISE_Adequacy_evening_peak_summary.eml",
+   "to": "Thomas Lemaire (elia), Hilde Vanroose (elia)"
   },
   {
    "time": "20:05",
@@ -4205,7 +4299,9 @@
    "sender": "Nathalie Pirard",
    "text": "ORES: remercie pour l'info de 19h41. Demande qu'à l'avenir les DSO reçoivent le même mail que Creos.",
    "lang": "fr",
-   "file": "calls/2005_call_DSO_to_CC_Sud.txt"
+   "file": "calls/2005_call_DSO_to_CC_Sud.txt",
+   "to": "Amélie Masson (Regional dispatcher South, Elia)",
+   "role": "DSO dispatcher Luxembourg, ORES"
   },
   {
    "time": "20:05",
@@ -4241,7 +4337,8 @@
    "sender": "Jolien Van Acker",
    "text": "Dear colleagues, please note the offshore wind loss was 1.9 GW (2.8 GW is the installed capacity). Our update v2 of 17:00 contained the wrong figure. Apologies.",
    "lang": "en",
-   "file": "email/2014_EXERCISE_Correction_offshore_figure.eml"
+   "file": "email/2014_EXERCISE_Correction_offshore_figure.eml",
+   "to": "DG Energie duty officer (fod economie), Cabinet Energy advisor (federal cabinet energy)"
   },
   {
    "time": "20:16",
@@ -4268,7 +4365,9 @@
    "sender": "Insp. Jan Wouters",
    "text": "Wegpolitie: geleider weg, ze openen linkerrijstrook rond 20u40 na veiligheidscheck.",
    "lang": "en",
-   "file": "calls/2018_call_Police_to_CCNO.txt"
+   "file": "calls/2018_call_Police_to_CCNO.txt",
+   "to": "Dries Martens (Regional dispatcher North, Elia)",
+   "role": "Highway police dispatch, Federale Wegpolitie Oost-Vlaanderen"
   },
   {
    "time": "20:20",
@@ -4322,7 +4421,9 @@
    "sender": "Thomas Lemaire",
    "text": "Release load-shedding preparation tranches 7 and 8. NCC informs regions.",
    "lang": "en",
-   "file": "calls/2031_call_CCP_to_NCC.txt"
+   "file": "calls/2031_call_CCP_to_NCC.txt",
+   "to": "Arnaud Wauters (NCC shift lead (national dispatching), Elia)",
+   "role": "CCP lead (Transmission), Elia"
   },
   {
    "time": "20:33",
@@ -4421,7 +4522,8 @@
    "sender": "Jolien Van Acker",
    "text": "- Evening peak passed without load shedding. Tranches 7+8 released 20:30. - All customers in Kempen and Herstal re-supplied. - South Luxembourg: 220.142 back in service 18:48. - E40 Nevele: one lane open since 20:40, full reopening expected tomorrow morning. - Remaining repairs tomorrow. Next update 08:00.",
    "lang": "en",
-   "file": "email/2046_EXERCISE_Elia_final_update_20_45_storm_A.eml"
+   "file": "email/2046_EXERCISE_Elia_final_update_20_45_storm_A.eml",
+   "to": "NCCN duty officer (nccn), DG Energie duty officer (fod economie), Cabinet Energy advisor (federal cabinet energy)"
   },
   {
    "time": "20:46",
@@ -4457,7 +4559,50 @@
    "sender": "Eline Moerman",
    "text": "Draft, to be completed by each cell: - Open: 380.141 earthed, repair tomorrow; E40 full reopening ~07:00. - Open: 220.143 (spacers), 220.135 (tower 57), 380.345 (heli inspection), 150.157 (contractor 07:00), Herstal busbar 1. - Main EMS restore overnight (IT). - Bastogne: technician on site overnight (refreezing risk). - Communication: check that all partners have the 1.9 GW figure.",
    "lang": "en",
-   "file": "email/2055_EXERCISE_Draft_handover_note_night_shift.eml"
+   "file": "email/2055_EXERCISE_Draft_handover_note_night_shift.eml",
+   "to": "Hilde Vanroose (elia), Thomas Lemaire (elia), Koenraad Verbist (elia), Laure Dethier (elia)"
+  }
+ ],
+ "releases": [
+  {
+   "time": "15:40",
+   "status": "published",
+   "lang": "nl",
+   "title": "Storm Aurel: windparken op zee tijdelijk stilgelegd",
+   "text": "Door storm Aurel zijn de windparken in het Belgische deel van de Noordzee automatisch stilgelegd. Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar. Elia compenseert dit met invoer uit de buurlanden en met reserves. De bevoorradingszekerheid komt op dit moment niet in het gedrang. Elia volgt de situatie nauwgezet op samen met de buurlanden.",
+   "file": "press/1540_published_Storm_Aurel_windparken_op_zee_.docx"
+  },
+  {
+   "time": "17:55",
+   "status": "published",
+   "lang": "en",
+   "title": "Storm Aurel: call to limit electricity use between 17:00 and 20:00",
+   "text": "Storm Aurel and low temperatures put the Belgian electricity system under pressure this evening. Together with the National Crisis Centre and FOD Economie, Elia asks everyone to limit electricity use between 17:00 and 20:00. As a precaution, Elia has prepared parts of the load-shedding plan. It has NOT been activated. Elia will communicate immediately if this changes. In the Kempen region, approximately 38,000 customers are without power following storm damage to a high-voltage line. Teams are working on restoration.",
+   "file": "press/1755_published_Storm_Aurel_call_to_limit_elec.docx"
+  },
+  {
+   "time": "19:00",
+   "status": "draft",
+   "lang": "fr",
+   "title": "Tempête Aurel: point de situation province de Luxembourg et Liège",
+   "text": "La liaison à haute tension Arlon-Bastogne reste hors service suite au givre. La région d'Arlon est alimentée par une seule liaison; aucune coupure clientèle n'est à déplorer à ce stade. À Herstal, un incident dans un poste a provoqué une coupure pour environ 6.500 clients de RESA; tous les clients sont réalimentés. Elia reste mobilisée toute la nuit.",
+   "file": "press/1900_draft_Temp_te_Aurel_point_de_situati.docx"
+  },
+  {
+   "time": "19:30",
+   "status": "published",
+   "lang": "fr",
+   "title": "Tempête Aurel: point de situation province de Luxembourg et Liège (v2)",
+   "text": "Une des deux liaisons à haute tension Arlon-Bastogne a été remise en service à 18h48. La seconde reste hors service suite à des dégâts dus au givre. À Herstal, un incident dans un poste a provoqué une coupure pour environ 6.500 clients de RESA; tous les clients sont réalimentés. Aucun délestage n'a été activé. Elia reste mobilisée toute la nuit.",
+   "file": "press/1930_published_Temp_te_Aurel_point_de_situati.docx"
+  },
+  {
+   "time": "20:30",
+   "status": "published",
+   "lang": "en",
+   "title": "Storm Aurel: evening peak passed without load shedding",
+   "text": "The evening peak has passed without the need for load shedding. Elia thanks everyone who limited their consumption. All customers in the Kempen region and in Herstal have been re-supplied. On the E40 at Nevele, one lane has reopened; the damaged high-voltage line will be repaired tomorrow. Offshore wind farms are progressively restarting.",
+   "file": "press/2030_published_Storm_Aurel_evening_peak_passe.docx"
   }
  ],
  "roster": [

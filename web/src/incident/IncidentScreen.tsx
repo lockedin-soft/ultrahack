@@ -9,7 +9,7 @@ import { ConflictList } from './ConflictList';
 import { IncidentHeader } from './IncidentHeader';
 import { IncidentMap } from './IncidentMap';
 import type { IncidentMapData } from './incident-map';
-import { conflictsAt, isWaiting, known, openActions, seconds, type Crisis, type Incident } from './model';
+import { conflictsAt, isOpen, known, openActions, seconds, type Crisis, type Incident } from './model';
 import { PeopleList } from './PeopleList';
 import { PreviewTile } from './PreviewTile';
 import { SiteDiagram } from './SiteDiagram';
@@ -33,7 +33,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
   const [mapSelection, setMapSelection] = useState<string>();
   const [siteSelection, setSiteSelection] = useState<string>();
   const actions = openActions(incident.actions, now);
-  const waiting = actions.filter(isWaiting).length;
+  const waiting = actions.filter(isOpen).length;
   const people = incident.people.filter(({ firstAt }) => known(firstAt, now));
   const teams = new Set(people.map(({ team }) => team)).size;
   const conflicts = conflictsAt(incident.conflicts, now);
@@ -67,7 +67,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
               <IncidentMap data={map} compact label={`Map of ${incident.title}, preview`} />
             </PreviewTile>
 
-            <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={actions.length} meta={waiting ? `${waiting} waiting` : undefined}
+            <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={actions.length} meta={waiting ? `${waiting} still open` : undefined}
               className={cn('order-3 max-h-[--spacing(124)] compact:col-span-2 full:order-2 full:col-span-1 full:max-h-none', ROW_ONE)}
               expanded={<div className="p-4"><ActionList actions={actions} now={now} /></div>}>
               {actions.length ? <ActionList actions={actions} now={now} /> : <p className="p-1 text-muted-foreground">No open actions at this time.</p>}

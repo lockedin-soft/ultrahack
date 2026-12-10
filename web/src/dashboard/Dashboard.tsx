@@ -1,21 +1,32 @@
 import type { ReactNode } from 'react';
-import { CalendarClock, GitFork, ListChecks, Map as MapIcon, Network, Siren } from 'lucide-react';
+import { CheckCheck, GitFork, ListChecks, Mail, Map as MapIcon, Megaphone, Network, Newspaper, Phone, Siren, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Pressable } from '@/components/ui/pressable';
-import { ElapsedCounter } from '@/incident/ElapsedCounter';
-import { LevelBadge } from '@/incident/LevelBadge';
+import { cn } from '@/lib/utils';
 import { IncidentMap } from '@/incident/IncidentMap';
 import type { IncidentMapData } from '@/incident/incident-map';
 import {
-  actionStatus, clockOf, conflictsAt, figureAt, isWaiting, known, openActions, phaseAt, seconds, SEVERITY, solved, stateTone, waited, type Crisis,
+  actionStatus, clockOf, conflictsAt, figureAt, isOpen, known, openActions, phaseAt, seconds, SEVERITY, solved, waited, type Crisis, type ExternalMessage,
 } from '@/incident/model';
+import { missing, reviewAt, STAGE_LABEL, waitingOn } from '@/incident/conflict-review';
+import { useReviews } from '@/incident/review-context';
 import { SOURCE_ICON } from '@/incident/TimelineLog';
 import { IncidentCard } from './IncidentCard';
+import { useLastSeen } from './use-last-seen';
+
+/** At least this many facts show, the new ones always. */
+const FACTS = 8;
+const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: string }> = {
+  release: { icon: Newspaper, label: 'Press release' },
+  statement: { icon: Mail, label: 'Statement' },
+  answer: { icon: Phone, label: 'Answer' },
+};
 
 /**
- * The operational picture of one crisis at the crisis clock: what is happening, how long it has run, and every incident as a tile,
- * the most severe first. A side column holds the crisis map, what needs attention, and the latest logged facts.
+ * The operational picture of one crisis at the crisis clock: key figures and every incident as a tile,
+ * the most severe first. A side column holds the crisis map, what needs attention, the latest facts (new ones since the viewer
+ * last looked are marked) and what was sent to the press.
  */
 export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenMap }: {
   crisis: Crisis;
@@ -26,8 +37,6 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
   onOpen: (id: string) => void;
   onOpenMap: () => void;
 }) {
-  const start = seconds(crisis.start);
-  const phase = phaseAt(crisis.phases, now);
   const live = crisis.incidents.filter((incident) => phaseAt(incident.phases, now));
   const open = live.filter((incident) => !solved(incident, now))
     .sort((a, b) => SEVERITY[phaseAt(a.phases, now)!.state] - SEVERITY[phaseAt(b.phases, now)!.state] || a.number - b.number);
@@ -36,11 +45,21 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
   const assets = [...crisisMap.lines, ...crisisMap.stations];
   const out = assets.filter(({ state }) => state === 'out').length;
   const isolated = assets.filter(({ state }) => state === 'underControl').length;
-  const conflicts = crisis.incidents.flatMap((incident) => conflictsAt(incident.conflicts, now).open.map((conflict) => ({ conflict, incident })));
-  const waiting = [...crisis.incidents.flatMap((incident) => openActions(incident.actions, now).filter(isWaiting).map((action) => ({ action, incident })) ),
-    ...openActions(crisis.actions, now).filter(isWaiting).map((action) => ({ action, incident: undefined }))]
+  const { events, people, actingAs, openConflict } = useReviews();
+  const conflicts = crisis.incidents.flatMap((incident) => conflictsAt(incident.conflicts, now).open.map((conflict) => {
+    const review = reviewAt(conflict, events, people, now);
+    return { conflict, incident, review, yours: waitingOn(review, actingAs) };
+  })).sort((a, b) => Number(Boolean(b.yours)) - Number(Boolean(a.yours)));
+  const waiting = [...crisis.incidents.flatMap((incident) => openActions(incident.actions, now).filter(isOpen).map((action) => ({ action, incident })) ),
+    ...openActions(crisis.actions, now).filter(isOpen).map((action) => ({ action, incident: undefined }))]
     .sort((a, b) => seconds(a.action.at) - seconds(b.action.at));
-  const latest = crisis.log.filter(({ at }) => known(at, now)).slice(-8).reverse();
+  const { seen, markSeen } = useLastSeen(`axiom.dashboard.seen.${crisis.id}`, now);
+  const isNew = (at: string) => seconds(at) > seen;
+  const facts = crisis.log.filter(({ at }) => known(at, now));
+  const fresh = facts.filter(({ at }) => isNew(at)).length;
+  const latest = facts.slice(-Math.max(FACTS, fresh)).reverse();
+  const external = crisis.external.filter(({ at }) => known(at, now)).reverse();
+  const sent = external.filter(({ status }) => status === 'sent').length;
   const figure = (label: string) => figureAt(crisis.figures.find((f) => f.label === label)!, now) ?? '—';
 
   const kpis = [
@@ -50,37 +69,11 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
     { label: 'Offshore lost', value: figure('Offshore lost'), note: `imports ${figure('Imports')}`, tone: 'text-foreground' },
     { label: 'Load shedding', value: figure('Load shedding'), note: 'tranches 7 and 8', tone: 'text-foreground' },
     { label: 'Open conflicts', value: String(conflicts.length), note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : 'text-foreground' },
-    { label: 'Actions waiting', value: String(waiting.length), note: 'blocked or waiting', tone: waiting.length ? 'text-op-degraded-foreground' : 'text-foreground' },
+    { label: 'Actions still open', value: String(waiting.length), note: 'no progress logged', tone: waiting.length ? 'text-op-degraded-foreground' : 'text-foreground' },
   ];
 
   return (
     <div className="font-display-scope min-h-full bg-background">
-      <header className="border-b bg-strip">
-        <div className="grid gap-x-8 gap-y-5 px-4 py-5 narrow:px-6 mid:grid-cols-[minmax(0,1fr)_auto]">
-          <div className="min-w-0">
-            <p className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">Dashboard</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <LevelBadge level={crisis.level} size="lg" />
-              <span className="t text-text-secondary">{crisis.id}</span>
-              {phase && <Badge variant={stateTone[phase.state].badge} shape="square" size="tag">{stateTone[phase.state].label}</Badge>}
-              <span className="flex items-center gap-1"><CalendarClock aria-hidden="true" className="size-3.5" />Tue 19 Jan 2027 · exercise</span>
-            </div>
-            <h1 className="mt-2 font-heading text-display tracking-tighter">{crisis.title}</h1>
-            <p className="mt-1 text-ui text-text-secondary">{crisis.location}</p>
-            <p className="mt-3 max-w-4xl text-sm text-text-tertiary">{crisis.description}</p>
-            {phase && (
-              <p className="mt-3 max-w-4xl text-sm text-foreground">
-                <span className="t mr-2 text-muted-foreground">{phase.at}</span>{phase.text}
-              </p>
-            )}
-          </div>
-          <div className="tile flex flex-col justify-center gap-2 self-end rounded-lg px-5 py-4 mid:min-w-80 mid:items-end mid:text-right">
-            <p className="flex items-center gap-2 text-xs text-muted-foreground"><span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-op-out" />Crisis running for</p>
-            <ElapsedCounter seconds={now - start} className="text-counter text-foreground" />
-            <p className="text-xs text-muted-foreground">Started <span className="t text-text-secondary">{crisis.start} CET</span> · handover <span className="t text-text-secondary">{crisis.end}</span></p>
-          </div>
-        </div>
-      </header>
 
       <div className="sticky top-0 z-(--z-sticky) border-b bg-background px-4 py-2.5 narrow:px-6">{clock}</div>
 
@@ -103,7 +96,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
             {open.length ? (
               <ul className="grid gap-3 compact:grid-cols-2">
                 {open.map((incident) => (
-                  <li key={incident.id}><IncidentCard incident={incident} map={maps[incident.id]} now={now} start={start} onOpen={() => onOpen(incident.id)} /></li>
+                  <li key={incident.id}><IncidentCard incident={incident} map={maps[incident.id]} now={now} onOpen={() => onOpen(incident.id)} /></li>
                 ))}
               </ul>
             ) : <p className="tile rounded-lg p-4 text-muted-foreground">No incident open at {clockOf(now)}.</p>}
@@ -112,7 +105,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
                 <h2 className="mt-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">Solved · {closed.length}</h2>
                 <ul className="grid gap-3 compact:grid-cols-2">
                   {closed.map((incident) => (
-                    <li key={incident.id}><IncidentCard incident={incident} map={maps[incident.id]} now={now} start={start} onOpen={() => onOpen(incident.id)} /></li>
+                    <li key={incident.id}><IncidentCard incident={incident} map={maps[incident.id]} now={now} onOpen={() => onOpen(incident.id)} /></li>
                   ))}
                 </ul>
               </>
@@ -138,47 +131,94 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
                 <Badge variant="count" size="sm">{conflicts.length + waiting.length}</Badge>
               </header>
               <ul className="max-h-[--spacing(90)] divide-y divide-border overflow-y-auto">
-                {conflicts.map(({ conflict, incident }) => (
+                {conflicts.map(({ conflict, incident, review, yours }) => (
                   <li key={conflict.id}>
-                    <Pressable onClick={() => onOpen(incident.id)} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent">
-                      <span className="flex items-center gap-2 text-2xs text-iq-conflict"><GitFork aria-hidden="true" className="size-3" />Conflict · incident {incident.number}</span>
+                    <Pressable onClick={() => openConflict(conflict.id)} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent">
+                      <span className="flex items-center gap-2 text-2xs text-iq-conflict">
+                        <GitFork aria-hidden="true" className="size-3 shrink-0" /><span className="truncate">Conflict · {incident.title}</span>
+                        {yours && <Badge variant="notification" size="sm" className="ml-auto">{yours}</Badge>}
+                      </span>
                       <span className="text-ui text-foreground">{conflict.subject}: {conflict.property.toLowerCase()}</span>
                       <span className="t text-2xs text-text-tertiary">{conflict.reports[0].value} vs {conflict.reports[1].value}</span>
+                      <span className="flex flex-wrap gap-x-2 text-3xs text-muted-foreground">
+                        <span className="text-iq-conflict">{STAGE_LABEL[review.stage]}</span>
+                        {review.proposal && <span className="t">{review.agreed.length} of {review.quorum} agree</span>}
+                        <span>{missing(review)}</span>
+                      </span>
                     </Pressable>
                   </li>
                 ))}
                 {waiting.map(({ action, incident }) => (
                   <li key={action.id}>
-                    <Pressable onClick={() => incident && onOpen(incident.id)} disabled={!incident} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent disabled:opacity-100">
+                    <Pressable onClick={() => (action.conflict ? openConflict(action.conflict) : incident && onOpen(incident.id))} disabled={!incident} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent disabled:opacity-100">
                       <span className="flex items-center gap-2 text-2xs">
-                        <Badge variant={actionStatus[action.status].badge} shape="square" size="tag">{actionStatus[action.status].label}</Badge>
-                        <span className="text-muted-foreground">{incident ? `incident ${incident.number}` : 'crisis-wide'} · {action.owner} · {waited(action.at, now)}</span>
+                        {action.conflict
+                          ? <Badge variant="conflict" shape="square" size="tag">Check</Badge>
+                          : <Badge variant={actionStatus[action.status].badge} shape="square" size="tag">{actionStatus[action.status].label}</Badge>}
+                        <span className="text-muted-foreground">{incident ? incident.title : 'crisis-wide'} · {action.owner} · {waited(action.at, now)}</span>
                       </span>
                       <span className="text-ui text-foreground">{action.title}</span>
                     </Pressable>
                   </li>
                 ))}
-                {!conflicts.length && !waiting.length && <li className="px-3 py-3 text-ui text-muted-foreground">Nothing waits at {clockOf(now)}.</li>}
+                {!conflicts.length && !waiting.length && <li className="px-3 py-3 text-ui text-muted-foreground">Nothing needs attention at {clockOf(now)}.</li>}
               </ul>
             </section>
 
             <section aria-labelledby="latest" className="tile overflow-hidden rounded-lg">
-              <header className="flex items-center gap-2 border-b bg-strip px-3 py-2">
-                <h2 id="latest" className="font-heading text-base">Latest highlights</h2>
+              <header className="flex min-h-11 items-center gap-2 border-b bg-strip py-1.5 pr-1.5 pl-3">
+                <h2 id="latest" className="font-heading text-base">Latest facts</h2>
+                {fresh > 0 && <Badge variant="notification" size="sm">{fresh} new</Badge>}
+                {fresh > 0 && <Button size="sm" variant="ghost" className="ml-auto" onClick={markSeen}><CheckCheck />Mark seen</Button>}
               </header>
-              <ol className="divide-y divide-border">
+              <ol className="max-h-[--spacing(120)] overflow-y-auto">
                 {latest.map((entry) => {
                   const Icon = SOURCE_ICON[entry.kind];
+                  const isFresh = isNew(entry.at);
                   return (
-                    <li key={entry.id} className="grid grid-cols-[--spacing(10)_minmax(0,1fr)] gap-2 px-3 py-2">
-                      <time className="t text-2xs text-muted-foreground">{entry.at}</time>
+                    <li key={entry.id} className={cn('relative grid grid-cols-[--spacing(10)_minmax(0,1fr)] gap-2 border-b px-3 py-2 last:border-b-0', isFresh && 'bg-primary/10')}>
+                      {isFresh && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-primary" />}
+                      <time className={cn('t text-2xs', isFresh ? 'text-primary' : 'text-muted-foreground')}>{entry.at}</time>
                       <span className="grid gap-0.5">
-                        <span className="line-clamp-2 text-ui text-text-secondary">{entry.title}</span>
-                        <span className="flex items-center gap-1 truncate text-3xs text-muted-foreground"><Icon aria-hidden="true" className="size-3" />{entry.source}</span>
+                        <span className={cn('line-clamp-2 text-ui', isFresh ? 'text-foreground' : 'text-text-secondary')}>{entry.title}</span>
+                        <span className="flex items-center gap-1 truncate text-3xs text-muted-foreground">
+                          <Icon aria-hidden="true" className="size-3" />{entry.source}
+                          {isFresh && <span className="sr-only"> · new since you last looked</span>}
+                        </span>
                       </span>
                     </li>
                   );
                 })}
+              </ol>
+              {fresh > 0 && <p className="border-t bg-strip px-3 py-1.5 text-3xs text-muted-foreground">Highlighted: new since you last looked, at {clockOf(seen)}.</p>}
+            </section>
+
+            <section aria-labelledby="external" className="tile overflow-hidden rounded-lg">
+              <header className="flex items-center gap-2 border-b bg-strip px-3 py-2">
+                <Megaphone aria-hidden="true" className="size-4 text-primary" />
+                <h2 id="external" className="font-heading text-base">External communication</h2>
+                <Badge variant="count" size="sm">{sent}</Badge>
+                <span className="ml-auto text-2xs text-muted-foreground">sent to the press</span>
+              </header>
+              <ol className="max-h-[--spacing(90)] divide-y divide-border overflow-y-auto">
+                {external.map((message) => {
+                  const { icon: Icon, label } = EXTERNAL[message.kind];
+                  return (
+                    <li key={message.id} className="grid grid-cols-[--spacing(10)_minmax(0,1fr)] gap-2 px-3 py-2">
+                      <time className="t text-2xs text-muted-foreground">{message.at}</time>
+                      <span className="grid gap-0.5">
+                        <span className="flex items-center gap-1.5 text-3xs text-muted-foreground">
+                          <Icon aria-hidden="true" className="size-3 shrink-0" />
+                          <span className="truncate">{label} · {message.to} · {message.by}</span>
+                          <span className="uppercase">{message.lang}</span>
+                          {message.status === 'draft' && <Badge variant="degraded" shape="square" size="tag">Draft · not sent</Badge>}
+                        </span>
+                        <span className={cn('line-clamp-2 text-ui', message.status === 'draft' ? 'text-text-tertiary' : 'text-text-secondary')}>{message.title}</span>
+                      </span>
+                    </li>
+                  );
+                })}
+                {!external.length && <li className="px-3 py-3 text-ui text-muted-foreground">Nothing sent to the press by {clockOf(now)}.</li>}
               </ol>
             </section>
           </aside>

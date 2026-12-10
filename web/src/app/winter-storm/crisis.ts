@@ -5,12 +5,12 @@
   One incident per tab of the crisis logging workbook, plus the evening-peak adequacy stream. For each:
   - log: the tab's rows, in English (the original Dutch or French is kept), and every message that mentions the incident;
   - actions: the ACTIES rows that belong to it, with the time a later source shows them done;
-  - conflicts: two sources that disagree on one fact, and when the disagreement was settled;
+  - conflicts: two sources that disagree on one fact. Who settles them, and when, comes from the reviews in reviews.ts;
   - phases and the site schematic: short English summaries of the logged state, each at the time it was logged.
   Statuses of actions, phase wording and schematic layout are an editorial reading of the logs. Nothing else is invented.
 */
-import type { Clock, Crisis, Figure, Incident, IncidentAction, IncidentConflict, LogEntry, Person, Phase, SiteSchema, SourceKind } from '@/incident/model';
-import { ACTIES, MESSAGES, ROSTER, TABS, type SourceMessage } from './sources';
+import type { Clock, Crisis, ExternalMessage, Figure, Incident, IncidentAction, IncidentConflict, LogEntry, Person, Phase, SiteSchema, SourceKind } from '@/incident/model';
+import { ACTIES, MESSAGES, RELEASES, ROSTER, TABS, type SourceMessage } from './sources';
 
 /* ───────────── sources → log entries ───────────── */
 
@@ -173,45 +173,60 @@ function peopleIn(entries: readonly LogEntry[]): Person[] {
 
 /* ───────────── actions: the ACTIES list, sorted to incidents ───────────── */
 
-type ActionNote = { incident: string; title: string; status: IncidentAction['status']; closedAt?: Clock; due?: string; detail?: string };
-/** One note per ACTIES row, in the workbook's order. A missing note leaves a row out (a duplicate). */
+type ActionNote = { incident: string; title: string; due?: string; detail?: string };
+/**
+ * One note per ACTIES row, in the workbook's order: the incident it belongs to and an English title. A missing note leaves a row out
+ * (a duplicate). Status and close time are not in the notes: they come from the row's own status column, see `fromWorkbook`.
+ */
 const ACTION_NOTES: (ActionNote | null)[] = [
-  { incident: 'crisis', title: 'Activate crisis cells CCP, CCI, CCC and the regional cells', status: 'in-progress', closedAt: '13:52' },
-  { incident: 'crisis', title: 'Ask KMI for an hourly wind and ice update (coast and Ardennes)', status: 'waiting-response' },
-  { incident: 'crisis', title: 'Postpone planned works, bring back elements in maintenance', status: 'in-progress', closedAt: '14:41' },
-  { incident: 'offshore', title: 'Request emergency import capacity from TenneT and RTE', status: 'waiting-response', closedAt: '14:48' },
-  { incident: 'arlon', title: 'Patrol 220.142/143 Arlon–Bastogne', status: 'in-progress', closedAt: '18:48', detail: 'N4 iced, patrol takes twice as long.' },
-  { incident: 'bastogne', title: 'Heat guns and a generator to Bastogne 220 kV', status: 'waiting-parts', closedAt: '17:30', detail: 'Four from the Namur warehouse; the fire brigade may lend more.' },
-  { incident: 'nevele', title: 'Patrol 380.141, contact fire brigade and police at the E40', status: 'in-progress', closedAt: '20:40' },
-  { incident: 'arlon', title: 'Inform Creos about the N-0 situation in South Luxembourg', status: 'in-progress', closedAt: '16:12' },
-  { incident: 'ems', title: 'IT: give the go once the back-up EMS is usable by dispatchers', status: 'waiting-response', closedAt: '17:40', detail: 'Back-up switch-over running, ready in about 30 minutes.' },
-  { incident: 'ems', title: 'Send switching agents to critical substations (emergency plan list)', status: 'in-progress', closedAt: '18:05', detail: 'Two agents per substation, eight substations.' },
-  { incident: 'kempen', title: 'Fluvius: can the MV grid take over the Balen load?', status: 'waiting-response', closedAt: '17:47' },
-  { incident: 'crisis', title: 'Notify NCCN (federal coordination) and FOD Economie', status: 'in-progress', closedAt: '16:58' },
-  { incident: 'peak', title: 'Evening peak: assess the shortfall, decide on a call to reduce consumption', status: 'in-progress', closedAt: '17:21' },
-  { incident: 'herstal', title: 'Herstal-Zoning: fire brigade on site, wait for the all-clear before entering', status: 'blocked', closedAt: '17:40', detail: 'Nobody enters before the SF6 check.' },
-  { incident: 'peak', title: 'Prepare load-shedding tranches 7 and 8 (do NOT activate)', status: 'planned', closedAt: '20:31', detail: 'Prepared only, not activated.' },
-  { incident: 'offshore', title: 'Correct the offshore figure everywhere: 1.9 GW, not 2.8', status: 'in-progress', closedAt: '20:14', detail: 'Earlier messages and partner notes still carry 2.8 GW.' },
-  { incident: 'peak', title: 'Call to reduce consumption 17:00–20:00 via NCCN and FOD', status: 'in-progress', closedAt: '17:48' },
-  { incident: 'nevele', title: 'Tell the E40 fire brigade that 380.141 is earthed', status: 'blocked', closedAt: '17:41', detail: 'Earthed at 16:57.' },
-  { incident: 'kempen', title: 'Polaris Chemicals: confirm diesel autonomy (more than 4 h?)', status: 'waiting-response', closedAt: '18:02' },
-  { incident: 'arlon', title: '220.143: plan the repair of the damaged spacers (at least 24 h)', status: 'waiting-parts', due: 'at least 24 h', detail: 'Broken spacers at towers 31–33.' },
-  { incident: 'crisis', title: 'Update DG Energie every 30 minutes', status: 'in-progress' },
-  { incident: 'kempen', title: 'Repair 150.157: book the line contractor for 07:00 tomorrow', status: 'planned', due: 'tomorrow 07:00', detail: 'Tree between towers 12 and 13.' },
-  { incident: 'arlon', title: 'Tell Creos and ORES that 220.142 is back', status: 'in-progress', closedAt: '19:41' },
-  { incident: 'nevele', title: 'E40: agree with highway police when a lane can reopen', status: 'waiting-response', closedAt: '20:40', detail: 'Highway police plans 21:00; CCI estimated 19:30.' },
+  { incident: 'crisis', title: 'Activate crisis cells CCP, CCI, CCC and the regional cells' },
+  { incident: 'crisis', title: 'Ask KMI for an hourly wind and ice update (coast and Ardennes)' },
+  { incident: 'crisis', title: 'Postpone planned works, bring back elements in maintenance' },
+  { incident: 'offshore', title: 'Request emergency import capacity from TenneT and RTE' },
+  { incident: 'arlon', title: 'Patrol 220.142/143 Arlon–Bastogne', detail: 'N4 iced, patrol takes twice as long.' },
+  { incident: 'bastogne', title: 'Heat guns and a generator to Bastogne 220 kV', detail: 'Four from the Namur warehouse; the fire brigade may lend more.' },
+  { incident: 'nevele', title: 'Patrol 380.141, contact fire brigade and police at the E40' },
+  { incident: 'arlon', title: 'Inform Creos about the N-0 situation in South Luxembourg' },
+  { incident: 'ems', title: 'IT: give the go once the back-up EMS is usable by dispatchers', detail: 'Back-up switch-over running, ready in about 30 minutes.' },
+  { incident: 'ems', title: 'Send switching agents to critical substations (emergency plan list)', detail: 'Two agents per substation, eight substations.' },
+  { incident: 'kempen', title: 'Fluvius: can the MV grid take over the Balen load?' },
+  { incident: 'crisis', title: 'Notify NCCN (federal coordination) and FOD Economie' },
+  { incident: 'peak', title: 'Evening peak: assess the shortfall, decide on a call to reduce consumption' },
+  { incident: 'herstal', title: 'Herstal-Zoning: fire brigade on site, wait for the all-clear before entering', detail: 'Nobody enters before the SF6 check.' },
+  { incident: 'peak', title: 'Prepare load-shedding tranches 7 and 8 (do NOT activate)', detail: 'Prepared only, not activated.' },
+  { incident: 'offshore', title: 'Correct the offshore figure everywhere: 1.9 GW, not 2.8', detail: 'Earlier messages and partner notes still carry 2.8 GW.' },
+  { incident: 'peak', title: 'Call to reduce consumption 17:00–20:00 via NCCN and FOD' },
+  { incident: 'nevele', title: 'Tell the E40 fire brigade that 380.141 is earthed', detail: 'Earthed at 16:57.' },
+  { incident: 'kempen', title: 'Polaris Chemicals: confirm diesel autonomy (more than 4 h?)' },
+  { incident: 'arlon', title: '220.143: plan the repair of the damaged spacers (at least 24 h)', due: 'at least 24 h', detail: 'Broken spacers at towers 31–33.' },
+  { incident: 'crisis', title: 'Update DG Energie every 30 minutes' },
+  { incident: 'kempen', title: 'Repair 150.157: book the line contractor for 07:00 tomorrow', due: 'tomorrow 07:00', detail: 'Tree between towers 12 and 13.' },
+  { incident: 'arlon', title: 'Tell Creos and ORES that 220.142 is back' },
+  { incident: 'nevele', title: 'E40: agree with highway police when a lane can reopen', detail: 'Highway police plans 21:00; CCI estimated 19:30.' },
   null,
-  { incident: 'crisis', title: 'Night shift handover at 21:00: secretaries prepare the note', status: 'planned', due: '21:00' },
-  { incident: 'huy', title: '380.345: helicopter inspection at first light', status: 'planned', due: 'first light' },
-  { incident: 'peak', title: 'Release the load-shedding preparation (tranches 7 and 8)', status: 'in-progress', closedAt: '20:31' },
-  { incident: 'kempen', title: 'Correct the De Dagelijkse Stroom article: 38,000, not 83,000', status: 'waiting-response', closedAt: '19:05' },
-  { incident: 'laroche', title: 'Defence 4×4 vehicles for Ardennes patrols tomorrow, via NCCN', status: 'waiting-response', closedAt: '19:37', detail: '25 cm of snow on the access to tower 57.' },
-  { incident: 'nevele', title: 'Debriefing: one fixed fire-brigade contact for line incidents', status: 'planned', due: 'debriefing' },
+  { incident: 'crisis', title: 'Night shift handover at 21:00: secretaries prepare the note', due: '21:00' },
+  { incident: 'huy', title: '380.345: helicopter inspection at first light', due: 'first light' },
+  { incident: 'peak', title: 'Release the load-shedding preparation (tranches 7 and 8)' },
+  { incident: 'kempen', title: 'Correct the De Dagelijkse Stroom article: 38,000, not 83,000' },
+  { incident: 'laroche', title: 'Defence 4×4 vehicles for Ardennes patrols tomorrow, via NCCN', detail: '25 cm of snow on the access to tower 57.' },
+  { incident: 'nevele', title: 'Debriefing: one fixed fire-brigade contact for line incidents', due: 'debriefing' },
 ];
+/**
+ * The ACTIES status column, as the workbook has it at the end of the exercise: "open", "ongoing" or "en cours", "prepared",
+ * "closed" or "closed HH:MM". A closed row without a time closes at the time it was logged.
+ */
+function fromWorkbook(status: string, at: Clock): Pick<IncidentAction, 'status' | 'closedAt' | 'logged'> {
+  const closed = /^closed(?:\s+(\d\d:\d\d))?/i.exec(status);
+  if (closed) return { status: 'open', closedAt: closed[1] ?? at, logged: status };
+  if (/^(ongoing|en cours)$/i.test(status)) return { status: 'in-progress', logged: status };
+  if (/^prepared$/i.test(status)) return { status: 'prepared', logged: status };
+  return { status: 'open', logged: status };
+}
+
 const ACTIONS = ACTIES.flatMap((row, index) => {
   const note = ACTION_NOTES[index];
   if (!note) return [];
-  return [{ ...note, id: `acties-${index}`, at: row.time, owner: row.who === 'CM' ? 'Main crisis room' : row.who }];
+  return [{ ...note, ...fromWorkbook(row.status, row.time), id: `acties-${index}`, at: row.time, owner: row.who === 'CM' ? 'Main crisis room' : row.who }];
 });
 const actionsFor = (incident: string): IncidentAction[] => ACTIONS.filter((a) => a.incident === incident).map(({ incident: _, ...a }) => a);
 
@@ -219,60 +234,54 @@ const actionsFor = (incident: string): IncidentAction[] => ACTIONS.filter((a) =>
 
 const CONFLICTS: Record<string, IncidentConflict[]> = {
   nevele: [
-    { id: 'nevele-location', subject: '380.141 fault', property: 'Where the conductor came down',
+    { id: 'nevele-location', audience: 'external', subject: '380.141 fault', property: 'Where the conductor came down',
       reports: [{ value: '7.9 km from Nevele, towards Lovendegem', source: 'Distance protection (CCNO logging)', at: '15:52' },
         { value: '1.8 km from Nevele, at the E40 crossing', source: 'Patroller on site (CCNO logging)', at: '16:08' }],
-      impact: 'The 16:41 tweet still placed the conductor "near Lovendegem".', suggestion: 'Use the patroller’s position.',
-      resolvedAt: '16:10', resolution: 'CCNO corrected the log: the fault locator was wrong.' },
-    { id: 'nevele-earthing', subject: 'Fire brigade at the E40', property: 'Is 380.141 earthed?',
+      impact: 'The 16:41 tweet still placed the conductor "near Lovendegem".', suggestion: 'Use the patroller’s position.' },
+    { id: 'nevele-earthing', audience: 'external', subject: 'Fire brigade at the E40', property: 'Is 380.141 earthed?',
       reports: [{ value: 'NOT earthed, keep 30 m away', source: 'CCI to the fire officer (WhatsApp)', at: '16:10' },
         { value: 'Earthed at both ends', source: 'CCNO logging', at: '16:57' }],
-      impact: 'The fire brigade still works from the 16:10 message and keeps its distance.', suggestion: 'Call the fire officer (OVD) now.',
-      resolvedAt: '17:41', resolution: 'CC North called the fire officer at 17:41. The crew had waited an hour.' },
-    { id: 'nevele-lane', subject: 'E40 towards Bruges', property: 'When one lane can reopen',
+      impact: 'The fire brigade still works from the 16:10 message and keeps its distance.', suggestion: 'Call the fire officer (OVD) now.' },
+    { id: 'nevele-lane', audience: 'external', subject: 'E40 towards Bruges', property: 'When one lane can reopen',
       reports: [{ value: 'Around 19:30', source: 'CCI estimate (Teams · CCP CCI)', at: '19:13' },
         { value: '21:00', source: 'Highway police, from the contractor on site', at: '19:15' }],
-      impact: 'Traffic information and the press quote different times.', suggestion: 'Say "later this evening" until the conductor is off.',
-      resolvedAt: '19:39', resolution: 'CCI: 19:30 is not realistic. One lane opened at 20:40.' },
+      impact: 'Traffic information and the press quote different times.', suggestion: 'Say "later this evening" until the conductor is off.' },
   ],
   arlon: [
-    { id: 'arlon-press', subject: 'Arlon–Bastogne', property: 'Status in the 19:00 press draft',
+    { id: 'arlon-press', audience: 'external', subject: 'Arlon–Bastogne', property: 'Status in the 19:00 press draft',
       reports: [{ value: 'Both circuits out', source: 'CCC press draft 19:00', at: '19:16' },
         { value: '220.142 in service since 18:48', source: 'CC-Sud logging', at: '18:48' }],
-      impact: 'ORES heard the old status and kept its crews on alert.', resolvedAt: '19:27', resolution: 'CC-Sud confirmed; the draft was corrected before it went out.' },
+      impact: 'ORES heard the old status and kept its crews on alert.' },
   ],
   bastogne: [
-    { id: 'bastogne-heatguns', subject: 'Heat guns at Bastogne', property: 'Have the heat guns arrived?',
+    { id: 'bastogne-heatguns', audience: 'internal', subject: 'Heat guns at Bastogne', property: 'Have the heat guns arrived?',
       reports: [{ value: 'Six working (2 fire brigade, 4 from Namur)', source: 'CC-Sud logging 17:30 and 18:02', at: '18:02' },
         { value: 'Still expected', source: 'CC-Sud logging, hidden row', at: '18:29' }],
       impact: 'A hidden row in the workbook contradicts the rows above it.', suggestion: 'Trust the 18:02 row; the field confirmed the Namur truck.' },
   ],
   laroche: [
-    { id: 'laroche-trip', subject: '220.135 Bastogne–La Roche', property: 'Trip time',
+    { id: 'laroche-trip', audience: 'internal', subject: '220.135 Bastogne–La Roche', property: 'Trip time',
       reports: [{ value: '15:42', source: 'CC-Sud logging; briefing 15:31', at: '15:43' },
         { value: '16:42', source: 'CCI overhead lines expert (Teams · General)', at: '16:46' }],
       impact: 'Sets the order of the Ardennes trips.', suggestion: 'Keep 15:42: the logging and the 15:31 briefing agree.' },
   ],
   kempen: [
-    { id: 'kempen-customers', subject: 'Kempen outage', property: 'Customers without power',
+    { id: 'kempen-customers', audience: 'external', subject: 'Kempen outage', property: 'Customers without power',
       reports: [{ value: '38,000', source: 'Fluvius in writing (WhatsApp · DSO liaison)', at: '16:43' },
         { value: '83,000', source: 'Spokesperson’s phone note; De Dagelijkse Stroom 17:20', at: '16:52' }],
-      impact: 'A news site publishes 83,000 "according to Elia".', suggestion: 'Use the written Fluvius figure, 38,000.',
-      resolvedAt: '18:33', resolution: 'Fluvius: the peak was 38,000, never 83,000. The article was corrected at 19:05.' },
+      impact: 'A news site publishes 83,000 "according to Elia".', suggestion: 'Use the written Fluvius figure, 38,000.' },
   ],
   offshore: [
-    { id: 'offshore-loss', subject: 'Offshore wind', property: 'Generation lost in the storm',
+    { id: 'offshore-loss', audience: 'external', subject: 'Offshore wind', property: 'Generation lost in the storm',
       reports: [{ value: '2.8 GW', source: 'CCP 14:25 (installed capacity); EN statement 15:02; update v2 17:00; FOD 18:15', at: '14:25' },
         { value: '1.9 GW', source: 'CCP correction after the operator’s call', at: '15:05' }],
-      impact: 'Partners still quote 2.8 GW: Belga EN desk, update v2 and the FOD statement of 18:15.', suggestion: 'Send the correction to every partner who got 2.8.',
-      resolvedAt: '20:14', resolution: 'Correction sent to FOD and partners at 20:14.' },
+      impact: 'Partners still quote 2.8 GW: Belga EN desk, update v2 and the FOD statement of 18:15.', suggestion: 'Send the correction to every partner who got 2.8.' },
   ],
   peak: [
-    { id: 'peak-tranche', subject: 'Load-shedding plan', property: 'Is tranche 7 active?',
+    { id: 'peak-tranche', audience: 'external', subject: 'Load-shedding plan', property: 'Is tranche 7 active?',
       reports: [{ value: 'Activated as a precaution', source: 'NCCN situation update 18:00', at: '18:05' },
         { value: 'Prepared, NOT activated', source: 'CM and CCP decision', at: '17:21' }],
-      impact: 'Federal partners believe load shedding is running.', suggestion: 'CCC calls NCCN for a written correction.',
-      resolvedAt: '18:32', resolution: 'NCCN sent a correction at 18:32. No public message said "activated".' },
+      impact: 'Federal partners believe load shedding is running.', suggestion: 'CCC calls NCCN for a written correction.' },
   ],
 };
 
@@ -667,6 +676,25 @@ const CRISIS_LOG = byTime([
   ...Object.keys(TABS).flatMap((tab) => tabLog(tab)),
 ]);
 
+/* ───────────── external communication: what the crisis team sent to the press ───────────── */
+
+const EXTERNAL: ExternalMessage[] = [
+  ...RELEASES.map((r) => ({
+    id: r.file, at: r.time, kind: 'release' as const, status: r.status === 'draft' ? 'draft' as const : 'sent' as const,
+    to: 'All media', by: 'CCC', title: r.title, text: r.text, lang: r.lang,
+  })),
+  // Statements e-mailed to a press agency.
+  ...MESSAGES.filter((m) => m.kind === 'email' && /\(belga\)/i.test(m.to ?? '')).map((m) => ({
+    id: m.file, at: m.time, kind: 'statement' as const, status: 'sent' as const,
+    to: 'Belga', by: m.sender, title: m.channel.replace('E-mail · ', ''), text: m.text, lang: m.lang,
+  })),
+  // Journalists who called a spokesperson, with the answer they were given.
+  ...MESSAGES.filter((m) => m.kind === 'call' && /journalist/i.test(m.role ?? '')).map((m) => ({
+    id: m.file, at: m.time, kind: 'answer' as const, status: 'sent' as const,
+    to: m.role!.split(', ').at(-1)!, by: (m.to ?? '').replace(/ \(.*/, ''), title: m.text, lang: m.lang,
+  })),
+].sort((a, b) => a.at.localeCompare(b.at));
+
 export const WINTER_STORM: Crisis = {
   id: 'SYN-2027-S1',
   scenarioId: 'S1',
@@ -698,4 +726,5 @@ export const WINTER_STORM: Crisis = {
   actions: actionsFor('crisis'),
   conflicts: [],
   log: CRISIS_LOG,
+  external: EXTERNAL,
 };
