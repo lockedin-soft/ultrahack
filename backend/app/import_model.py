@@ -12,7 +12,7 @@ from functools import cached_property
 from http.client import HTTPException, HTTPSConnection
 from typing import Any
 
-from .import_tool import DOCUMENT_TOOL, MODEL, PROFILE, PROVIDER, TOOL
+from .import_tool import DOCUMENT_TOOL, FULL_MODEL, MODEL, PROFILE, PROVIDER, TOOL
 
 
 _SLUG = r"[a-z0-9][a-z0-9._-]*"
@@ -82,13 +82,32 @@ def _request(api_key: str, path: str, error: str, payload: dict[str, Any] | None
     return result
 
 
-def _endpoint_prices(pricing: object) -> tuple[Decimal, Decimal, Decimal]:
-    if not isinstance(pricing, dict) or pricing.get("overrides", []) != []:
-        # Conditional rates and auxiliary billable units are not fenced by the
-        # documented prompt/completion/request routing price limits.
+def _endpoint_prices(pricing: object, *, allow_prompt_tiers: bool = False) -> tuple[Decimal, Decimal, Decimal]:
+    if not isinstance(pricing, dict):
         raise ValueError(_PRICING_ERROR)
+    overrides = pricing.get("overrides", [])
+    if not isinstance(overrides, list) or (overrides and not allow_prompt_tiers):
+        raise ValueError(_PRICING_ERROR)
+    base = {key: value for key, value in pricing.items() if key != "overrides"}
+    prompt, completion, request = _flat_prices(base)
+    for tier in overrides:
+        if (not isinstance(tier, dict) or type(tier.get("min_prompt_tokens")) is not int
+                or tier["min_prompt_tokens"] <= 0
+                or not tier.keys() <= {"min_prompt_tokens", "prompt", "completion", "input_cache_read", "request"}
+                or tier.keys() == {"min_prompt_tokens"}):
+            raise ValueError(_PRICING_ERROR)
+        input_rate, output_rate, request_rate = _flat_prices({
+            **base, **{key: value for key, value in tier.items() if key != "min_prompt_tokens"},
+        })
+        prompt = max(prompt, input_rate)
+        completion = max(completion, output_rate)
+        request = max(request, request_rate)
+    return prompt, completion, request
+
+
+def _flat_prices(pricing: dict) -> tuple[Decimal, Decimal, Decimal]:
     known = _MEDIA_PRICES | _UNCAPPED_PRICES | {
-        "prompt", "completion", "request", "input_cache_read", "discount", "overrides",
+        "prompt", "completion", "request", "input_cache_read", "discount",
     }
     if pricing.keys() - known:
         raise ValueError(_PRICING_ERROR)
@@ -120,8 +139,8 @@ class OpenRouter:
         self._model = model
         self._provider = provider
         self._output_tokens = output_tokens
-        if forced_tool and (model, provider) != (MODEL, PROVIDER):
-            raise ValueError(f"{PROFILE} requires {MODEL}@{PROVIDER}.")
+        if forced_tool and (provider != PROVIDER or model not in (MODEL, FULL_MODEL)):
+            raise ValueError(f"{PROFILE} requires {MODEL} or {FULL_MODEL} on {PROVIDER}.")
         self.forced_tool = forced_tool
 
     @classmethod
@@ -205,7 +224,9 @@ class OpenRouter:
             if type(prompt_limit) is not int or prompt_limit <= 0:
                 raise ValueError(_DISCOVERY_ERROR)
             input_limit = min(input_limit, prompt_limit)
-        prompt, completion, request = _endpoint_prices(endpoint.get("pricing"))
+        prompt, completion, request = _endpoint_prices(
+            endpoint.get("pricing"), allow_prompt_tiers=self.forced_tool and self._model == FULL_MODEL,
+        )
         try:
             with localcontext() as ctx:
                 ctx.rounding = ROUND_CEILING

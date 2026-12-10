@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from backend.app import import_model
-from backend.app.import_tool import DOCUMENT_TOOL, MODEL, PROVIDER, definition
+from backend.app.import_tool import DOCUMENT_TOOL, FULL_MODEL, MODEL, PROVIDER, definition
 from test_conversational_import import AUTH, DATASET_ID, S1, S2, SCENARIOS, _query, _sample, dataset
 
 
@@ -45,6 +45,46 @@ def test_forced_provider_uses_native_arguments_without_reencoding(monkeypatch):
     with pytest.raises(ValueError, match="ZDR contract"):
         import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True).complete(messages, tool=tools)
     assert len(calls) == 1
+
+
+def test_full_azure_reserves_maximum_of_advertised_tiers_without_repricing_usage(monkeypatch):
+    base = {"prompt": ".0000025", "completion": ".000015", "input_cache_read": ".00000025"}
+    tiers = [
+        {"min_prompt_tokens": 272000, "prompt": ".000005", "completion": ".0000225", "input_cache_read": ".0000005"},
+        {"min_prompt_tokens": 750000, "completion": ".000025", "request": ".003"},
+    ]
+    route = {"tag": PROVIDER, "model_id": FULL_MODEL, "context_length": 1050000, "max_completion_tokens": 128000,
+             "safety_retention": False, "supported_parameters": ["reasoning", "tools", "tool_choice",
+                  "max_completion_tokens", "structured_outputs"], "pricing": {**base, "overrides": tiers}}
+    sent = []
+
+    def gateway(_key, path, _error, payload=None):
+        if path == "endpoints/zdr":
+            return {"data": [route]}
+        if payload is None:
+            return {"data": {"id": FULL_MODEL, "architecture": {"input_modalities": ["text"],
+                              "output_modalities": ["text"]}, "endpoints": [route]}}
+        sent.append(payload)
+        return {"model": FULL_MODEL, "provider": "Azure", "usage": {"cost": ".0025", "completion_tokens": 45},
+                "choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [{"type": "function",
+                    "function": {"name": DOCUMENT_TOOL, "arguments": '{"candidates":[]}'}}]}}]}
+
+    monkeypatch.setattr(import_model, "_request", gateway)
+    model = import_model.OpenRouter("test", FULL_MODEL, PROVIDER, 4096, forced_tool=True)
+    messages = [{"role": "user", "content": "QA"}]
+    tool = definition({}, True)
+    assert model.estimate(messages, tool=tool) == Decimal("5.3554")
+    assert model.complete(messages, tool=tool)[1] == Decimal(".0025")
+    assert {key: Decimal(rate) for key, rate in sent[0]["provider"]["max_price"].items()} == {
+        "prompt": Decimal(5), "completion": Decimal(25), "request": Decimal(".003"),
+    }
+
+    for unknown in ({"internal_reasoning": ".001"}, {"conditions": {}}, {"min_prompt_tokens": True},
+                    {"input_cache_read": ".01"}):
+        route["pricing"]["overrides"] = [{**tiers[0], **unknown}]
+        with pytest.raises(ValueError, match="cannot bound"):
+            import_model.OpenRouter("test", FULL_MODEL, PROVIDER, 4096, forced_tool=True).complete(messages, tool=tool)
+    assert len(sent) == 1
 
 
 @pytest.mark.parametrize(("arguments", "status", "reason"), [
