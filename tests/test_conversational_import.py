@@ -277,7 +277,8 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset)
             return Decimal(".001")
 
         def complete(self, messages):
-            body = json.loads(messages[1]["content"])["current"]["body"]
+            current = json.loads(messages[1]["content"])["current"]
+            body = current["body"] if "body" in current else "\n".join(line for _, line in current["lines"])
             if "OVD: ter plaatse Pepingen" in body:
                 claim = {"kind": "occurrence", "name": "safety_confirmation", "modality": "asserted",
                          "evidence": "Antwoord: ja, volledige post spanningsloos sinds 07u42.",
@@ -379,7 +380,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             else:
                 assert not request.get("evidence_only") and "operating_status" in request["properties"]
             calls.append(current["record_id"])
-            body = current["body"]
+            body = current["body"] if "body" in current else "\n".join(line for _, line in current["lines"])
             candidate = None
             if "Checking current status." in body:
                 assert request["preceding"] == []
@@ -907,6 +908,45 @@ def test_value_selector_cannot_expand_evidence_or_replace_a_typed_property(clien
     assert outside["rejection"] == boolean["rejection"] == "value_span must be a nonempty range within the cited evidence"
     assert both["rejection"] == typed["rejection"] == "value_span is only for non-property candidates without value"
     assert all(r["claim_id"] is None for r in (outside, boolean, both, typed))
+
+
+def test_email_prompt_keeps_original_nonblank_slots_and_proposal_evidence(client, dataset):
+    root = dataset.parents[2]
+    dataset.unlink()
+    relative = Path(SCENARIOS[S1]) / "email/1727_EXERCISE_Proposed_public_call_to_reduce_.eml"
+    destination = root / relative
+    destination.parent.mkdir()
+    copyfile(DATA / relative, destination)
+    original, = _sample(S1, str(Path("email") / destination.name))
+    lines = original.body.split("\n")
+
+    class Model:
+        version = "email-slot-qa"
+
+        def estimate(self, messages):
+            return Decimal(0)
+
+        def complete(self, messages):
+            current = json.loads(messages[1]["content"])["current"]
+            assert current["lines"] == [[i, line] for i, line in enumerate(lines, 1) if line.strip()]
+            slot, = [i for i, line in current["lines"] if "Proposed text" in line]
+            blank = next(i for i, line in enumerate(lines, 1) if not line.strip())
+            proposal = {"kind": "communication", "name": "public_appeal_proposal", "modality": "planned"}
+            return json.dumps([{**proposal, "line": i} for i in (slot, blank, len(lines) + 1)]), Decimal(0)
+
+    _run(client, Model(), root)
+    accepted, empty, outside = _query("""
+        SELECT r.body, r.locator, c.interpretation, c.claim_id, c.rejection
+        FROM import_records r JOIN import_extractions e ON e.record_id=r.id
+        JOIN import_candidates c ON c.extraction_id=e.id ORDER BY c.ordinal
+    """)
+    assert accepted["body"] == original.body and accepted["locator"] == "mime:1"
+    citation = accepted["interpretation"]["citation"]
+    assert accepted["body"][citation["start"]:citation["end"]] == citation["quote"]
+    assert citation["locator"] == "mime:1" and accepted["interpretation"]["modality"] == "planned"
+    assert all(row["claim_id"] is None for row in (accepted, empty, outside))
+    assert empty["rejection"] == "a nonempty verbatim evidence quote is required"
+    assert outside["rejection"] == "source line is outside the cited record"
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):
