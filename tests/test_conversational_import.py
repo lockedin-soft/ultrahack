@@ -380,7 +380,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             if "Checking current status." in body:
                 assert request["preceding"] == []
             if "E40 1 lane 20:40" in body:
-                assert current["source_time"] is None
+                assert current["metadata"]["source_time"] is None
                 candidate = {"kind": "occurrence", "name": "traffic_update", "modality": "asserted",
                              "evidence": "E40 1 lane 20:40", "time_text": "20:40"}
             for name, quote in quotes.items():
@@ -837,7 +837,10 @@ def test_indexed_correction_is_evidence_and_independent_report_projects(client, 
     _, ids, submit = _submit_source_records(client, "Regions.json", S1, source)
     communication = {"kind": "communication", "name": "fault_location", "subject": "380.141",
                      "modality": "asserted", "line": 1}
-    original, = submit(0, [communication])
+    original, paraphrase = submit(0, [communication, {**communication, "value": "paraphrased location"}])
+    assert paraphrase["rejection"] == "non-property value must be a verbatim excerpt"
+    assert original["interpretation"]["value"] is None
+    assert original["interpretation"]["citation"]["quote"] == source[0]["body"]
     amended, = submit(1, [{**communication, "corrects": 1, "context": [{"source": 1, "line": 1}]}])
     assert original["claim_id"] is None and amended["claim_id"] is None
     correction = amended["interpretation"]
@@ -846,8 +849,13 @@ def test_indexed_correction_is_evidence_and_independent_report_projects(client, 
 
     source = records(S3, "General.json", {"/messages/25"})
     _, _, submit = _submit_source_records(client, "General.json", S3, source)
-    report, = submit(0, [{"kind": "property", "name": "operating_status", "value": "in_service",
-                           "subject": "150.1529", "modality": "observed", "line": 1}])
+    observation = {"kind": "property", "name": "operating_status", "value": "in_service",
+                   "subject": "150.1529", "modality": "observed", "line": 1}
+    report, metadata_time = submit(0, [observation, {**observation, "time_text": source[0]["source_time"]}])
+    assert metadata_time["rejection"] == "time_text is not grounded in cited evidence"
+    assert metadata_time["claim_id"] is None
+    assert report["interpretation"]["time_basis"] == "inferred_source"
+    assert report["interpretation"]["event_at"] == "2027-02-25T13:21:00Z"
     claim = client.get(f"/api/claims/{report['claim_id']}").raise_for_status().json()
     assert claim["source_id"] == "antoine@example.test" and claim["value"] == "in_service"
     assert claim["provenance"]["origin"]["type"] == "independent"
@@ -979,7 +987,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v7+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v8+grouping-v2/grouping-qa"}
     ]
 
 
