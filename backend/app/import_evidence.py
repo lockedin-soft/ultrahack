@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -21,7 +21,7 @@ from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, dumps, iso, submit_claim, utc_now
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
-from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS, DOCUMENT_VALUE_GUIDANCE, VALUE_GUIDANCE,
+from .import_interpretation import (DOCUMENT_CHANNELS, DOCUMENT_VALUE_GUIDANCE, VALUE_GUIDANCE,
                                     VERSION, CORRECTION, RELAY, References, available, candidate_parts,
                                     email_proposal_lines, interpret, messages)
 from .import_pdf_spans import pdf_spans
@@ -80,6 +80,7 @@ class SourceEvidence(BaseModel):
     scenario_ids: list[str] = Field(min_length=1)
     config_version: str = Field(min_length=1, max_length=200)
     model_version: str = Field(min_length=1, max_length=300)
+    context_policy: Literal["all-earlier-v1"] | None = None
     scenario_id: str
     path: str
     channel: str
@@ -89,12 +90,15 @@ class SourceEvidence(BaseModel):
     disposition: Disposition | None = None
 
 
-class SourceExtraction(BaseModel):
+class SourceExtractionContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: UUID
+    context_ids: list[RecordID]
+
+
+class SourceExtraction(SourceExtractionContext):
     record_id: RecordID
-    context_ids: list[RecordID] = Field(max_length=CONTEXT_LIMIT)
     interpretation_key: RecordID
     output: str | None
     error: str | None
@@ -195,8 +199,12 @@ def register_evidence(engine: Engine, body: SourceEvidence) -> dict:
     except (ValueError, RecursionError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
+    extractor = f"{VERSION}+{POLICY_VERSION}/{body.model_version}"
+    if body.context_policy:
+        # Keep new claims separate from projections made with a shorter history.
+        extractor = f"{extractor}/{body.context_policy}"
     params = {"id": str(body.run_id), "dataset": body.dataset_id, "scenarios": dumps(scenarios),
-              "version": body.config_version, "extractor": f"{VERSION}+{POLICY_VERSION}/{body.model_version}"}
+              "version": body.config_version, "extractor": extractor}
     with engine.begin() as conn:
         config = _config(conn, body.config_version)
         if config.get("task_rules"):
@@ -298,7 +306,7 @@ def _client_run(conn: Connection, run_id: UUID, *, write: bool = False):
 
 def _inputs(conn: Connection, run_id: UUID, record_id: str, context_ids: list[str]) -> tuple[InputRecord, list[InputRecord]]:
     ids = [record_id, *context_ids]
-    if len(ids) != len(set(ids)) or len(context_ids) > CONTEXT_LIMIT:
+    if len(ids) != len(set(ids)):
         raise HTTPException(422, "invalid source context")
     rows = conn.execute(text("""
         SELECT r.* FROM import_records r JOIN import_run_sources s ON s.path = r.path AND s.record_ids ? r.id

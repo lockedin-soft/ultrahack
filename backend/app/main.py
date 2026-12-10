@@ -27,8 +27,14 @@ from .claims import (
     retract_claim,
     submit_claim,
 )
-from .import_evidence import SourceEvidence, SourceExtraction, prepare_extraction, register_evidence, submit_extraction
-from .import_interpretation import CONTEXT_LIMIT
+from .import_evidence import (
+    SourceEvidence,
+    SourceExtraction,
+    SourceExtractionContext,
+    prepare_extraction,
+    register_evidence,
+    submit_extraction,
+)
 from .tasks import evaluate_projection_tasks, read_tasks
 
 EXPECTED_MIGRATION_REVISION = "0008_import_tool_arguments"
@@ -64,9 +70,14 @@ def source_evidence_create(body: SourceEvidence) -> dict:
 
 @app.get("/api/source-evidence/{record_id}/extraction", dependencies=[Depends(_authorize_source_write)])
 def source_extraction_prepare(
-    record_id: str, run_id: UUID, context_ids: Annotated[list[str] | None, Query(max_length=CONTEXT_LIMIT)] = None,
+    record_id: str, run_id: UUID, context_ids: Annotated[list[str] | None, Query()] = None,
 ) -> dict:
     return prepare_extraction(database(), run_id, record_id, context_ids or [])
+
+
+@app.post("/api/source-evidence/{record_id}/extraction", dependencies=[Depends(_authorize_source_write)])
+def source_extraction_prepare_with_context(record_id: str, body: SourceExtractionContext) -> dict:
+    return prepare_extraction(database(), body.run_id, record_id, body.context_ids)
 
 
 def _database_is_ready() -> bool:
