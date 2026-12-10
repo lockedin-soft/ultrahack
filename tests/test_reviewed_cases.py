@@ -41,5 +41,8 @@ def test_original_sources_match_reviewed_case_labels():
                     if segment["locator"] == locator and evidence["span"] in record.body[segment["start"]:segment["end"]]:
                         spans.append(record)
             assert len(spans) == 1, (case["id"], relative, locator, len(spans))
+            if reported := evidence.get("reported_source_at"):
+                assert spans[0].source_time == datetime.fromisoformat(reported), source
+                assert spans[0].metadata["time_uncertainty"] == "source_event_clock_conflict", source
             if expected_time := evidence["source_available_at"]:
                 assert spans[0].source_time == datetime.fromisoformat(expected_time), source

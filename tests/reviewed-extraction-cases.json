@@ -187,8 +187,9 @@
           "artifact_sha256": "fea339d01e20cf955d725b282973c4330c2ca70fe43e9585b0ea3b3d317083ce",
           "locator": "'SUD Bastogne 220 kV'!D11",
           "span": "canons à chaleur toujours attendus",
-          "source_attribution": "CC-Sud",
-          "source_available_at": null
+          "source_attribution": null,
+          "source_available_at": null,
+          "source_role": "CC-Sud"
         }
       ],
       "expected_proposals": [
@@ -197,13 +198,14 @@
           "kind": "work",
           "name": "work_update",
           "modality": "planned",
-          "attribution": "CC-Sud",
+          "attribution": null,
           "asset_id": null,
           "value": null,
           "unit": null,
           "event_at": null,
           "time_basis": "unknown",
-          "expected_outcome": "evidence_only"
+          "expected_outcome": "evidence_only",
+          "literal_value": "canons à chaleur toujours attendus"
         }
       ],
       "fact_checks": [],
@@ -452,16 +454,18 @@
           "artifact_sha256": "8e367b74d4464feb5a83c11412ef2d2beebb99e6a649a375f40811b1db2ea2da",
           "locator": "page:1",
           "span": "tranches 7+8 PREPARED (not",
-          "source_attribution": "EECOMM snapshot",
-          "source_available_at": null
+          "source_attribution": "CCP secretary",
+          "source_available_at": null,
+          "source_type": "EECOMM snapshot"
         },
         {
           "path": "SYN-2027-S1_Winter_storm_icing/eecomm/EECOMM_SYN-2027-S1_v05_1900.pdf",
           "artifact_sha256": "1032bfcf976a1e2fde4ea3896eb094d5a38e0631da94ec976401670921b877ed",
           "locator": "page:1",
           "span": "prepared, not activated",
-          "source_attribution": "EECOMM snapshot",
-          "source_available_at": null
+          "source_attribution": "CCP secretary",
+          "source_available_at": null,
+          "source_type": "EECOMM snapshot"
         }
       ],
       "expected_proposals": [
@@ -509,7 +513,7 @@
           "kind": "work",
           "name": "work_update",
           "modality": "planned",
-          "attribution": "EECOMM snapshot",
+          "attribution": "CCP secretary",
           "asset_id": null,
           "value": null,
           "unit": null,
@@ -522,7 +526,7 @@
           "kind": "work",
           "name": "work_update",
           "modality": "planned",
-          "attribution": "EECOMM snapshot",
+          "attribution": "CCP secretary",
           "asset_id": null,
           "value": null,
           "unit": null,
@@ -1232,7 +1236,8 @@
           "locator": "/messages/16",
           "span": "notified 11:18 by phone + mail.",
           "source_attribution": "Sanne Peeters",
-          "source_available_at": "2027-02-25T10:14:00Z"
+          "source_available_at": null,
+          "reported_source_at": "2027-02-25T10:14:00Z"
         }
       ],
       "expected_proposals": [
@@ -1245,9 +1250,10 @@
           "asset_id": null,
           "value": null,
           "unit": null,
-          "event_at": "2027-02-25T10:18:00Z",
-          "time_basis": "explicit",
-          "expected_outcome": "evidence_only"
+          "event_at": null,
+          "time_basis": "imprecise",
+          "expected_outcome": "evidence_only",
+          "reported_clock": "11:18"
         }
       ],
       "fact_checks": [],

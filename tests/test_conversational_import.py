@@ -2211,6 +2211,65 @@ def test_numbered_circuit_trip_and_terminal_outage_keep_their_asset_scope(client
         assert response["fact"]["value"] == "out_of_service"
 
 
+def test_french_voltage_state_stays_with_the_named_station(client, dataset):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "station:303", "type": "station", "aliases": ["Courcelles", "Courcelles 380 kV"]},
+        {"id": "station:494", "type": "station", "aliases": ["Fleurus"]},
+        {"id": "circuit:303-1753", "type": "circuit", "aliases": ["380.326"]},
+    ]}).raise_for_status()
+    records = {record.locator: record for record in _sample(S2, "teams/General.json")}
+    selected = [{"locator": record.locator, "conversation": record.conversation, "body": record.body,
+                 "metadata": record.metadata, "source_time": record.source_time.isoformat(),
+                 "source_time_text": record.source_time_text}
+                for record in (records["/messages/7"], records["/messages/18"])]
+    controls = {
+        "multiple-subjects": "Courcelles 380 et Fleurus sous tension via 380.326.",
+        "ambiguous-route": "Courcelles 380 sous tension via Fleurus (380.326) déclaré en service.",
+        "question": "Courcelles 380 sous tension via Fleurus (380.326) ?",
+        "negation": "Courcelles 380 n'est pas sous tension via Fleurus (380.326).",
+        "readiness": "Courcelles 380 prêt à être remis sous tension.",
+        "instruction": "Courcelles 380 doit être mis hors tension à 09h30.",
+        "future-clock": "Courcelles 380 sous tension via Fleurus (380.326) à 09h30.",
+        "invalid-clock": "Courcelles 380 hors tension à 25h99.",
+    }
+    additional = {**controls, "present-state": "Courcelles 380 est actuellement sous tension."}
+    projection, _, submit = _submit_source_records(client, "General.json", S2, [*selected, *[
+        {**selected[-1], "locator": f"synthetic/{case}", "source_time": f"2027-02-11T07:{minute}:00Z", "body": body}
+        for minute, (case, body) in enumerate(additional.items(), 32)
+    ]], with_context=False)
+
+    def status(subject, value="in_service", **fields):
+        return {"kind": "property", "subject": subject, "name": "operating_status", "value": value,
+                "line": 1, "modality": "observed", **fields}
+
+    outage, = submit(0, [status("Courcelles", "out_of_service")])
+    restored, route_station, route_circuit = submit(1, [status(subject, time_text="08h31")
+                                                       for subject in ("Courcelles", "Fleurus", "380.326")])
+    assert outage["claim_id"] and restored["claim_id"]
+    for row in (route_station, route_circuit):
+        assert row["rejection"] is None and row["claim_id"] is None
+        assert row["interpretation"]["projection_reason"] == "enum_value_not_supported"
+    for index, case in enumerate(controls, 2):
+        value = "out_of_service" if case in {"instruction", "invalid-clock"} else "in_service"
+        proposals = [status("Courcelles", value)]
+        if case == "future-clock":
+            proposals.append(status("Courcelles", value, time_text="09h30"))
+        for candidate in submit(index, proposals):
+            assert candidate["rejection"] is None and candidate["claim_id"] is None, (case, candidate)
+    direct, = submit(len(additional) + 1, [status("Courcelles")])
+    assert direct["claim_id"]
+
+    for at, expected, locator in [("07:01", "out_of_service", "/messages/7"),
+                                  ("07:31", "in_service", "/messages/18")]:
+        result = client.get("/api/facts/station:303.operating_status", params={
+            "scenario_id": S2, "projection_id": projection, "valid_at": f"2027-02-11T{at}:00Z",
+            "known_at": datetime.now(UTC).isoformat(),
+        }).raise_for_status().json()
+        assert result["fact"]["value"] == expected
+        evidence, = (report for report in result["evidence"] if report["id"] == result["fact"]["claim_id"])
+        assert evidence["provenance"]["citation"]["locator"] == locator
+
+
 def test_icing_source_requires_observed_frozen_equipment_at_the_named_voltage(client, dataset):
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
         {"id": "station:328", "type": "station", "aliases": ["Bastogne 220 kV"]},

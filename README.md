@@ -276,10 +276,11 @@ For an authorized live run, add `--save-responses saved-responses.jsonl`.
 The private capture preserves each attempt's final disposition after the
 budget and charge checks. A failed or stopped attempt replays as such.
 Replay with `--replay-responses` on the same importer revision, corpus
-and profile. Version 3 binds each attempt to the model/provider version, ordered
-messages and effective tool schema. Replay makes no provider calls. Earlier
-capture versions lack the complete request binding and are rejected. A
-missing saved attempt fails that record. For example, replay S2 with:
+and profile. Version 4 saves the ordered messages and effective tool schema
+with each attempt and binds them to the model/provider version. Replay also
+supports version 3 request hashes and makes no provider calls. A missing
+saved attempt fails that record. See the [extraction validation runbook](docs/validation.md)
+for the offline gate and capture reconciliation. For example, replay S2 with:
 
 ```sh
 python -m backend.import_conversations --api-url http://127.0.0.1:8080 \
