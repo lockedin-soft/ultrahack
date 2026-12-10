@@ -4,18 +4,19 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Tip } from '@/navigation/Tip';
 import type { WallPicture, WallSource } from './model';
-import { mockWallSource } from './mock-source';
-import { WallPictureView } from './WallPicture';
+import type { WallPictureView } from './WallPicture';
 
 const label = 'Open wall mode';
 
 /** Opens the crisis’s common operating picture without changing the operator’s current screen. */
-export function WallMode({ now, playing, speed, source = mockWallSource }: {
+export function WallMode({ now, playing, speed, source }: {
   now: number; playing: boolean; speed: number; source?: WallSource;
 }) {
   const [open, setOpen] = useState(false);
   const [picture, setPicture] = useState<WallPicture>();
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [View, setView] = useState<typeof WallPictureView>();
   const requested = useRef(false);
   const ownsFullscreen = useRef(false);
   const entry = useRef<HTMLButtonElement>(null);
@@ -24,16 +25,21 @@ export function WallMode({ now, playing, speed, source = mockWallSource }: {
   useEffect(() => {
     if (!open) return;
     let active = true;
-    source.snapshot(minute * 60).then(
-      (next) => {
+    const wallSource = source ? Promise.resolve(source) : import('./mock-source').then((module) => module.mockWallSource);
+    Promise.all([
+      import('./WallPicture'),
+      wallSource.then((adapter) => adapter.snapshot(minute * 60)),
+    ]).then(
+      ([module, next]) => {
         if (!active) return;
+        setView(() => module.WallPictureView);
         setPicture(next);
         setFailed(false);
       },
       () => { if (active) setFailed(true); },
     );
     return () => { active = false; };
-  }, [open, minute, source]);
+  }, [open, minute, source, attempt]);
 
   useEffect(() => {
     function fullscreenChanged() {
@@ -73,21 +79,24 @@ export function WallMode({ now, playing, speed, source = mockWallSource }: {
   }
 
   return <Dialog open={open} onOpenChange={toggle}>
-    <Tip label={label}>
+    <Tip label={label} description="Follows the crisis clock">
       <DialogTrigger asChild>
-        <Button ref={entry} variant="outline" size="icon-lg" aria-label={label}><Tv /></Button>
+        <Button ref={entry} variant="outline" size="xl" aria-label={label}><Tv /></Button>
       </DialogTrigger>
     </Tip>
-    <DialogContent variant="fullscreen" className="full:overflow-hidden" aria-describedby={undefined}
+    <DialogContent variant="fullscreen" aria-describedby={undefined}
       showCloseButton={false} onCloseAutoFocus={(event) => {
         event.preventDefault();
         entry.current?.focus({ preventScroll: true });
       }}>
-      {picture && !failed
-        ? <WallPictureView picture={picture} state={playing ? (speed === 1 ? 'Running' : 'Replaying') : 'Paused'} />
+      {picture && View && !failed
+        ? <View picture={picture} state={picture.now === picture.scenario.end ? 'Replay complete' : playing ? (speed === 1 ? 'Running' : 'Replaying') : 'Paused'} />
         : <div className="flex items-center justify-between gap-4 p-4">
           <DialogTitle>{failed ? 'Wall picture unavailable' : 'Loading wall mode…'}</DialogTitle>
-          <DialogClose asChild><Button variant="outline">Exit</Button></DialogClose>
+          <div className="flex items-center gap-2">
+            {failed && <Button onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>Retry</Button>}
+            <DialogClose asChild><Button variant="outline" size="xl">Exit</Button></DialogClose>
+          </div>
         </div>}
     </DialogContent>
   </Dialog>;

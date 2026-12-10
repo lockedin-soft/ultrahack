@@ -1,7 +1,7 @@
 import { projectGridPoint, type IncidentMapData, type Point } from '@/incident/incident-map';
 import { clock, minutes, type GridData } from '@/map/grid-adapter';
 import { s1 } from './fixtures/syn-2027-s1';
-import type { Attention, Evidence, Incident, Outdated, State, WaitReport, WallSource } from './model';
+import type { Attention, Evidence, Figure, Incident, Outdated, State, WaitReport, WallSource } from './model';
 
 declare const __BELGIUM_MAP_DATA__: GridData;
 declare const __BELGIUM_MAP_BOUNDARIES__: Point[][];
@@ -113,7 +113,7 @@ export const mockWallSource: WallSource = {
       figures: {
         load: latest(s1.figures.load)?.value,
         margin: latest(s1.figures.margin)?.value,
-        offshore: latest(s1.figures.offshore)?.value,
+        offshore: latest<Figure>(s1.figures.offshore)?.value,
         imports: latest(s1.figures.imports)?.value,
         shedding: latest(s1.figures.shedding)?.value,
         assets: { headline: String(out), detail: 'Incident board' },

@@ -27,7 +27,7 @@
   .wall-wide { grid-column: 1 / -1; }
 }
 
-@media (width >= theme(--breakpoint-full)) {
+@media (width >= theme(--breakpoint-full)) and (height >= theme(--breakpoint-compact)) {
   .wall-picture {
     height: 100dvh;
     padding: --spacing(4);
@@ -47,8 +47,7 @@
     gap: --spacing(2);
   }
 
-  .wall-tile[data-weight="natural"] { flex: 0 1 auto; }
+  .wall-tile[data-weight="natural"] { flex: 0 0 auto; }
   .wall-tile[data-weight="grow"] { flex: 1 1 0; }
-  .wall-tile[data-weight="feed"] { flex: 0 1 auto; }
   .wall-tile-body { overflow: clip; }
 }

@@ -24,9 +24,9 @@ const figures = {
   margin: [from('20:00', { headline: '380 MW', detail: 'Minimum at 18:10' }, summary)],
   offshore: [
     from('14:05', { headline: 'Shutting down', detail: 'Gusts 31 m/s' }, offshore),
-    from('14:50', { headline: '1.9 GW', detail: 'Loss vs forecast' }, offshore),
-    from('19:20', { headline: '1.9 GW', detail: 'Loss vs forecast · +450 MW restarting' }, offshore),
-    from('20:30', { headline: '1.1 GW', detail: 'Offshore generation restored to this level' }, offshore),
+    from('14:50', { label: 'Offshore loss', headline: '1.9 GW', detail: 'Vs forecast' }, offshore),
+    from('19:20', { label: 'Offshore loss', headline: '1.9 GW', detail: 'Vs forecast · +450 MW restarting' }, offshore),
+    from('20:30', { label: 'Offshore generation', headline: '1.1 GW' }, offshore),
   ],
   imports: [
     from('14:31', { headline: 'Requested', detail: 'Emergency import · TenneT / RTE' }, actions),
@@ -198,10 +198,18 @@ function asChannel(kind: string, channel: string): Channel | undefined {
   }
 }
 
+// Source text disambiguates these short messages that the export classifier mislabeled.
+const verifiedMessageLanguages: Record<string, string> = {
+  'Ok, dank. We gaan verder.': 'nl',
+  'Excuses, 380.141 is geaard aan beide kanten sinds 16u57. Jullie mogen dichterbij. Patrouilleur bevestigt ter plaatse.': 'nl',
+  'Wegpolitie: geleider weg, ze openen linkerrijstrook rond 20u40 na veiligheidscheck.': 'nl',
+  'Je rentre. 380.345 rien vu de la route, trop sombre. Hélico demain?': 'fr',
+};
+
 const messages = [
   ...MESSAGES.flatMap(({ time, kind, channel, lang, text, file }) => {
     const value = asChannel(kind, channel);
-    return value ? [from(time, { channel: value, lang, text }, file)] : [];
+    return value ? [from(time, { channel: value, lang: verifiedMessageLanguages[text] ?? lang, text }, file)] : [];
   }),
   ...RELEASES.filter(({ status }) => status === 'published').map(({ time, lang, title, file }) =>
     from(time, { channel: 'Press' as const, lang, text: title }, file)),

@@ -75,7 +75,7 @@ export function IncidentMap({ data, compact = false, legend = true, showLineLabe
   for (const station of [...data.stations].sort((a, b) => PRIORITY[a.state] - PRIORITY[b.state])) {
     if (!inside(station.point)) continue;
     const [x, y] = toPx(station.point);
-    const rect = { id: station.id, x0: x + 8, x1: x + 14 + station.label.length * 6, y0: y - 7, y1: y + 7 };
+    const rect = { id: station.id, x0: x + 8, x1: x + 14 + station.label.length * (showLineLabels ? 7 : 6), y0: y - 7, y1: y + 7 };
     if (placed.some((o) => o.id !== station.id && rect.x0 < o.x1 && rect.x1 > o.x0 && rect.y0 < o.y1 && rect.y1 > o.y0)) continue;
     placed.push(rect);
     labelled.add(station.id);
@@ -142,7 +142,7 @@ export function IncidentMap({ data, compact = false, legend = true, showLineLabe
                 endpoint ? 'text-text-tertiary' : 'font-semibold text-foreground')}>{station.label}</span>}
             </>
           );
-          const className = 'absolute flex -translate-x-1 -translate-y-1/2 items-center gap-1 text-3xs';
+          const className = cn('absolute flex -translate-x-1 -translate-y-1/2 items-center gap-1', showLineLabels ? 'text-xs' : 'text-3xs');
           return onSelect && !compact ? (
             <Pressable key={station.id} aria-pressed={station.id === selected} aria-label={`${station.label}: ${station.note}`}
               onClick={() => onSelect(station.id === selected ? undefined : station.id)}
