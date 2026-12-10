@@ -1,6 +1,7 @@
 """Versioned proposal tool. Its arguments are data, never commands."""
 
 from .import_document_evidence import MODALITIES, schema
+from .equipment_observations import EQUIPMENT_STATES
 
 MODEL = "openai/gpt-5.4-mini"
 FULL_MODEL = "openai/gpt-5.4"
@@ -29,7 +30,7 @@ def _strict_parameters(node: dict) -> None:
 
 def definition(properties: dict, evidence_only: bool, *, pending_resource=False, proposal_lines=(),
                other_lines=(), links=(), occurrence_refs=(), line_ids=None, spans=(), preparations=(),
-               context_sources=(), action_scopes=()) -> dict:
+               context_sources=(), action_scopes=(), equipment_status=False) -> dict:
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
@@ -95,6 +96,13 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
             {**item, "properties": event_fields},
             {**item, "properties": property_fields, "required": sorted([*required, "subject", "value"])},
         ]
+        if equipment_status:
+            variants.append({**item, "properties": {
+                "kind": {"enum": ["equipment"]}, "name": {"enum": list(EQUIPMENT_STATES)},
+                "modality": {"enum": ["observed", "asserted"]}, "line": common["line"],
+                "subject": fields["subject"], "component": {"type": "string"}, "value": {"type": "string"},
+                "time_text": fields["time_text"],
+            }, "required": [*required, "subject", "component", "value"]})
         if proposal_lines:
             variants.insert(0, {**document, "properties": {"line": {"type": "integer", "enum": list(proposal_lines)},
                 "kind": {"enum": ["communication"]}, "modality": {"enum": ["planned"]},

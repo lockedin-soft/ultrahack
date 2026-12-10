@@ -17,6 +17,7 @@ from ..import_dataset import LOCAL_ZONE
 
 from .claims import _claim_value_matches, iso, loads
 from .dashboard_figures import FIGURE_GUIDANCE, figure_evidence, figure_hints, figure_prompt, figure_scope
+from .equipment_observations import EQUIPMENT_STATES, equipment_mentions
 from .import_document_evidence import NAMES as DOCUMENT_EVIDENCE_NAMES
 from .import_grouping import OCCURRENCE_STATES, evidence_only_source
 from .import_pdf_spans import pdf_spans
@@ -29,10 +30,11 @@ DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
 CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
-KINDS = {"property", "occurrence", "relation", "communication", "work"}
+KINDS = {"property", "occurrence", "relation", "communication", "work", "equipment"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}
 FIELDS = {"kind", "modality", "evidence", "line", "span", "subject", "name", "value", "time_text", "context", "qualifier",
-          "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state"}
+          "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state",
+          "component"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
 _INDIRECT_QUESTION = re.compile(
@@ -634,7 +636,11 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         raise ValueError("name must identify a semantic type")
     dashboard_figure = (kind == "property" and name in FIGURE_GUIDANCE
                         and name in config["things"].get("crisis", {}).get("properties", ()))
-    if kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE:
+    equipment = kind == "equipment"
+    if equipment != (name in EQUIPMENT_STATES) or ("component" in candidate and not equipment):
+        raise ValueError("unsupported equipment condition")
+    scoped_occurrence = workbook if kind == "occurrence" else None
+    if not equipment and (kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE):
         workbook = None
     cite = _citation(record, candidate, "evidence")
     quote = cite["quote"]
@@ -667,7 +673,8 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
             raise ValueError(f"{field} is not grounded in cited evidence")
         return value
 
-    subject_context = [workbook.subject] if workbook else []
+    scope = workbook or scoped_occurrence
+    subject_context = [scope.subject] if scope else []
     subject = None if dashboard_figure else grounded("subject", [quote, *subject_context, *(c["quote"] for c in citations)])
     if workbook and not {"station", "circuit"}.intersection(references.aliases.get((subject or "").casefold(), {}).values()):
         subject = workbook.subject
@@ -792,8 +799,26 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         raise ValueError("explicitly proposed wording must be planned")
     nonfactual = proposed or _nonfactual(line)
     can_assert_fact = not nonfactual and not _SCHEDULED_ACTION.search(line)
+    if equipment:
+        passage = quote
+        if workbook:
+            start = max(cite["start"], workbook.start)
+            end = min(cite["end"], workbook.end)
+            passage = record.body[start:end]
+        component = grounded("component", [passage])
+        types = set(equipment_mentions(component or "").values())
+        if (not component or not isinstance(value, str) or not value.strip() or value not in passage
+                or len(types) != 1 or component.casefold() not in value.casefold()
+                or value.strip().casefold() == component.strip().casefold()
+                or not resolved or record_type not in {"station", "circuit"}
+                or (is_workbook_row(record) and not workbook) or (workbook and resolved != workbook.asset_id)
+                or (not workbook and subject.casefold() not in quote.casefold())
+                or evidence_only_source(record) or not can_assert_fact or relay or qualifier
+                or modality not in {"observed", "asserted"} or event is None or source_time is None
+                or event > source_time):
+            raise ValueError("equipment condition requires a current, cited observation on a known grid asset")
     planned_work = kind == "work" and modality == "planned" and work_state in {"planned", "requested"}
-    groupable = (not _NEGATION.search(line) and not qualifier
+    groupable = (not equipment and not _NEGATION.search(line) and not qualifier
                  and (can_assert_fact and modality in {"observed", "asserted", "action_taken"}
                       or planned_work and not nonfactual))
     if event is not None and source_time is not None and event > source_time:
@@ -824,6 +849,7 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
             "corrects_record_id": corrects, "time_text": phrase, "event_at": iso(event), "time_basis": basis,
             "event_date": _event_date(phrase) if event is None else None,
             "source_available_at": iso(source_time), "projectable": eligible,
+            **({"component": component, "component_type": next(iter(types))} if equipment else {}),
             **({"dashboard_figure": {"approximate": estimated, "scope": record_type,
                                     "label": references.attributes[resolved].get("label") if resolved else None}}
                if dashboard_figure else {}),
