@@ -121,18 +121,25 @@ def latest_for_records(conn: Connection, record_ids: Iterable[str], config_versi
     if not ids:
         return {}
     rows = conn.execute(text("""
-        SELECT DISTINCT ON (record_id) *
-        FROM item_relevance
-        WHERE record_id = ANY(:ids) AND context->>'config_version' = :version
-          AND (CAST(:known_at AS timestamptz) IS NULL OR requested_at <= :known_at)
-        ORDER BY record_id, requested_at DESC, policy_version DESC, input_revision DESC
+        WITH requested AS (
+            SELECT DISTINCT ON (record_id) record_id, input_revision, policy_version, context, requested_at
+            FROM item_relevance
+            WHERE record_id = ANY(:ids) AND context->>'config_version' = :version
+              AND (CAST(:known_at AS timestamptz) IS NULL OR requested_at <= :known_at)
+            ORDER BY record_id, requested_at DESC, policy_version DESC, input_revision DESC
+        )
+        SELECT a.*, COALESCE(o.status, 'pending') AS status, o.evaluated_at, o.result, o.error
+        FROM requested a
+        LEFT JOIN LATERAL (
+            SELECT evaluated_at, status, result, error
+            FROM item_relevance_outcomes
+            WHERE record_id = a.record_id AND input_revision = a.input_revision
+              AND policy_version = a.policy_version
+              AND (CAST(:known_at AS timestamptz) IS NULL OR evaluated_at <= :known_at)
+            ORDER BY evaluated_at DESC LIMIT 1
+        ) o ON true
     """), {"ids": ids, "version": config_version, "known_at": known_at}).mappings()
-    assessments = {}
-    for row in rows:
-        if known_at is not None and row["evaluated_at"] is not None and row["evaluated_at"] > known_at:
-            row = {**row, "status": "pending", "evaluated_at": None, "result": None, "error": None}
-        assessments[row["record_id"]] = _view(row)
-    return assessments
+    return {row["record_id"]: _view(row) for row in rows}
 
 
 def public_summary(assessment: dict) -> dict:
@@ -201,10 +208,18 @@ def assess(engine: Engine, identifier: str, input_revision: str) -> dict:
         item = _read_item(conn, identifier)
         result, error, charge = relevance.evaluate(item, row["context"], POLICY_VERSION, api_key)
         row = conn.execute(text("""
-            UPDATE item_relevance
-            SET status = :status, result = CAST(:result AS jsonb), error = :error, evaluated_at = clock_timestamp()
-            WHERE record_id = :record_id AND input_revision = :input_revision AND policy_version = :policy_version
-            RETURNING *
+            WITH updated AS (
+                UPDATE item_relevance
+                SET status = :status, result = CAST(:result AS jsonb), error = :error,
+                    evaluated_at = GREATEST(clock_timestamp(), requested_at, evaluated_at + interval '1 microsecond')
+                WHERE record_id = :record_id AND input_revision = :input_revision AND policy_version = :policy_version
+                RETURNING *
+            ), recorded AS (
+                INSERT INTO item_relevance_outcomes
+                    (record_id, input_revision, policy_version, evaluated_at, status, result, error)
+                SELECT record_id, input_revision, policy_version, evaluated_at, status, result, error FROM updated
+            )
+            SELECT * FROM updated
         """), {**params, "status": "failed" if error else "completed",
                "result": dumps(result) if result is not None else None, "error": error}).mappings().one()
     return {**_view(row), "charged_usd": str(charge) if charge is not None else None}

@@ -41,7 +41,7 @@ from .incident_read import read_incidents
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0010_item_relevance"
+EXPECTED_MIGRATION_REVISION = "0011_item_relevance_outcomes"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",

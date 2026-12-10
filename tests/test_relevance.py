@@ -927,6 +927,21 @@ def test_relevance_is_visible_in_source_and_audit_feeds(client, relevance_env, m
         zip(ids, assessments, strict=True))
     assert all(entry["proposals"] == [] and entry["extraction"]["status"] == "accepted" for entry in audit["records"])
 
+    failed_id = ids[3]
+    failed_cutoff = {**scope, "known_at": assessments[3]["evaluated_at"]}
+    failed_replay = api(client, "GET", "/api/source-evidence", params=failed_cutoff)
+    [visible_failure] = [item["relevance"] for item in failed_replay["records"] if item["id"] == failed_id]
+    assert visible_failure == assessments[3]
+
+    relevance_env.failure = None
+    retry = api(client, "POST", route(failed_id), params={"input_revision": registered["relevance"][failed_id]})
+    assert retry["status"] == "completed"
+    assert api(client, "GET", "/api/source-evidence", params=failed_cutoff) == failed_replay
+    current = api(client, "GET", "/api/source-evidence", params=scope)
+    [completed] = [item["relevance"] for item in current["records"] if item["id"] == failed_id]
+    assert completed == api(client, "GET", route(failed_id))["assessments"][0]
+    assert completed["status"] == "completed" and completed["error"] is None
+
 
 def submit_source_claims(client, run_id, identifier, candidates):
     prepared = api(client, "GET", f"/api/source-evidence/{identifier}/extraction", params={"run_id": run_id})
@@ -942,8 +957,6 @@ def test_replay_feeds_attach_relevance_to_published_source_links(client, relevan
     authorized = "michiel.de.smet@elia.example"
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
         {"id": f"contact:{authorized}", "type": "contact", "aliases": [authorized], "rosters": {S1: {}}},
-        {"id": "circuit:report", "type": "circuit", "aliases": ["220.142"],
-         "from_station_id": "station:north", "to_station_id": "station:north"},
     ]}).raise_for_status()
     statements = ["220.142 failed. Equipment incident opened.", "220.142 is out_of_service."]
     bodies = [f"{CASES[10][0]}\n{statement}" for statement in statements] + [CASES[5][0]]
@@ -961,6 +974,10 @@ def test_replay_feeds_attach_relevance_to_published_source_links(client, relevan
         ],
     })
     incident_id, fact_id, unused_id = upload["record_ids"]
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "circuit:report", "type": "circuit", "aliases": ["220.142"],
+         "from_station_id": "station:north", "to_station_id": "station:north", "kind": {"record_id": unused_id}},
+    ]}).raise_for_status()
     occurrence = {"kind": "occurrence", "name": "equipment_failure", "occurrence_state": "open"}
     fact_claim = {"kind": "property", "name": "operating_status", "value": "out_of_service"}
     for index, (identifier, candidate) in enumerate(((incident_id, occurrence), (fact_id, fact_claim))):
@@ -977,8 +994,13 @@ def test_replay_feeds_attach_relevance_to_published_source_links(client, relevan
     assert len(incidents["incidents"]) == 1, incidents["decisions"]
     [opened] = incidents["incidents"]
     assert opened["trigger"]["evidence"]["record_id"] == incident_id
+    diagram_nodes = {node["id"]: node for group in opened["site"]["groups"] for node in group["nodes"]}
+    assert diagram_nodes["circuit:report"]["kind"] == {"record_id": unused_id}
+    assert api(client, "GET", route(unused_id))["assessments"][0]["status"] == "completed"
     by_record = incidents["relevance_by_record_id"]
-    assert unused_id not in by_record
+    assert set(by_record) == {
+        decision["report"]["evidence"]["record_id"] for decision in incidents["decisions"]
+    }
     assert by_record[incident_id] == api(client, "GET", route(incident_id))["assessments"][0]
     assert by_record[incident_id]["result"]["effective_regional"] == {"noord": "direct", "sud": "direct"}
 
@@ -1047,11 +1069,14 @@ def test_press_feed_distinguishes_pending_failed_and_completed_all_none(client, 
     failed = read_press()
     assert failed["relevance"]["status"] == "failed" and failed["relevance"]["result"] is None
     assert failed["relevance"]["error"] == "invalid_decisions_response"
+    failed_cutoff = {"known_at": failed["relevance"]["evaluated_at"]}
+    assert read_press(**failed_cutoff) == failed
     relevance_env.failure = None
     api(client, "POST", route(identifier), params=assessment_input)
     completed = read_press()
     assert completed["relevance"]["status"] == "completed"
     assert completed["relevance"]["result"]["teams"] == dict.fromkeys(TEAMS, {"level": "none"})
+    assert read_press(**failed_cutoff) == failed
     assert {key: value for key, value in completed.items() if key != "relevance"} == {
         key: value for key, value in pending.items() if key != "relevance"
     }

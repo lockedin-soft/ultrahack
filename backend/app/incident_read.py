@@ -1,5 +1,6 @@
 """Read the incident projection from accepted import interpretations."""
 
+from collections.abc import Iterator
 from dataclasses import asdict, replace
 from datetime import datetime
 
@@ -68,20 +69,35 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
         sources = IncidentSources(scenario_id, References(conn, version, [scenario_id]), roles)
         rows = conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings().all()
         snapshot = _incident_snapshot(scenario_id, rows, sources, valid_at)
-        assessments = latest_for_records(conn, _source_record_ids(snapshot), version, known_at)
+        assessments = latest_for_records(conn, _cited_record_ids(snapshot), version, known_at)
     return {**scope, "valid_at": iso(valid_at), "known_at": iso(known_at), **snapshot,
             "relevance_by_record_id": assessments}
 
 
-def _source_record_ids(value):
-    if isinstance(value, dict):
-        if isinstance(identifier := value.get("record_id"), str):
+def _cited_record_ids(snapshot: dict) -> Iterator[str]:
+    # Each incident report, including phase markers and closure, has a replay decision.
+    for decision in snapshot["decisions"]:
+        if (identifier := decision["report"]["evidence"]["record_id"]) is not None:
             yield identifier
-        for child in value.values():
-            yield from _source_record_ids(child)
-    elif isinstance(value, (list, tuple)):
-        for child in value:
-            yield from _source_record_ids(child)
+
+    actions = [*snapshot["crisis_actions"], *snapshot["unassigned_actions"]]
+    for incident in snapshot["incidents"]:
+        actions.extend(incident["actions"])
+        for person in incident["people"]:
+            if (identifier := person["first_seen_source"]["record_id"]) is not None:
+                yield identifier
+            for event in (*person["assignments"], *person["presence_history"]):
+                yield event["source"]["record_id"]
+        if (site := incident["site"]) is not None:
+            for group in site["groups"]:
+                for node in group["nodes"]:
+                    for state in node["states"]:
+                        yield state["source"]["record_id"]
+
+    for action in actions:
+        # Sources include rows used for action status changes.
+        for source in action["sources"]:
+            yield source["record_id"]
 
 
 def _incident_snapshot(scenario_id: str, rows, sources: IncidentSources, valid_at: datetime) -> dict:

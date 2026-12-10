@@ -296,7 +296,7 @@ list is not a reported fact.
 Pages default to 50 records (`limit` 1–100). Pass `next_after` as `after` for
 the next page, keeping the scope and clocks fixed; `null` marks the last page.
 
-For team and regional relevance, apply migration `0010_item_relevance`.
+For team and regional relevance, apply migrations through `0011_item_relevance_outcomes`.
 Set `ULTRAHACK_DECISIONS_API_KEY` on the API server to assess newly
 registered synthetic items. The importer submits one Decisions request per
 item revision when configured. Without a key, new assessments stay pending.
@@ -336,9 +336,10 @@ Authorized source reads also include supporting reasons, evidence and source con
 
 A source browse or audit record without an assessment has `relevance: null`.
 A pending or failed assessment has `result: null`. A completed all-none
-assessment has a populated result. Replay reads use `known_at` to exclude
-assessments requested later and report pending when the stored evaluation
-occurred after that cutoff.
+assessment has a populated result. Replay reads use `known_at` to select the
+latest assessment request and its latest outcome at that cutoff. An assessment
+with no outcome by the cutoff is pending. A later retry leaves earlier replay
+responses intact.
 
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
