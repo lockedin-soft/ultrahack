@@ -304,6 +304,29 @@ same explicit exercise and import cutoffs when comparing historical results.
 Report model misses separately from input coverage and distinguish curated
 fixture responses from recorded model output.
 
+#### Incident projection
+
+`GET /api/incidents` uses the source-evidence token and accepts the same scenario,
+projection, exercise-time and knowledge-time scope as the facts API. It builds
+the incident view from retained import interpretations. The configured authority
+source roles govern automatic decisions. A confirmed opening occurrence can
+open an incident. A uniquely matching occurrence updates it. Closure requires
+an explicit, authorized report. Operating status updates can add evidence to an
+existing incident. Each decision carries its source citation.
+
+Run this command to replay the reviewed S1 source reports locally.
+
+```sh
+python -m backend.replay_incidents --scenario SYN-2027-S1 \
+  --interpretations tests/fixtures/s1-incident-report-review.json
+```
+
+The review file records selected source interpretations and the exercise
+authority policy. Each quote is checked against the original corpus. The script
+reports the total source records read and the number reviewed. The replay runs
+offline and accepts optional status evidence with `--saved-facts`. The output
+contains each opening report, update, review decision and explicit closure.
+
 #### Occurrence grouping and report origins
 
 The import matches a grounded, unambiguous occurrence or task reference in

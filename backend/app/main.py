@@ -36,6 +36,7 @@ from .import_evidence import (
     submit_extraction,
 )
 from .import_interpretation import CONTEXT_LIMIT
+from .incident_read import read_incidents
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
@@ -285,6 +286,17 @@ def fact_get(
 @app.post("/api/facts/{fact_key}/conflicts/{conflict_id}/resolve")
 def conflict_resolve(fact_key: str, conflict_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
     return resolve_conflict(database(), fact_key, conflict_id, body)
+
+
+@app.get("/api/incidents", dependencies=[Depends(_authorize_source_evidence)])
+def incident_query(
+    scenario_id: str,
+    projection_id: str,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+) -> dict[str, Any]:
+    valid, known = _read_times(valid_at, known_at)
+    return read_incidents(database(), scenario_id, projection_id, valid, known)
 
 
 @app.get("/api/tasks")

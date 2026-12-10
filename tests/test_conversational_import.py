@@ -2249,3 +2249,50 @@ def test_icing_source_requires_observed_frozen_equipment_at_the_named_voltage(cl
         if expected:
             evidence, = result["evidence"]
             assert evidence["provenance"]["citation"]["locator"] == record.locator
+
+
+def test_incident_projection_uses_authorized_occurrences_and_exercise_time(client, dataset):
+    authorized = "michiel.de.smet@elia.example"
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": f"contact:{authorized}", "type": "contact", "aliases": ["Shift operator", authorized], "rosters": {S1: {}}},
+    ]}).raise_for_status()
+
+    def record(index, body, who, **metadata):
+        return {"locator": f"/messages/{index}", "conversation": "Operations", "body": body,
+                "source_time": f"2027-01-19T13:0{index}:00Z", "source_time_text": None,
+                "metadata": {"attribution": {"sender": who}, **metadata}}
+
+    original = [
+        record(0, "220.142 is out_of_service.", "Field observer"),
+        record(1, "220.142 failed. Equipment incident opened.", authorized),
+        record(2, "220.142 restored.", authorized),
+        record(3, "220.142 equipment incident closed.", authorized, snapshot=True),
+        record(4, "220.142 equipment incident closed.", authorized),
+    ]
+    projection, ids, submit = _submit_source_records(client, "incidents.json", S1, original, with_context=False)
+    for index, row in enumerate(original):
+        if index in {0, 2}:
+            proposal = {"kind": "property", "name": "operating_status",
+                        "value": "out_of_service" if index == 0 else "in_service"}
+        else:
+            proposal = {"kind": "occurrence", "name": "equipment_failure",
+                        "occurrence_state": "open" if index == 1 else "closed"}
+        stored, = submit(index, [{**proposal, "modality": "asserted", "subject": "220.142", "evidence": row["body"]}])
+        assert stored["rejection"] is None
+
+    def snapshot(at):
+        return client.get("/api/incidents", headers=AUTH, params={
+            "scenario_id": S1, "projection_id": projection, "valid_at": f"2027-01-19T13:0{at}:00Z",
+            "known_at": datetime.now(UTC).isoformat(),
+        }).raise_for_status().json()
+
+    assert client.get("/api/incidents", params={"scenario_id": S1, "projection_id": projection}).status_code == 401
+    assert not snapshot(0)["incidents"]
+    at_open = snapshot(1)
+    assert len(at_open["incidents"]) == 1, at_open["decisions"]
+    opened, = at_open["incidents"]
+    assert opened["trigger"]["evidence"]["record_id"] == ids[1]
+    still_open, = snapshot(3)["incidents"]
+    assert still_open["id"] == opened["id"] and still_open["closure"] is None
+    closed, = snapshot(4)["incidents"]
+    assert closed["id"] == opened["id"] and closed["closure"]["evidence"]["record_id"] == ids[4]
