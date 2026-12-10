@@ -38,12 +38,14 @@ flowchart TD
 
 ## One call, two facts
 
-[Read line 8 of the 19:25 call](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/calls/1925_call_CCC_to_CC_Sud.txt).
+**Line 8, translated:** “220.142 in service since 18:48. 220.143 out of
+service. Correct the 19:00 public statement.”
 
-1. **Parse.** Read the note and pull out who called whom, who logged it, and when.
-2. **Extract.** Send the text and those fields to the model. It cites line 8.
-3. **Save.** The API checks the citation and stores [220.142 back in service](https://ultrahack.lockedin.software/env/s1/api/claims/b3e3576b-af04-4fd0-a33b-8d542bea20cf) and [220.143 still down](https://ultrahack.lockedin.software/env/s1/api/claims/7164140c-4474-4b43-80aa-224c7fc360d5).
-4. **Keep the rest as evidence.** “Correct the public statement” stays attached to the note as a request.
+| Step | What goes in or comes out |
+| --- | --- |
+| **Parse the note** | `caller`: Camille, `recipient`: Julien, `logger`: Jolien, `call time`: 19:25 Brussels time. |
+| **Ask the model** | Send the full note and those fields. It proposes `220.142 → in_service since 18:48`, `220.143 → out_of_service`, and `correction_needed`. All three cite line 8. |
+| **Save the result** | The API matches the circuit IDs and saves two reported statuses. It uses **18:48** for the restoration and **19:25** for the outage report. The request to correct the statement stays as evidence. |
 
 ## Pick an environment
 
