@@ -10,6 +10,7 @@ import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
 import { clock, minutes, type GridData } from '@/map/grid-adapter';
+import { ActivityReplay } from './activity-placeholder';
 import { Wordmark } from './icons';
 import { PLACEHOLDER as P } from './placeholder-data';
 import { WINTER_STORM as CRISIS } from './winter-storm/crisis';
@@ -170,6 +171,7 @@ export function App() {
             </div>
           </>
         )}
+        {screen === 'activity' && <ActivityReplay />}
         {screen === 'dashboard' && !incident && (
           <Dashboard crisis={CRISIS} maps={crisisMaps} crisisMap={crisisMaps.all} now={now} clock={crisisClock} onOpen={openIncident} onOpenMap={openOnMap} />
         )}
