@@ -137,6 +137,19 @@ const contextPaths = [
 
 const exerciseTime = (time: string) => `2027-01-19T${time}:00+01:00`;
 
+const EARTHING_REPORTS = [
+  { time: '16:10', source: 'Fire service', quote: 'The conductor is not earthed.', status: 'Field report' },
+  { time: '16:57', source: 'Transmission update', quote: 'Line earthing recorded.', status: 'Wall update' },
+] as const;
+const EARTHING_CONFLICT = {
+  id: 'earthing',
+  title: 'Nevele · Earthing confirmation',
+  status: 'Needs reconciliation',
+  variant: 'conflict',
+  detail: 'Reconcile the time of the field report with the transmission update before treating the status as current.',
+  evidence: EARTHING_REPORTS.map(({ time, source, quote }) => `${time} · ${source} · ${quote}`),
+} as const;
+
 export const INCIDENT_PLACEHOLDER = {
   id: 'SYN-2027-S1',
   title: 'Winter storm Aurel',
@@ -149,18 +162,35 @@ export const INCIDENT_PLACEHOLDER = {
   asOf: exerciseTime('20:20'),
   labels: {
     tabs: 'Incident views',
-    map: 'Map',
+    overview: 'Overview',
+    highlights: 'Highlights',
+    attention: 'Needs attention',
+    otherWork: 'Other open work',
+    teams: 'Teams involved',
+    gridMap: 'Grid map',
+    viewMap: 'View on grid map',
+    emptyAttention: 'No items need attention.',
+    mapSelectionHint: 'Select a station or circuit to inspect its status.',
     site: 'Terminal site',
     actions: 'Open actions',
     people: 'People',
     conflicts: 'Open conflicts',
     elapsed: 'Time since start',
     started: 'Started',
-    summary: 'Situation summary',
     emptyActions: 'No open actions.',
     emptyPeople: 'No people listed.',
     emptyConflicts: 'No open conflicts.',
     timeline: { timeline: 'Timeline', log: 'Fact log', playhead: 'Selected fact time', filter: 'Filter the log…', empty: 'No facts match your filter.' },
+  },
+  overview: {
+    source: 'Transmission wall update · 20:20 CET',
+    priorityActionIds: ['nevele-check'],
+    teams: [
+      { id: 'transmission-team', title: 'Transmission team', detail: 'Tracks circuit trips, switches and restoration across affected stations.' },
+      { id: 'regional-response', title: 'Regional response', detail: 'Coordinates updates across the affected stations.' },
+      { id: 'field-team', title: 'Overhead lines', detail: 'Checks the affected transmission lines in the field.' },
+    ],
+    mapEvidence: { '380.141': EARTHING_REPORTS, '1234': EARTHING_REPORTS },
   },
   map: {
     label: 'Affected grid · Belgium',
@@ -189,7 +219,7 @@ export const INCIDENT_PLACEHOLDER = {
     { id: 'field', title: 'Mathieu Collard', status: 'Overhead lines', detail: 'Infrastructure specialist for overhead transmission lines.' },
   ],
   conflicts: [
-    { id: 'earthing', title: 'Nevele · Earthing confirmation', status: 'Needs reconciliation', variant: 'conflict', detail: 'Reconcile the time of the field report with the transmission update before treating the status as current.', evidence: ['16:10 · Fire service reports the conductor is not earthed.', '16:57 · Transmission update records line earthing.'] },
+    EARTHING_CONFLICT,
   ],
   site: {
     title: 'Arlon–Bastogne · 220 kV schematic',

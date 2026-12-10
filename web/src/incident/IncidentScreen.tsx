@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Activity, Clock3, GitBranch, ListChecks, MapPin, Network, Users, Workflow } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { NetworkMap, type MapData } from './NetworkMap';
+import type { ComparisonEntry } from '@/overview/ComparisonCards';
+import { IncidentOverview } from './IncidentOverview';
+import type { MapData } from './NetworkMap';
 import { RecordList, type RecordEntry } from './RecordList';
 import { SiteDiagram, type DiagramStage } from './SiteDiagram';
 import { formatTime, TimelineLog, type LogEntry } from './TimelineLog';
@@ -23,16 +25,29 @@ export type IncidentData = {
   actions: readonly RecordEntry[];
   people: readonly RecordEntry[];
   conflicts: readonly RecordEntry[];
+  overview: {
+    source: string;
+    priorityActionIds: readonly string[];
+    teams: readonly RecordEntry[];
+    mapEvidence: Readonly<Record<string, readonly ComparisonEntry[]>>;
+  };
   labels: {
     tabs: string;
-    map: string;
+    overview: string;
+    highlights: string;
+    attention: string;
+    otherWork: string;
+    teams: string;
+    gridMap: string;
+    viewMap: string;
+    emptyAttention: string;
+    mapSelectionHint: string;
     site: string;
     actions: string;
     people: string;
     conflicts: string;
     elapsed: string;
     started: string;
-    summary: string;
     emptyActions: string;
     emptyPeople: string;
     emptyConflicts: string;
@@ -51,7 +66,7 @@ export function IncidentScreen({ incident, selectedAsset, onAssetSelect }: {
   const elapsed = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map((part) => String(part).padStart(2, '0')).join(':');
   const sections = [
-    { id: 'map', label: labels.map, icon: Network },
+    { id: 'overview', label: labels.overview, icon: Network },
     { id: 'timeline', label: labels.timeline.timeline, icon: Activity },
     { id: 'actions', label: labels.actions, icon: ListChecks, count: incident.actions.length },
     { id: 'people', label: labels.people, icon: Users },
@@ -85,7 +100,7 @@ export function IncidentScreen({ incident, selectedAsset, onAssetSelect }: {
         </dl>
       </header>
 
-      <Tabs defaultValue="map" className="mx-auto max-w-7xl gap-4 px-4 pb-8 narrow:px-8">
+      <Tabs defaultValue="overview" className="mx-auto max-w-7xl gap-4 px-4 pb-8 narrow:px-8">
         <div className="overflow-x-auto border-b pb-2">
           <TabsList aria-label={labels.tabs} variant="line" className="w-max">
             {sections.map(({ id, label, icon: Icon, count }) => (
@@ -96,18 +111,8 @@ export function IncidentScreen({ incident, selectedAsset, onAssetSelect }: {
             ))}
           </TabsList>
         </div>
-        <TabsContent value="map" className="grid items-start gap-4 compact:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <NetworkMap data={incident.map} selected={selectedAsset} onSelect={onAssetSelect} />
-          <aside className="grid gap-4">
-            <section className="rounded-lg border bg-card p-4">
-              <h2 className="font-medium">{labels.summary}</h2>
-              <p className="mt-2 text-muted-foreground">{incident.summary}</p>
-            </section>
-            <section className="rounded-lg border bg-card">
-              <h2 className="border-b px-4 py-3 font-medium">{labels.actions}</h2>
-              <RecordList entries={incident.actions} emptyLabel={labels.emptyActions} />
-            </section>
-          </aside>
+        <TabsContent value="overview">
+          <IncidentOverview incident={incident} selectedAsset={selectedAsset} onAssetSelect={onAssetSelect} />
         </TabsContent>
         <TabsContent value="timeline">
           <TimelineLog entries={incident.timeline} start={incident.start} end={incident.asOf} timeZone={incident.timeZone} labels={labels.timeline} />
