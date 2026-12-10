@@ -321,6 +321,25 @@ registration response to request the same evaluation. The assessment POST
 returns `charged_usd` for that request. It returns zero when it makes no
 Decisions call and null when usage is unavailable.
 
+Source browse records and import audit source records include `relevance` for
+the latest assessment under the selected configuration. The protected
+`GET /api/incidents` response includes `relevance_by_record_id` for source
+records cited in the response. The by-ID endpoint still returns the full
+assessment history.
+
+The public fact responses include `relevance_by_claim_id` for displayed claims
+linked to imported items. The claim detail and press updates include the same
+summary as `relevance` when an assessment is available. The summary includes the
+processing state, revision, policy, timestamps, team levels, affected scope,
+shared-impact and safety flags, and effective room and regional levels.
+Authorized source reads also include supporting reasons, evidence and source context.
+
+A source browse or audit record without an assessment has `relevance: null`.
+A pending or failed assessment has `result: null`. A completed all-none
+assessment has a populated result. Replay reads use `known_at` to exclude
+assessments requested later and report pending when the stored evaluation
+occurred after that cutoff.
+
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
 to `import_extractions.id` for accepted and rejected candidates, citations,

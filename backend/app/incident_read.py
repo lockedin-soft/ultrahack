@@ -15,6 +15,7 @@ from .incident_phases import display_fields
 from .incident_site import equipment_states_at, site_diagram
 from .incident_sources import IncidentSources
 from .import_interpretation import References
+from .relevance_store import latest_for_records
 
 
 _INTERPRETATIONS = text("""
@@ -66,8 +67,25 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
         roles = references.get("policies", {}).get("authority", {}).get("source_roles", {})
         sources = IncidentSources(scenario_id, References(conn, version, [scenario_id]), roles)
         rows = conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings().all()
-        reports = reports_from_interpretations(rows, sources)
+        snapshot = _incident_snapshot(scenario_id, rows, sources, valid_at)
+        assessments = latest_for_records(conn, _source_record_ids(snapshot), version, known_at)
+    return {**scope, "valid_at": iso(valid_at), "known_at": iso(known_at), **snapshot,
+            "relevance_by_record_id": assessments}
 
+
+def _source_record_ids(value):
+    if isinstance(value, dict):
+        if isinstance(identifier := value.get("record_id"), str):
+            yield identifier
+        for child in value.values():
+            yield from _source_record_ids(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _source_record_ids(child)
+
+
+def _incident_snapshot(scenario_id: str, rows, sources: IncidentSources, valid_at: datetime) -> dict:
+    reports = reports_from_interpretations(rows, sources)
     incidents, decisions = replay(scenario_id, reports, sources.authorize, as_of=valid_at)
     actions = actions_at(rows, incidents, sources, valid_at)
     people = people_at(rows, incidents, sources.references, scenario_id, valid_at)
@@ -85,7 +103,6 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
             **display,
         })
     return {
-        **scope, "valid_at": iso(valid_at), "known_at": iso(known_at),
         "incidents": cases,
         "decisions": [asdict(decision) for decision in decisions],
         "crisis_actions": actions["crisis", None],

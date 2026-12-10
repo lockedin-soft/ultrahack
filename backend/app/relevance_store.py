@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from collections.abc import Iterable
+from datetime import datetime
 from hashlib import sha256
 
 from fastapi import HTTPException
@@ -111,6 +113,57 @@ def _view(row) -> dict:
         **row, "requested_at": iso(row["requested_at"]), "evaluated_at": iso(row["evaluated_at"]),
         "result": relevance.with_effective_relevance(result) if result is not None else None,
     }
+
+
+def latest_for_records(conn: Connection, record_ids: Iterable[str], config_version: str,
+                       known_at: datetime | None = None) -> dict[str, dict]:
+    ids = sorted(set(record_ids))
+    if not ids:
+        return {}
+    rows = conn.execute(text("""
+        SELECT DISTINCT ON (record_id) *
+        FROM item_relevance
+        WHERE record_id = ANY(:ids) AND context->>'config_version' = :version
+          AND (CAST(:known_at AS timestamptz) IS NULL OR requested_at <= :known_at)
+        ORDER BY record_id, requested_at DESC, policy_version DESC, input_revision DESC
+    """), {"ids": ids, "version": config_version, "known_at": known_at}).mappings()
+    assessments = {}
+    for row in rows:
+        if known_at is not None and row["evaluated_at"] is not None and row["evaluated_at"] > known_at:
+            row = {**row, "status": "pending", "evaluated_at": None, "result": None, "error": None}
+        assessments[row["record_id"]] = _view(row)
+    return assessments
+
+
+def public_summary(assessment: dict) -> dict:
+    summary = {key: assessment[key] for key in
+               ("input_revision", "policy_version", "status", "requested_at", "evaluated_at", "error")}
+    summary["result"] = None
+    if (result := assessment["result"]) is not None:
+        summary["result"] = {
+            **{key: result[key] for key in ("affected_scope", "shared_high_impact", "cross_region_safety",
+                                            "effective_central", "effective_regional")},
+            "teams": {team: {"level": team_result["level"]} for team, team_result in result["teams"].items()},
+        }
+    return summary
+
+
+def public_for_claims(conn: Connection, claim_ids: Iterable[str], config_version: str,
+                      known_at: datetime | None = None) -> dict[str, dict]:
+    ids = sorted(set(claim_ids))
+    if not ids:
+        return {}
+    # A claim's caller-supplied provenance is not proof of an import link.
+    links = conn.execute(text("""
+        SELECT c.claim_id, min(e.record_id) AS record_id
+        FROM import_candidates c JOIN import_extractions e ON e.id = c.extraction_id
+        WHERE c.claim_id = ANY(:ids)
+          AND (CAST(:known_at AS timestamptz) IS NULL OR e.imported_at <= :known_at)
+        GROUP BY c.claim_id HAVING count(DISTINCT e.record_id) = 1
+    """), {"ids": ids, "known_at": known_at}).mappings().all()
+    assessments = latest_for_records(conn, (link["record_id"] for link in links), config_version, known_at)
+    return {link["claim_id"]: public_summary(assessment) for link in links
+            if (assessment := assessments.get(link["record_id"])) is not None}
 
 
 def read(engine: Engine, identifier: str) -> dict:

@@ -9,6 +9,8 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import Engine, text
 
+from .relevance_store import latest_for_records
+
 AuditOutcome = Literal["all_rejected", "empty_response"]
 
 _RECORD_PAGE = text("""
@@ -58,8 +60,7 @@ def read_import_audit(
     engine: Engine, run_id: UUID, outcome: AuditOutcome, scenario_id: str | None, after: UUID | None, limit: int,
 ) -> dict:
     run_key = str(run_id)
-    with engine.begin() as conn:
-        conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ", postgresql_readonly=True) as conn:
         run = conn.execute(text("""
             SELECT id, projection_id, config_version, extractor_version FROM import_runs WHERE id = :run_id
         """), {"run_id": run_key}).mappings().one_or_none()
@@ -69,9 +70,13 @@ def read_import_audit(
             "run_id": run_key, "outcome": outcome, "scenario_id": scenario_id,
             "after": str(after) if after is not None else None, "page_size": limit + 1,
         }).mappings().all()
+        record_ids = (record["id"] for row in page[:limit] for record in (row["record"], *row["preceding"]))
+        assessments = latest_for_records(conn, record_ids, run["config_version"])
 
     records = []
     for row in page[:limit]:
+        for record in (row["record"], *row["preceding"]):
+            record["relevance"] = assessments.get(record["id"])
         extraction = row["extraction"]
         stored_arguments = extraction.pop("tool_arguments")
         extraction["tool_arguments"] = json.loads(stored_arguments) if stored_arguments is not None else None

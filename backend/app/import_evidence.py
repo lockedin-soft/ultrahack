@@ -34,6 +34,7 @@ from .incident_sources import ACTION_SCOPES, IncidentSources
 from .press_updates import PRESS_GUIDANCE, press_source
 from .relevance import decisions_key
 from .relevance_store import enqueue as enqueue_relevance
+from .relevance_store import latest_for_records
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -583,15 +584,19 @@ def browse_source_evidence(
     scope = {"scenario_id": scenario_id, "projection_id": projection_id}
     params = {**scope, "valid_at": valid_at, "known_at": known_at, "after": after or "", "fetch": limit + 1}
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-        if conn.execute(text("SELECT 1 FROM projections WHERE id = :projection_id"), scope).scalar_one_or_none() is None:
+        version = conn.execute(text("SELECT config_version FROM projections WHERE id = :projection_id"),
+                               scope).scalar_one_or_none()
+        if version is None:
             raise HTTPException(404, "projection not found")
         records = [dict(row) for row in conn.execute(_BROWSE_EVIDENCE, params).mappings()]
+        assessments = latest_for_records(conn, (record["id"] for record in records[:limit]), version, known_at)
     next_after = None
     if len(records) > limit:
         records.pop()
         next_after = records[-1]["id"]
     for record in records:
         record["source_time"] = iso(record["source_time"])
+        record["relevance"] = assessments.get(record["id"])
     return {**scope, "observation_time": iso(valid_at), "knowledge_time": iso(known_at),
             "records": records, "next_after": next_after}
 

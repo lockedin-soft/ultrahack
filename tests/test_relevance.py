@@ -868,3 +868,191 @@ def test_cached_relevance_reimport_with_budget_below_reservation(
             assert Decimal(receipt["charged_usd"]) == 0
         else:
             assert current["status"] == "pending"
+
+
+def test_relevance_is_visible_in_source_and_audit_feeds(client, relevance_env, monkeypatch):
+    from datetime import UTC, datetime
+
+    monkeypatch.setenv("ULTRAHACK_AUDIT_TOKEN", "relevance-audit")
+    run_id = str(uuid4())
+    bodies = [CASES[index][0] for index in (3, 10, 8, 1, 5)]
+    registered = api(client, "POST", "/api/source-evidence", json={
+        "run_id": run_id, "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v1",
+        "model_version": "relevance-api", "scenario_id": S1, "channel": "teams",
+        "path": f"{SCENARIOS[S1]}/teams/serving.json", "sha256": "c" * 64, "error": None,
+        "records": [
+            {"locator": f"/messages/{index}", "conversation": "Operations", "body": body,
+             "source_time": f"2027-01-19T13:0{index}:00Z", "source_time_text": None, "metadata": {}}
+            for index, body in enumerate(bodies)
+        ],
+    })
+    ids = registered["record_ids"]
+    for identifier in ids:
+        submit_source_claims(client, run_id, identifier, [])
+    before_assessments = datetime.now(UTC).isoformat()
+    relevance_env.failure = lambda body, answers: answers.pop("ccc") if body == CASES[1][0] else None
+    for identifier in ids[:-1]:
+        api(client, "POST", route(identifier), params={"input_revision": registered["relevance"][identifier]})
+
+    scope = {"scenario_id": S1, "projection_id": registered["projection_id"], "valid_at": "2027-01-19T14:00:00Z"}
+    assert client.get("/api/source-evidence", params=scope).status_code == 401
+    feed = api(client, "GET", "/api/source-evidence", params={**scope, "limit": 4})
+    assert feed["next_after"] == feed["records"][-1]["id"]
+    last = api(client, "GET", "/api/source-evidence", params={**scope, "after": feed["next_after"]})
+    records = {record["id"]: record for record in feed["records"] + last["records"]}
+    assert sorted(records) == list(records)
+    assert last["next_after"] is None
+    assert [records[identifier]["body"] for identifier in ids] == bodies
+    assert all(record["interpretations"] == [] for record in records.values())
+    assessments = [records[identifier]["relevance"] for identifier in ids]
+    assert [item["status"] for item in assessments] == ["completed", "completed", "completed", "failed", "pending"]
+    assert assessments[3]["result"] is assessments[4]["result"] is None
+    assert assessments[3]["error"] == "invalid_decisions_response"
+    assert assessments[0]["result"]["shared_high_impact"] is True
+    assert set(assessments[0]["result"]["effective_central"].values()) == {"direct"}
+    assert assessments[1]["result"]["cross_region_safety"] is True
+    assert assessments[1]["result"]["affected_scope"] == "noord"
+    assert assessments[1]["result"]["effective_regional"] == {"noord": "direct", "sud": "direct"}
+    assert assessments[2]["result"]["effective_regional"] == {"noord": "none", "sud": "direct"}
+    assert assessments[0]["result"]["teams"]["ccp"]["reason"]
+    assert assessments[0]["result"]["shared_high_impact_support"]["evidence"]
+    assert assessments == [api(client, "GET", route(identifier))["assessments"][0] for identifier in ids]
+
+    historical = api(client, "GET", "/api/source-evidence", params={**scope, "known_at": before_assessments})
+    assert {item["relevance"]["status"] for item in historical["records"]} == {"pending"}
+    assert all(item["relevance"]["result"] is None for item in historical["records"])
+    audit = client.get(f"/api/import-runs/{run_id}/records", headers={"Authorization": "Bearer relevance-audit"},
+                       params={"outcome": "empty_response"}).raise_for_status().json()
+    assert {entry["record"]["id"]: entry["record"]["relevance"] for entry in audit["records"]} == dict(
+        zip(ids, assessments, strict=True))
+    assert all(entry["proposals"] == [] and entry["extraction"]["status"] == "accepted" for entry in audit["records"])
+
+
+def submit_source_claims(client, run_id, identifier, candidates):
+    prepared = api(client, "GET", f"/api/source-evidence/{identifier}/extraction", params={"run_id": run_id})
+    result = api(client, "POST", "/api/claims", json={"source_extraction": {
+        "run_id": run_id, "record_id": identifier, "context_ids": [],
+        "interpretation_key": prepared["interpretation_key"], "output": json.dumps(candidates), "error": None,
+        "max_charge_usd": "0", "charged_usd": "0",
+    }})
+    assert result["status"] == "accepted"
+
+
+def test_replay_feeds_attach_relevance_to_published_source_links(client, relevance_env):
+    authorized = "michiel.de.smet@elia.example"
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": f"contact:{authorized}", "type": "contact", "aliases": [authorized], "rosters": {S1: {}}},
+        {"id": "circuit:report", "type": "circuit", "aliases": ["220.142"],
+         "from_station_id": "station:north", "to_station_id": "station:north"},
+    ]}).raise_for_status()
+    statements = ["220.142 failed. Equipment incident opened.", "220.142 is out_of_service."]
+    bodies = [f"{CASES[10][0]}\n{statement}" for statement in statements] + [CASES[5][0]]
+    relevance_env.cases += tuple((body, *CASES[10][1:]) for body in bodies[:2])
+    run_id = str(uuid4())
+    upload = api(client, "POST", "/api/source-evidence", json={
+        "run_id": run_id, "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v1",
+        "model_version": "relevance-api", "scenario_id": S1, "channel": "teams",
+        "path": f"{SCENARIOS[S1]}/teams/replay.json", "sha256": "d" * 64, "error": None,
+        "records": [
+            {"locator": f"/messages/{index}", "conversation": "Operations", "body": body,
+             "source_time": f"2027-01-19T13:0{index}:00Z", "source_time_text": None,
+             "metadata": {"attribution": {"sender": authorized}}}
+            for index, body in enumerate(bodies)
+        ],
+    })
+    incident_id, fact_id, unused_id = upload["record_ids"]
+    occurrence = {"kind": "occurrence", "name": "equipment_failure", "occurrence_state": "open"}
+    fact_claim = {"kind": "property", "name": "operating_status", "value": "out_of_service"}
+    for index, (identifier, candidate) in enumerate(((incident_id, occurrence), (fact_id, fact_claim))):
+        submit_source_claims(client, run_id, identifier, [
+            {**candidate, "modality": "asserted", "subject": "220.142", "evidence": statements[index], "line": 2},
+        ])
+    submit_source_claims(client, run_id, unused_id, [])
+    for identifier in upload["record_ids"]:
+        api(client, "POST", route(identifier), params={"input_revision": upload["relevance"][identifier]})
+
+    scope = {"scenario_id": S1, "projection_id": upload["projection_id"], "valid_at": "2027-01-19T14:00:00Z"}
+    assert client.get("/api/incidents", params=scope).status_code == 401
+    incidents = api(client, "GET", "/api/incidents", params=scope)
+    assert len(incidents["incidents"]) == 1, incidents["decisions"]
+    [opened] = incidents["incidents"]
+    assert opened["trigger"]["evidence"]["record_id"] == incident_id
+    by_record = incidents["relevance_by_record_id"]
+    assert unused_id not in by_record
+    assert by_record[incident_id] == api(client, "GET", route(incident_id))["assessments"][0]
+    assert by_record[incident_id]["result"]["effective_regional"] == {"noord": "direct", "sud": "direct"}
+
+    facts = client.get("/api/facts", params=scope).raise_for_status().json()
+    [fact] = facts["facts"]
+    claim_id = fact["claim_id"]
+    assert (fact["subject_id"], fact["value"]) == ("circuit:report", "out_of_service")
+    summary = facts["relevance_by_claim_id"][claim_id]
+    assert summary["status"] == "completed"
+    assert summary["result"]["effective_central"] == dict.fromkeys(TEAMS[:3], "direct")
+    assert summary["result"]["effective_regional"] == {"noord": "direct", "sud": "direct"}
+    assert "context" not in summary and "cross_region_safety_support" not in summary["result"]
+    assert all(set(team) == {"level"} for team in summary["result"]["teams"].values())
+    keyed = client.get(f"/api/facts/{fact['fact_key']}", params=scope).raise_for_status().json()
+    assert keyed["fact"]["claim_id"] == claim_id
+    assert keyed["relevance_by_claim_id"][claim_id] == summary
+    assert client.get("/api/facts", params={**scope, "fact_key": fact["fact_key"],
+                      "known_at": keyed["knowledge_time"]}).raise_for_status().json() == keyed
+    claim = client.get(f"/api/claims/{claim_id}").raise_for_status().json()
+    assert claim["relevance"] == summary
+
+    unlinked_claim = client.post("/api/claims", json={
+        "scenario_id": S1, "projection_id": scope["projection_id"], "config_version": "grid-v1",
+        "subject": "220.142", "property": "operating_status", "value": "in_service",
+        "source_id": "unlinked-report", "observed_at": "2027-01-19T13:03:00Z",
+        "recorded_at": keyed["knowledge_time"], "provenance": claim["provenance"],
+    }).raise_for_status().json()["claim"]
+    unlinked = client.get(f"/api/claims/{unlinked_claim['id']}").raise_for_status().json()
+    assert unlinked["provenance"] == claim["provenance"]
+    assert "relevance" not in unlinked
+    keyed = client.get(f"/api/facts/{fact['fact_key']}", params=scope).raise_for_status().json()
+    assert keyed["fact"]["claim_id"] == unlinked_claim["id"]
+    assert keyed["relevance_by_claim_id"] == {claim_id: summary}
+
+
+def test_press_feed_distinguishes_pending_failed_and_completed_all_none(client, relevance_env):
+    profile = (Path(__file__).resolve().parents[1] / "data/ontology/grid-v3.yaml").read_text()
+    client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
+    title = "Correction to the press briefing link"
+    body = f"Press release\nElia (synthetic)\nLanguage: en\n{title}\nUse the updated meeting link."
+    relevance_env.cases += ((body, *CASES[5][1:]),)
+    run_id = str(uuid4())
+    uploaded = api(client, "POST", "/api/source-evidence", json={
+        "run_id": run_id, "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v3",
+        "model_version": "relevance-api", "scenario_id": S1, "channel": "press",
+        "path": f"{SCENARIOS[S1]}/press/1400_published_briefing.docx", "sha256": "e" * 64, "error": None,
+        "records": [{"locator": "word/document.xml", "conversation": "Press", "body": body,
+                     "source_time": "2027-01-19T14:00:00Z", "source_time_text": None,
+                     "metadata": {"source_kind": "document"}}],
+    })
+    [identifier] = uploaded["record_ids"]
+    submit_source_claims(client, run_id, identifier, [])
+    scope = {"scenario_id": S1, "projection_id": uploaded["projection_id"], "valid_at": "2027-01-19T14:00:00Z"}
+
+    def read_press(**clocks):
+        response = client.get("/api/facts", params={**scope, **clocks, "include_press": True}).raise_for_status().json()
+        [press] = response["press_updates"]
+        return press
+
+    pending = read_press()
+    assert (pending["id"], pending["title"], pending["status"]) == (identifier, title, "sent")
+    assert pending["relevance"]["status"] == "pending" and pending["relevance"]["result"] is None
+    assessment_input = {"input_revision": uploaded["relevance"][identifier]}
+    relevance_env.failure = lambda _body, answers: answers.pop("ccc")
+    api(client, "POST", route(identifier), params=assessment_input)
+    failed = read_press()
+    assert failed["relevance"]["status"] == "failed" and failed["relevance"]["result"] is None
+    assert failed["relevance"]["error"] == "invalid_decisions_response"
+    relevance_env.failure = None
+    api(client, "POST", route(identifier), params=assessment_input)
+    completed = read_press()
+    assert completed["relevance"]["status"] == "completed"
+    assert completed["relevance"]["result"]["teams"] == dict.fromkeys(TEAMS, {"level": "none"})
+    assert {key: value for key, value in completed.items() if key != "relevance"} == {
+        key: value for key, value in pending.items() if key != "relevance"
+    }
+    assert "press_updates" not in client.get("/api/facts", params=scope).raise_for_status().json()

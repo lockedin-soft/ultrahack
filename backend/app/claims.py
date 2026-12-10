@@ -553,6 +553,8 @@ def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, ve
 
 def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str,
                *, include_press: bool = False) -> dict:
+    from .relevance_store import latest_for_records, public_for_claims, public_summary
+
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         version = _projection_config(conn, projection_id)["version"]
         scope = {"projection_id": projection_id, "scenario_id": scenario_id}
@@ -562,12 +564,22 @@ def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: d
             for key, evidence in reported_evidence_by_key(conn, params)
             if (fact := _current_fact(evidence, valid_at, known_at, version)) is not None
         ]
-        press = read_press_updates(conn, scenario_id, projection_id, valid_at, known_at) if include_press else None
+        assessments = public_for_claims(conn, (fact["claim_id"] for fact in facts), version, known_at)
+        press = {}
+        if include_press:
+            updates = read_press_updates(conn, scenario_id, projection_id, valid_at, known_at)
+            press_assessments = latest_for_records(conn, (item["id"] for item in updates), version, known_at)
+            for item in updates:
+                if (assessment := press_assessments.get(item["id"])) is not None:
+                    item["relevance"] = public_summary(assessment)
+            press["press_updates"] = updates
     return {**scope, "config_version": version, "observation_time": iso(valid_at),
-            "knowledge_time": iso(known_at), "facts": facts, **({"press_updates": press} if include_press else {})}
+            "knowledge_time": iso(known_at), "facts": facts, "relevance_by_claim_id": assessments, **press}
 
 
 def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str | None) -> dict[str, Any]:
+    from .relevance_store import public_for_claims
+
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         if not projection_id:
             projection_id = conn.execute(
@@ -594,6 +606,7 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
         config = _projection_config(conn, projection_id)
         evidence = fact_evidence(conn, params)
         conflicts = _read_conflicts(conn, params, evidence, config) if len(evidence.rows) >= 2 else []
+        assessments = public_for_claims(conn, (row["id"] for row in evidence.rows), config["version"], known_at)
     current = _current_fact(evidence, valid_at, known_at, config["version"])
     return {
         "fact_key": fact_key,
@@ -603,6 +616,7 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
         "fact": current,
         "evidence": [_claim_response(report, known_at) for report in evidence.rows],
         "conflicts": conflicts,
+        "relevance_by_claim_id": assessments,
         "observation_time": iso(valid_at),
         "knowledge_time": iso(known_at),
     }
@@ -677,11 +691,17 @@ def resolve_conflict(engine: Engine, fact_key: str, conflict_id: str, body: dict
 
 
 def get_claim(engine: Engine, claim_id: str) -> dict[str, Any]:
+    from .relevance_store import public_for_claims
+
     with engine.connect() as conn:
         row = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one_or_none()
-    if row is None:
-        raise HTTPException(404, "claim not found")
-    return _claim_response(row)
+        if row is None:
+            raise HTTPException(404, "claim not found")
+        assessments = public_for_claims(conn, [claim_id], row["config_version"])
+    claim = _claim_response(row)
+    if claim_id in assessments:
+        claim["relevance"] = assessments[claim_id]
+    return claim
 
 
 def _retract_claims(conn: Connection, ids: list[str], reason: str | None, at: datetime, *, by_replay: bool = False):

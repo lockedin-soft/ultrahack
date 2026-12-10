@@ -29,7 +29,10 @@ def upgrade() -> None:
             name="ck_item_relevance_status",
         ),
     )
+    op.create_index("ix_import_candidates_claim_id", "import_candidates", ["claim_id"],
+                    postgresql_where=sa.text("claim_id IS NOT NULL"))
 
 
 def downgrade() -> None:
+    op.drop_index("ix_import_candidates_claim_id", table_name="import_candidates")
     op.drop_table("item_relevance")
