@@ -37,6 +37,11 @@ _POWER_RESTORED = (r"(?:restored|regained power|returned to service|back in serv
                    r"remis(?:e|es)? en service|terug in dienst|(?:weer |terug )?onder spanning)")
 _STATION_OUT = r"(?:lost power|without power|spanningsloos|hors tension|sans courant)"
 _CLOCK = re.compile(r"(?:[01]?\d|2[0-3])[:hu][0-5]\d(?::[0-5]\d)?", re.I)
+ACTION_SCOPES = ("incident_action", "crisis_action", "unassigned_action")
+_ACTION_STATUSES = {
+    "open": "open", "en cours": "in_progress", "ongoing": "in_progress",
+    "prepared": "prepared", "closed": "completed",
+}
 
 
 def _workbook_impact(description: str) -> str | None:
@@ -62,6 +67,17 @@ class WorkbookEntry:
     action: str
     reference: str
     closure: bool
+
+
+@dataclass(frozen=True)
+class WorkbookAction:
+    recorded_at: datetime
+    title: str
+    owner: str | None
+    status_text: str
+    status: str | None
+    status_at: datetime | None
+    sheet: str | None
 
 
 class IncidentSources:
@@ -97,40 +113,72 @@ class IncidentSources:
         # cover at least one endpoint of every affected asset.
         return not areas or all(self._areas(subject).intersection(areas) for subject in report.subjects)
 
-    def workbook_entry(self, row) -> WorkbookEntry | None:
+    def _workbook_cells(self, row) -> dict[str, str] | None:
         workbook = self.policy.get("workbook", {})
         meta = row["metadata"]
         if (row["channel"] != "logging" or row["path"] != workbook.get("path")
                 or row["sha256"] != workbook.get("sha256") or meta.get("source_kind") != "workbook"
-                or meta.get("sheet_state") != "visible" or meta.get("row_hidden") or meta.get("parse_error")):
+                or meta.get("sheet_state") != "visible" or meta.get("row_hidden") or meta.get("parse_error")
+                or meta.get("formulas")):
             return None
-        clock = row["source_time_text"] or ""
-        if not _CLOCK.fullmatch(clock):
-            return None
-        cells = {
+        return {
             cell["locator"].rsplit("!", 1)[-1].rstrip("0123456789"): row["body"][cell["start"]:cell["end"]].strip()
             for cell in meta.get("segments", ())
         }
-        cell = cells.get("B", "")
-        if cell not in workbook["cells"] or meta.get("formulas"):
+
+    def _workbook_time(self, clock: str) -> datetime | None:
+        if not _CLOCK.fullmatch(clock):
             return None
+        workbook = self.policy["workbook"]
         hour, rest = clock.lower().replace("h", ":").replace("u", ":").split(":", 1)
         local = time.fromisoformat(f"{hour.zfill(2)}:{rest}")
         point = datetime.combine(workbook["exercise_date"], local, ZoneInfo(workbook["timezone"]))
         if point.utcoffset() != point.replace(fold=1).utcoffset():
             return None
+        return point.astimezone(UTC)
+
+    def _action_sheet(self, row) -> bool:
+        sheet = self.policy.get("workbook", {}).get("actions_sheet")
+        return bool(sheet and row["metadata"].get("sheet") == sheet)
+
+    def workbook_action(self, row) -> WorkbookAction | None:
+        if not self._action_sheet(row) or not (cells := self._workbook_cells(row)):
+            return None
+        point = self._workbook_time(cells.get("A", ""))
+        if point is None or not (title := cells.get("B")):
+            return None
+        status_text = cells.get("C", "")
+        status_code, _, clock = status_text.casefold().partition(" ")
+        status = _ACTION_STATUSES.get(status_text.casefold())
+        status_at = self._workbook_time(clock.strip()) if status_code == "closed" else None
+        return WorkbookAction(point, title, cells.get("D") or None, status_text,
+                              "completed" if status_at else status, status_at, cells.get("E") or None)
+
+    def workbook_entry(self, row) -> WorkbookEntry | None:
+        if self._action_sheet(row) or not (cells := self._workbook_cells(row)):
+            return None
+        cell = cells.get("B", "")
+        workbook = self.policy["workbook"]
+        point = self._workbook_time(row["source_time_text"] or "")
+        if cell not in workbook["cells"] or point is None:
+            return None
         status = cells.get("C", "").casefold()
         description = cells.get("D", "")
         action = cells.get("E", "")
-        reference = f"workbook:{row['path']}:{meta['sheet']}"
+        reference = f"workbook:{row['path']}:{row['metadata']['sheet']}"
         closure = status == "closed" and action.casefold() in workbook["closure_markers"]
-        return WorkbookEntry(point.astimezone(UTC), cell, status, description, action, reference, closure)
+        return WorkbookEntry(point, cell, status, description, action, reference, closure)
 
-    def _assets(self, phrase: str, *, prefer_circuits=False) -> set[str]:
+    def _assets(self, phrase: str, *, prefer_circuits=False, circuit_groups=False) -> set[str]:
         matches = self.references.prompt_refs([phrase])
         unique = set()
         for alias, ids in matches.items():
             if len(ids) != 1:
+                if circuit_groups and all(
+                    kind == "circuit" and self.references.attributes[subject].get("circuit_group", "").casefold() == alias
+                    for subject, kind in ids.items()
+                ):
+                    unique.update(ids)
                 continue
             subject, kind = next(iter(ids.items()))
             display_name = self.references.attributes.get(subject, {}).get("display_name", "")
@@ -138,6 +186,9 @@ class IncidentSources:
                 unique.add(subject)
         circuits = {asset for asset in unique if asset.startswith("circuit:")}
         return circuits if prefer_circuits and circuits else unique
+
+    def action_assets(self, title: str) -> set[str]:
+        return self._assets(title, prefer_circuits=True, circuit_groups=True)
 
     def _status_assets(self, body: str, citation: dict, status: str, *, kinds=_ASSETS) -> set[str]:
         assets = set()
@@ -194,7 +245,7 @@ class IncidentSources:
     def report(self, row) -> Report | None:
         result = row["interpretation"] or {}
         meta = row["metadata"]
-        if (row["channel"] == "eecomm" or meta.get("snapshot") or meta.get("draft")
+        if (row["channel"] == "eecomm" or self._action_sheet(row) or meta.get("snapshot") or meta.get("draft")
                 or result.get("origin", {}).get("type") in {"copy_of", "snapshot_entry"}
                 or result.get("grouping", {}).get("reason") == "non_original_report"):
             return None

@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from .claims import _config, iso
+from .incident_actions import actions_at
 from .incident_flow import Report, replay
 from .incident_phases import display_fields
 from .incident_sources import IncidentSources
@@ -61,18 +62,21 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
         references = _config(conn, version)
         roles = references.get("policies", {}).get("authority", {}).get("source_roles", {})
         sources = IncidentSources(scenario_id, References(conn, version, [scenario_id]), roles)
-        reports = reports_from_interpretations(
-            conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings(), sources,
-        )
+        rows = conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings().all()
+        reports = reports_from_interpretations(rows, sources)
 
     incidents, decisions = replay(scenario_id, reports, sources.authorize, as_of=valid_at)
+    actions = actions_at(rows, incidents, sources, valid_at)
     return {
         **scope, "valid_at": iso(valid_at), "known_at": iso(known_at),
         "incidents": [
             {**asdict(incident), "subjects": sorted(incident.subjects),
              "related_incident_ids": sorted(incident.related_incident_ids),
+             "actions": actions["incident", incident.id],
              **display_fields(incident, sources.references.attributes)}
             for incident in incidents
         ],
         "decisions": [asdict(decision) for decision in decisions],
+        "crisis_actions": actions["crisis", None],
+        "unassigned_actions": actions["unassigned", None],
     }

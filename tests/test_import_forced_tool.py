@@ -1,12 +1,14 @@
 import json
+from dataclasses import asdict
 from decimal import Decimal
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
 
 from backend.app import import_model
 from backend.app.import_tool import DOCUMENT_TOOL, FULL_MODEL, MODEL, PROVIDER, definition
-from test_conversational_import import AUTH, DATASET_ID, S1, S2, SCENARIOS, _query, _sample, dataset
+from test_conversational_import import AUTH, DATA, DATASET_ID, S1, S2, SCENARIOS, _query, _sample, dataset
 
 
 def test_forced_provider_uses_native_arguments_without_reencoding(monkeypatch):
@@ -45,6 +47,36 @@ def test_forced_provider_uses_native_arguments_without_reencoding(monkeypatch):
     with pytest.raises(ValueError, match="ZDR contract"):
         import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True).complete(messages, tool=tools)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("forced", [True, False])
+def test_identical_workbook_action_titles_keep_distinct_source_extractions(client, dataset, forced):
+    run = str(uuid4())
+    relative = "logging/Crisis_Logging_SYN-2027-S1.xlsx"
+    records = [asdict(r) for r in _sample(S1, relative) if r.locator in {"'ACTIES'!24:24", "'ACTIES'!26:26"}]
+    assert len(records) == 2
+    version = import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True).version if forced else "manual-qa"
+    registered = client.post("/api/source-evidence", headers=AUTH, json={
+        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v1",
+        "model_version": version, "scenario_id": S1, "path": f"{SCENARIOS[S1]}/{relative}",
+        "channel": "logging", "sha256": sha256((DATA / SCENARIOS[S1] / relative).read_bytes()).hexdigest(),
+        "error": None, "records": records,
+    }).raise_for_status().json()
+    candidates = [{"kind": "work", "modality": "asserted", "name": "incident_action", "line": 1}]
+    keys = set()
+    for record_id in registered["record_ids"]:
+        prepared = client.get(f"/api/source-evidence/{record_id}/extraction", headers=AUTH,
+                              params={"run_id": run}).raise_for_status().json()
+        assert prepared["status"] == "pending" and ("tool" in prepared) == forced
+        key = prepared["interpretation_key"]
+        keys.add(key)
+        receipt = client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+            "run_id": run, "record_id": record_id, "context_ids": [], "interpretation_key": key,
+            "output": json.dumps({"candidates": candidates} if forced else candidates), "error": None,
+            "max_charge_usd": "0", "charged_usd": "0",
+        }}).raise_for_status().json()
+        assert receipt["status"] == "accepted"
+    assert len(keys) == 2
 
 
 def test_full_azure_reserves_maximum_of_advertised_tiers_without_repricing_usage(monkeypatch):
