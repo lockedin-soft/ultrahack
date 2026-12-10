@@ -1,7 +1,10 @@
 import type { IncidentMapData } from '@/incident/incident-map';
 
 export type Evidence<T> = { at: string; value: T; source: string };
-export type Figure = { label?: string; headline: string; detail?: string };
+export type Figure = { label?: string; detail?: string } & (
+  | { amount: string; unit?: string }
+  | { status: string }
+);
 export type FigureId = 'load' | 'margin' | 'offshore' | 'imports' | 'shedding' | 'assets' | 'attention';
 export type State = 'Out' | 'Earthed' | 'N-0' | 'Degraded' | 'Restored';
 export type Incident = {

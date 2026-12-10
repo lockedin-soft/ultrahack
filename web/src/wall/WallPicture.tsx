@@ -39,23 +39,35 @@ function Blank({ children }: { children: ReactNode }) {
 
 function Figures({ picture }: PictureProps) {
   return (
-    <dl aria-label="Key figures" className="grid grid-cols-2 gap-2 narrow:grid-cols-4 full:grid-cols-7">
-      {figures.map(({ id, label }) => {
-        const figure = picture.figures[id];
-        const heading = figure?.label ?? label;
-        return (
-          <Card key={id} size="sm" className="min-w-0">
-            <CardContent className="grid min-w-0 gap-1">
-              <dt className="text-sm font-medium text-text-secondary">{heading}</dt>
-              <dd className="min-w-0">
-                <p className="font-heading text-title font-semibold full:text-display">{figure?.headline ?? '—'}</p>
-                {(figure?.detail || !figure) && <p className="text-xs text-text-secondary">{figure?.detail ?? 'Awaiting report'}</p>}
+    <Card variant="strip" className="border p-0">
+      <dl aria-label="Key figures" className="wall-figures grid grid-cols-2 gap-px bg-border narrow:grid-cols-4 full:grid-cols-7">
+        {figures.map(({ id, label }) => {
+          const figure = picture.figures[id];
+          return (
+            <div key={id} className="min-w-0 bg-strip px-3 py-2 full:px-4">
+              <dt className="text-ui font-medium text-text-secondary">{figure?.label ?? label}</dt>
+              <dd className="mt-1 grid min-w-0 gap-1">
+                {figure && 'amount' in figure ? (
+                  <p className="leading-none">
+                    <span className={cn(
+                      'font-display text-display font-semibold full:text-counter',
+                      id === 'assets' && figure.amount !== '0' && 'text-op-out-foreground',
+                    )}>{figure.amount}</span>
+                    {figure.unit && <> <span className="text-md font-medium text-text-secondary">{figure.unit}</span></>}
+                  </p>
+                ) : (
+                  <p className={cn(
+                    'flex min-h-8 items-baseline text-lg font-semibold full:min-h-13 full:items-center',
+                    !figure && 'text-text-tertiary',
+                  )}>{figure?.status ?? '—'}</p>
+                )}
+                {(figure?.detail || !figure) && <p className="text-xs text-text-tertiary">{figure?.detail ?? 'Awaiting report'}</p>}
               </dd>
-            </CardContent>
-          </Card>
-        );
-      })}
-    </dl>
+            </div>
+          );
+        })}
+      </dl>
+    </Card>
   );
 }
 
@@ -293,7 +305,7 @@ function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = fal
   return <section aria-labelledby={titleId} className={cn('wall-tile', wide && 'wall-wide')} data-tile={id} data-weight={weight}>
     <Card size="sm" className="h-full min-h-0 gap-2">
       <CardHeader>
-        <h2 id={titleId} className="flex items-center gap-2 font-heading text-md font-semibold">
+        <h2 id={titleId} className="flex items-center gap-2 font-heading text-md font-normal">
           <Icon className="size-4 text-text-secondary" aria-hidden="true" />{title}
         </h2>
       </CardHeader>
@@ -311,7 +323,7 @@ function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = fal
 }
 
 export function WallPictureView({ picture, state }: PictureProps & { state: ClockState }) {
-  return <div className="wall-picture tabular-nums">
+  return <div className="wall-picture font-sans tabular-nums">
     <header className="wall-header sticky top-0 z-(--z-sticky) flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b bg-background py-2">
       <div className="min-w-0">
         <DialogTitle className="truncate text-title full:text-display">{picture.scenario.name}</DialogTitle>
@@ -319,7 +331,7 @@ export function WallPictureView({ picture, state }: PictureProps & { state: Cloc
       </div>
       <div className="order-last flex w-full flex-wrap items-center gap-x-5 gap-y-1 narrow:order-none narrow:w-auto">
         <div className="flex items-center gap-2">
-          <span className="font-heading text-display font-semibold full:text-counter"><Time picture={picture} at={picture.now} /></span>
+          <span className="font-display text-display font-semibold full:text-counter"><Time picture={picture} at={picture.now} /></span>
           <span className="text-xs text-text-secondary"><span className="block font-semibold text-foreground">{state}</span>{duration(picture.scenario.start, picture.now)} elapsed</span>
         </div>
         <p className="flex items-start gap-1.5 text-sm text-text-secondary">

@@ -18,26 +18,26 @@ const scenario = {
 
 const figures = {
   load: [
-    from('13:45', { headline: '12.1 GW', detail: '13.9 GW peak forecast' }, 'README.md'),
-    from('20:00', { headline: '13.6 GW', detail: 'Evening peak at 18:15' }, summary),
+    from('13:45', { amount: '12.1', unit: 'GW', detail: '13.9 GW peak forecast' }, 'README.md'),
+    from('20:00', { amount: '13.6', unit: 'GW', detail: 'Evening peak at 18:15' }, summary),
   ],
-  margin: [from('20:00', { headline: '380 MW', detail: 'Minimum at 18:10' }, summary)],
+  margin: [from('20:00', { amount: '380', unit: 'MW', detail: 'Minimum at 18:10' }, summary)],
   offshore: [
-    from('14:05', { headline: 'Shutting down', detail: 'Gusts 31 m/s' }, offshore),
-    from('14:50', { label: 'Offshore loss', headline: '1.9 GW', detail: 'Vs forecast' }, offshore),
-    from('19:20', { label: 'Offshore loss', headline: '1.9 GW', detail: 'Vs forecast · +450 MW restarting' }, offshore),
-    from('20:30', { label: 'Offshore generation', headline: '1.1 GW' }, offshore),
+    from('14:05', { status: 'Shutting down', detail: 'Gusts 31 m/s' }, offshore),
+    from('14:50', { label: 'Offshore loss', amount: '1.9', unit: 'GW', detail: 'Vs forecast' }, offshore),
+    from('19:20', { label: 'Offshore loss', amount: '1.9', unit: 'GW', detail: 'Vs forecast · +450 MW restarting' }, offshore),
+    from('20:30', { label: 'Offshore generation', amount: '1.1', unit: 'GW' }, offshore),
   ],
   imports: [
-    from('14:31', { headline: 'Requested', detail: 'Emergency import · TenneT / RTE' }, actions),
-    from('14:48', { headline: 'Request closed', detail: 'Emergency import · TenneT / RTE' }, actions),
-    from('18:00', { headline: '3.1 GW', detail: 'Demand response 350 MW' }, 'transcripts/1800_transcript_Main_crisis_room.txt'),
-    from('20:00', { headline: '3.1 GW', detail: 'Maximum · demand response 350 MW' }, summary),
+    from('14:31', { status: 'Requested', detail: 'Emergency import · TenneT / RTE' }, actions),
+    from('14:48', { status: 'Request closed', detail: 'Emergency import · TenneT / RTE' }, actions),
+    from('18:00', { amount: '3.1', unit: 'GW', detail: 'Demand response 350 MW' }, 'transcripts/1800_transcript_Main_crisis_room.txt'),
+    from('20:00', { amount: '3.1', unit: 'GW', detail: 'Maximum · demand response 350 MW' }, summary),
   ],
   shedding: [
-    from('17:20', { headline: 'Prepare', detail: 'Decision · tranches 7 & 8' }, system),
-    from('17:22', { headline: 'Prepared', detail: 'Tranches 7 & 8 · not activated' }, actions),
-    from('20:30', { headline: 'Released', detail: 'Tranches 7 & 8' }, 'notes/2020_Synoptic_post_its_export_CCP_w.txt'),
+    from('17:20', { status: 'Prepare', detail: 'Decision · tranches 7 & 8' }, system),
+    from('17:22', { status: 'Prepared', detail: 'Tranches 7 & 8 · not activated' }, actions),
+    from('20:30', { status: 'Released', detail: 'Tranches 7 & 8' }, 'notes/2020_Synoptic_post_its_export_CCP_w.txt'),
   ],
 } satisfies Partial<Record<FigureId, Evidence<Figure>[]>>;
 

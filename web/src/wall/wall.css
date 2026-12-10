@@ -22,6 +22,15 @@
   min-height: 0;
 }
 
+/* Fill the final half-row without adding an empty figure. */
+@media (width < theme(--breakpoint-narrow)) {
+  .wall-figures > :nth-child(2n+1):last-child { grid-column: span 2; }
+}
+
+@media (theme(--breakpoint-narrow) <= width < theme(--breakpoint-full)) {
+  .wall-figures > :nth-child(4n+3):last-child { grid-column: span 2; }
+}
+
 @media (width >= theme(--breakpoint-narrow)) {
   .wall-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wall-wide { grid-column: 1 / -1; }
