@@ -17,6 +17,33 @@
     "workbook:CCNO",
     "workbook:NCC"
   ],
+  "topic_expectations": {
+    "offshore_generation_loss": {
+      "passages": {
+        "offshore_forecast": "forecast",
+        "offshore_confirmed": "measured_loss",
+        "offshore_correction": "measured_loss",
+        "offshore_partial_restoration": "recovery"
+      },
+      "checkpoints": {
+        "before_correction": [
+          "offshore_forecast",
+          "offshore_confirmed"
+        ],
+        "after_correction": [
+          "offshore_forecast",
+          "offshore_confirmed",
+          "offshore_correction"
+        ],
+        "after_recovery": [
+          "offshore_forecast",
+          "offshore_confirmed",
+          "offshore_correction",
+          "offshore_partial_restoration"
+        ]
+      }
+    }
+  },
   "reports": [
     {
       "key": "transient_trip",

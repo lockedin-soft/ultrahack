@@ -12,7 +12,9 @@ def _asset_label(subject: str, references: dict) -> str:
     if subject.startswith("circuit:"):
         code = asset.get("circuit_id") or next(iter(asset.get("aliases", ())), subject.removeprefix("circuit:"))
         return f"Circuit {code}"
-    return asset.get("display_name") or asset.get("station") or subject.removeprefix("station:")
+    return (asset.get("display_name") or asset.get("station") or
+            (subject.removeprefix("system:").replace("-", " ").capitalize()
+             if subject.startswith("system:") else subject.removeprefix("station:")))
 
 
 def _station_name(subject: str, references: dict) -> str:
@@ -27,7 +29,7 @@ def _title(incident: Incident, references: dict) -> str:
         location = "–".join(_station_name(endpoint, references) for endpoint in endpoints)
     else:
         location = _asset_label(subject, references)
-    kind = "operating restriction" if incident.kind == "restriction" else "outage"
+    kind = {"restriction": "operating restriction", "supply_loss": "generation loss"}.get(incident.kind, "outage")
     return f"{location} {kind}"
 
 
@@ -35,6 +37,8 @@ def _impact_text(report: Report, changed: tuple[str, ...], references: dict) -> 
     labels = ", ".join(_asset_label(asset, references) for asset in changed)
     if report.kind == "restriction":
         return f"Operating restriction reported at {labels}."
+    if report.kind == "supply_loss":
+        return f"{labels} generation loss reported."
     text = []
     circuits = [asset for asset in changed if asset.startswith("circuit:")]
     if circuits:

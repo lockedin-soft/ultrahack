@@ -169,6 +169,8 @@ def _teams(path: Path, raw: bytes, local_zone: ZoneInfo) -> list[Record]:
             "content_type": _text(payload.get("contentType")),
             **_timing(clock, instant, zone),
         }
+        if reply_to := _text(message.get("replyToId")):
+            metadata["reply_to_message_id"] = reply_to
         if body is None:
             # Keep the addressed item inspectable even when it contains no usable text.
             metadata["parse_error"] = "Teams message has no text body"

@@ -255,6 +255,8 @@ class IncidentSources:
         return self._interpreted_report(row, result)
 
     def _workbook_report(self, row, result: dict, entry: WorkbookEntry) -> Report | None:
+        if reviewed := self.reviewed_workbook_opening(row, entry):
+            return reviewed
         impact = _workbook_impact(entry.description) or _workbook_impact(entry.action)
         scope = {"start": 0, "end": len(entry.description)}
         outage_stations = set()
@@ -284,8 +286,25 @@ class IncidentSources:
             id=sha256(identity.encode()).hexdigest(), available_at=entry.at, occurred_at=entry.at,
             actor=f"workbook:{entry.cell}", action=action, kind=kind,
             subjects=tuple(sorted(subjects | outage_stations)),
-            evidence=Evidence(row["path"], row["locator"], row["body"], row["record_id"]),
+            evidence=Evidence(row["path"], row["locator"], row["body"], row["record_id"], start=0),
             reference=entry.reference, restores_supply=action == "update", outage_stations=tuple(sorted(outage_stations)),
+        )
+
+    def reviewed_workbook_opening(self, row, entry: WorkbookEntry | None = None) -> Report | None:
+        # A reviewed national event can be anchored to the control-room
+        # workbook even when the event has no station or circuit reference.
+        opening = self.policy.get("workbook", {}).get("reviewed_openings", {}).get(row["locator"])
+        if not opening:
+            return None
+        entry = entry or self.workbook_entry(row)
+        if entry is None or entry.description != opening["statement"]:
+            return None
+        identity = f"{row['record_id']}\0workbook\0reviewed-opening"
+        return Report(
+            id=sha256(identity.encode()).hexdigest(), available_at=entry.at, occurred_at=entry.at,
+            actor=f"workbook:{entry.cell}", action="impact", kind=opening["kind"], subjects=(opening["subject"],),
+            evidence=Evidence(row["path"], row["locator"], row["body"], row["record_id"], start=0),
+            reference=entry.reference,
         )
 
     def _interpreted_report(self, row, result: dict) -> Report | None:
@@ -340,7 +359,7 @@ class IncidentSources:
             id=sha256(identity.encode()).hexdigest(),
             available_at=datetime.fromisoformat(result["source_available_at"]),
             actor=actor, action=action, kind=kind, subjects=tuple(sorted(subjects | outage_stations)),
-            evidence=Evidence(row["path"], cite["locator"], quote, row["record_id"]),
+            evidence=Evidence(row["path"], cite["locator"], quote, row["record_id"], start=cite["start"]),
             occurred_at=datetime.fromisoformat(result["event_at"]) if result.get("event_at") else None,
             reference=reference.casefold() if reference else None,
             restores_supply=action == "update" and bool(restored), outage_stations=tuple(sorted(outage_stations)),

@@ -37,10 +37,11 @@ from .import_evidence import (
 )
 from .import_interpretation import CONTEXT_LIMIT
 from .incident_read import read_incidents
+from .incident_topic_read import read_incident_topics, read_topic_decisions, read_topic_incidents
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0009_replay_retractions"
+EXPECTED_MIGRATION_REVISION = "0010_incident_topics"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
@@ -80,6 +81,18 @@ def _authorize_import_audit(authorization: Annotated[str | None, Header()] = Non
         authorize_supabase_audit(config, header)
         return
     raise HTTPException(401, "audit bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+def _authorize_topic_evidence(authorization: Annotated[str | None, Header()] = None) -> None:
+    header = authorization or ""
+    token = os.environ.get("ULTRAHACK_IMPORT_TOKEN")
+    if token and hmac.compare_digest(header.encode(), f"Bearer {token}".encode()):
+        return
+    config = audit_auth_config()
+    if config and header.startswith("Bearer ") and header[7:]:
+        authorize_supabase_audit(config, header)
+        return
+    raise HTTPException(401, "topic evidence bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
 
 @app.get("/api/auth/config")
@@ -298,6 +311,55 @@ def incident_query(
 ) -> dict[str, Any]:
     valid, known = _read_times(valid_at, known_at)
     return read_incidents(database(), scenario_id, projection_id, valid, known)
+
+
+@app.get("/api/incidents/{incident_id}/topics", dependencies=[Depends(_authorize_topic_evidence)])
+def incident_topics_query(
+    incident_id: str, scenario_id: str, projection_id: str, response: Response,
+    valid_at: str | None = None, known_at: str | None = None,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    valid, known = _read_times(valid_at, known_at)
+    return read_incident_topics(database(), incident_id, scenario_id, projection_id, valid, known)
+
+
+@app.get("/api/incidents/{incident_id}/topics/{topic_id}/sources/{source_id}",
+         dependencies=[Depends(_authorize_topic_evidence)])
+def incident_topic_source_get(
+    incident_id: str, topic_id: str, source_id: str, scenario_id: str, projection_id: str, response: Response,
+    valid_at: str | None = None, known_at: str | None = None,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    valid, known = _read_times(valid_at, known_at)
+    snapshot = read_incident_topics(database(), incident_id, scenario_id, projection_id, valid, known)
+    topics = snapshot.pop("topics")
+    for topic in topics:
+        if topic["id"] == topic_id:
+            for source in topic["evidence"]:
+                if source["id"] == source_id:
+                    return {**snapshot, "topic_id": topic_id, "source": source}
+            break
+    raise HTTPException(404, "topic source not found at this replay cutoff")
+
+
+@app.get("/api/incident-topic-incidents", dependencies=[Depends(_authorize_topic_evidence)])
+def incident_topic_index(
+    scenario_id: str, projection_id: str, response: Response,
+    valid_at: str | None = None, known_at: str | None = None,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    valid, known = _read_times(valid_at, known_at)
+    return read_topic_incidents(database(), scenario_id, projection_id, valid, known)
+
+
+@app.get("/api/incident-topic-decisions", dependencies=[Depends(_authorize_topic_evidence)])
+def incident_topic_decisions_query(
+    scenario_id: str, projection_id: str, response: Response,
+    valid_at: str | None = None, known_at: str | None = None,
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    valid, known = _read_times(valid_at, known_at)
+    return read_topic_decisions(database(), scenario_id, projection_id, valid, known)
 
 
 @app.get("/api/tasks")

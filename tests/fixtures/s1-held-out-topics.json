@@ -1,0 +1,32 @@
+{
+  "synthetic": true,
+  "records": [
+    {"key": "opening", "path": "teams/operations.json", "conversation": "Operations", "locator": "/messages/0", "time": "13:00", "incident": "case-a", "body": "Case A: Alder Point transfer relay failed and switching is blocked."},
+    {"key": "request", "path": "teams/orders.json", "conversation": "Orders", "locator": "/messages/0", "time": "13:02", "body": "Case A at Alder Point: request one quartz-angle transducer under order P-602."},
+    {"key": "follow-up", "path": "teams/orders.json", "conversation": "Orders", "locator": "/messages/1", "time": "13:04", "body": "Supplier has the replacement on its outbound manifest for P-602."},
+    {"key": "dual", "path": "teams/orders.json", "conversation": "Orders", "locator": "/messages/3", "time": "13:06", "body": "Delivery confirmed. Alder Point's transfer relay stays isolated."},
+    {"key": "second-order", "path": "teams/orders.json", "conversation": "Orders", "locator": "/messages/4", "time": "13:08", "body": "For Alder Point, place a separate quartz-angle transducer order P-817 for the spare rack."},
+    {"key": "alias", "path": "teams/field.json", "conversation": "Field", "locator": "/messages/0", "time": "13:10", "body": "At AP switchyard, field crews brought the transfer relay back into service."},
+    {"key": "other-opening", "path": "teams/maintenance.json", "conversation": "Maintenance", "locator": "/messages/0", "time": "13:11", "incident": "case-b", "body": "Case B: a separate Alder Point maintenance bay has a failed oil pump."},
+    {"key": "shared-ambiguous", "path": "teams/field.json", "conversation": "Field", "locator": "/messages/1", "time": "13:12", "body": "At Alder Point something went down again."},
+    {"key": "ambiguous", "path": "teams/orders.json", "conversation": "Orders", "locator": "/messages/5", "time": "13:12", "body": "This one is damaged."},
+    {"key": "clarification", "path": "teams/orders.json", "conversation": "Orders", "locator": "/messages/6", "time": "13:14", "known": "16:00", "body": "The damaged item mentioned earlier was the P-817 spare. Supplier will replace it."}
+  ],
+  "expected_evidence": {
+    "Alder Point operating state": [
+      "Case A: Alder Point transfer relay failed and switching is blocked.",
+      "Alder Point's transfer relay stays isolated.",
+      "At AP switchyard, field crews brought the transfer relay back into service."
+    ],
+    "Order P-602": [
+      "Case A at Alder Point: request one quartz-angle transducer under order P-602.",
+      "Supplier has the replacement on its outbound manifest for P-602.",
+      "Delivery confirmed."
+    ],
+    "Order P-817": [
+      "For Alder Point, place a separate quartz-angle transducer order P-817 for the spare rack.",
+      "This one is damaged.",
+      "The damaged item mentioned earlier was the P-817 spare. Supplier will replace it."
+    ]
+  }
+}

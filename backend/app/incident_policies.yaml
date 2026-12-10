@@ -16,6 +16,11 @@ SYN-2027-S1:
     exercise_date: 2027-01-19
     timezone: Europe/Brussels
     actions_sheet: ACTIES
+    reviewed_openings:
+      "'Offshore storm cut-out'!4:4":
+        subject: "system:offshore"
+        kind: supply_loss
+        statement: "injection stabilised: -1.9 GW vs forecast"
     cells:
       CCNO: [Flanders]
       CC-Sud: [Wallonia]

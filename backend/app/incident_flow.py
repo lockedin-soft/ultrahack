@@ -13,6 +13,7 @@ class Evidence:
     locator: str
     quote: str
     record_id: str | None = None
+    start: int | None = None
 
 
 @dataclass(frozen=True)

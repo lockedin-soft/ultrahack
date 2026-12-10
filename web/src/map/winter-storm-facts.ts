@@ -2,8 +2,8 @@ import { clock } from './grid-adapter';
 
 export const winterStormScenarioId = 'S1';
 const scenarioId = `SYN-2027-${winterStormScenarioId}`;
-const projectionId = import.meta.env?.VITE_S1_PROJECTION_ID?.trim() || 'cdc6824a-649e-40da-82fa-1d512f20d54e';
-const factsPath = import.meta.env?.VITE_S1_FACTS_PATH?.trim() || '/env/s1/api/facts';
+export const winterStormProjectionId = import.meta.env?.VITE_S1_PROJECTION_ID?.trim() || 'cdc6824a-649e-40da-82fa-1d512f20d54e';
+export const winterStormFactsPath = import.meta.env?.VITE_S1_FACTS_PATH?.trim() || '/env/s1/api/facts';
 const knownAt = '2027-01-20T00:00:00Z';
 
 export type FactValue = string | number | boolean | null;
@@ -68,15 +68,15 @@ export function reportSource(report: FactEvidence) {
 }
 
 async function requestFacts(validAt: string, signal: AbortSignal, factKey?: string) {
-  const query = new URLSearchParams({ scenario_id: scenarioId, projection_id: projectionId, valid_at: validAt, known_at: knownAt });
+  const query = new URLSearchParams({ scenario_id: scenarioId, projection_id: winterStormProjectionId, valid_at: validAt, known_at: knownAt });
   if (factKey) query.set('fact_key', factKey);
-  const response = await fetch(`${factsPath}?${query}`, {
+  const response = await fetch(`${winterStormFactsPath}?${query}`, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
   });
   if (!response.ok) throw new Error('Reports unavailable');
   const body = await response.json();
-  if (body.scenario_id !== scenarioId || body.projection_id !== projectionId ||
+  if (body.scenario_id !== scenarioId || body.projection_id !== winterStormProjectionId ||
     Date.parse(body.observation_time) !== Date.parse(validAt) || Date.parse(body.knowledge_time) !== Date.parse(knownAt)) {
     throw new Error('Unexpected replay scope');
   }

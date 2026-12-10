@@ -5,6 +5,7 @@ import { SignIn } from './SignIn';
 
 export type WorkspaceAccount = {
   name: string;
+  accessToken: string;
   signOut: () => void;
   signingOut: boolean;
   signOutError?: string;
@@ -104,8 +105,8 @@ export function AuthGate({ children }: { children: (account: WorkspaceAccount) =
   }
 
   const verification = verified?.id === userId ? verified : undefined;
-  if (verification?.kind === 'verified') {
-    return children({ name: accountName(verification.user), signOut, signingOut, signOutError });
+  if (verification?.kind === 'verified' && session) {
+    return children({ name: accountName(verification.user), accessToken: session.access_token, signOut, signingOut, signOutError });
   }
   if (startupError) {
     return <SignIn state={{
