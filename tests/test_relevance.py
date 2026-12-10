@@ -484,7 +484,7 @@ def test_ingestion_with_only_scope_metadata_has_no_positive_safety_choice(client
 
 @pytest.mark.parametrize(("field", "label", "reference"), [
     ("asset", "station:inspection", "station:inspection"),
-    ("location", "Synthetic South Town", "municipality"),
+    ("location", "Synthetic South Town", "municipality:station:inspection"),
 ])
 def test_metadata_only_scope_is_snapshotted_for_decisions(client, relevance_env, field, label, reference):
     metadata = {field: label}
@@ -596,6 +596,107 @@ def test_ingestion_distinguishes_multiple_affected_assets_from_ambiguous_referen
     assert result["affected_scope_support"]["evidence"] == [expected]
 
 
+def add_regional_references(client):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "station:town-north", "type": "station", "municipality": "Test Town", "region": "Flanders"},
+        {"id": "station:town-south", "type": "station", "municipality": "Test Town", "region": "Wallonia"},
+        {"id": "station:boundary-north", "type": "station", "municipality": "Boundary Town", "region": "Flanders"},
+        {"id": "station:boundary-unmapped", "type": "station", "municipality": "Boundary Town", "region": "Outside"},
+        {"id": "station:region-alias", "type": "station", "aliases": ["Flanders"], "region": "Wallonia"},
+        {"id": "circuit:partial", "type": "circuit", "aliases": ["Unresolved Circuit"],
+         "from_station_id": "station:north", "to_station_id": "station:unlisted"},
+        {"id": "circuit:unmapped", "type": "circuit",
+         "from_station_id": "station:north", "to_station_id": "station:boundary-unmapped"},
+        {"id": "contact:non-station", "type": "contact", "region": "Flanders"},
+        {"id": "circuit:wrong-endpoint-type", "type": "circuit",
+         "from_station_id": "station:north", "to_station_id": "contact:non-station"},
+        {"id": "circuit:cross-region", "type": "circuit",
+         "from_station_id": "station:north", "to_station_id": "station:south"},
+        {"id": "circuit:noord", "type": "circuit",
+         "from_station_id": "station:north", "to_station_id": "station:town-north"},
+    ]}).raise_for_status()
+
+
+@pytest.mark.parametrize(("metadata", "field", "unsupported", "alias", "alternatives"), [
+    ({"impact": "North Test Station"}, "cross_region_safety", "yes_impact", "north test station", [["noord"]]),
+    ({"location": "Test Town"}, "affected_scope", "both_location", "test town", [["noord"], ["sud"]]),
+    ({"asset": "circuit:partial"}, "affected_scope", "noord_asset", "circuit:partial", [[]]),
+    ({"asset": "circuit:unmapped"}, "affected_scope", "noord_asset", "circuit:unmapped", [[]]),
+    ({"impact": "Unresolved Circuit."}, "shared_high_impact", "yes_impact", "unresolved circuit", [[]]),
+    ({"location": "Boundary Town"}, "affected_scope", "noord_location", "boundary town", [[], ["noord"]]),
+    ({"location": "Flanders"}, "affected_scope", "noord_location", "flanders", [["sud"]]),
+    ({"asset": "circuit:wrong-endpoint-type"}, "affected_scope", "noord_asset", "circuit:wrong-endpoint-type", [[]]),
+])
+def test_ingestion_rejects_ambiguous_and_partial_reference_choices(
+    client, relevance_env, metadata, field, unsupported, alias, alternatives,
+):
+    add_regional_references(client)
+    upload = register_item(client, metadata)
+    [identifier] = upload["record_ids"]
+    path = route(identifier)
+    params = {"input_revision": upload["relevance"][identifier]}
+
+    relevance_env.failure = lambda _, answers: select(answers[field], unsupported)
+    failed = api(client, "POST", path, params=params)
+    assert failed["status"] == "failed"
+    assert failed["error"] == "invalid_decisions_response"
+    assert failed["result"] is None
+    [request] = relevance_env.calls
+    assert unsupported not in request["questions"][field]["criteria"]
+    expected = json.loads(request["input"])["context"]["scope_references"][alias]
+    assert sorted(expected.values()) == alternatives
+
+    relevance_env.failure = None
+    completed = api(client, "POST", path, params=params)
+    assert completed["status"] == "completed"
+    assert completed["input_revision"] == failed["input_revision"]
+    assert completed["policy_version"] == failed["policy_version"]
+    assert completed["result"]["affected_scope"] == "unknown"
+    assert completed["result"]["shared_high_impact"] is False
+    assert completed["result"]["cross_region_safety"] is False
+    stored = api(client, "GET", path)
+    assert stored["item"]["metadata"] == metadata
+    [assessment] = stored["assessments"]
+    assert assessment["context"]["scope_references"][alias] == expected
+    assert len(relevance_env.calls) == 2
+
+
+@pytest.mark.parametrize(("asset", "scope", "regions"), [
+    ("circuit:cross-region", "both", ["noord", "sud"]),
+    ("circuit:noord", "noord", ["noord"]),
+    ("circuit:partial", "unknown", []),
+])
+def test_ingestion_uses_descriptive_impact_and_complete_circuit_mappings(client, relevance_env, asset, scope, regions):
+    add_regional_references(client)
+    location = "North Test Station" if regions else "Unresolved Circuit"
+    impact = f"Unconfirmed: a fallen conductor near {location} blocks a public road."
+    metadata = {"asset": asset, "impact": impact, "confirmation_status": "unconfirmed"}
+    upload = register_item(client, metadata)
+    [identifier] = upload["record_ids"]
+
+    def choose_evidence(_, answers):
+        if regions:
+            select(answers["affected_scope"], f"{scope}_asset")
+        select(answers["cross_region_safety"], "yes_impact")
+
+    relevance_env.failure = choose_evidence
+    completed = api(client, "POST", route(identifier), params={"input_revision": upload["relevance"][identifier]})
+    assert completed["status"] == "completed"
+    [request] = relevance_env.calls
+    references = json.loads(request["input"])["context"]["scope_references"]
+    assert references[asset][asset] == regions
+    assert location.casefold() in references
+    result = completed["result"]
+    assert result["affected_scope"] == scope
+    if regions:
+        assert result["affected_scope_support"]["evidence"] == [{"metadata_field": "asset", "value": asset}]
+    else:
+        assert result["affected_scope_support"] is None
+    assert result["cross_region_safety"] is True
+    assert result["effective_regional"] == {"noord": "direct", "sud": "direct"}
+    assert result["cross_region_safety_support"]["evidence"] == [{"metadata_field": "impact", "value": impact}]
+
+
 def test_malformed_reference_geography_does_not_block_registration(client, relevance_env):
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
         {"id": "station:bad-town", "type": "station", "region": "Flanders", "municipality": ["Town A", "Town B"]},
@@ -605,7 +706,10 @@ def test_malformed_reference_geography_does_not_block_registration(client, relev
     [identifier] = register_item(client, {"asset": ["station:bad-region", "circuit:bad-endpoint"]})["record_ids"]
     [assessment] = api(client, "GET", route(identifier))["assessments"]
     assert assessment["status"] == "pending"
-    assert assessment["context"]["scope_references"] == {}
+    assert assessment["context"]["scope_references"] == {
+        "station:bad-region": {"station:bad-region": []},
+        "circuit:bad-endpoint": {"circuit:bad-endpoint": []},
+    }
 
 
 def test_inconsistent_confidence_fails_and_can_be_retried(client, relevance_env):

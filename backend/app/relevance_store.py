@@ -20,25 +20,36 @@ _ATTEMPT = """
 """
 
 
+def _grid_scope(region: object) -> str | None:
+    return _GRID_REGIONS.get(region) if isinstance(region, str) else None
+
+
 def _asset_scopes(attributes: dict, identifier: str, kind: str) -> list[str]:
     asset = attributes.get(identifier, {})
     if kind == "station":
-        regions = [asset.get("region")]
-    elif kind == "circuit":
-        endpoints = (asset.get("from_station_id"), asset.get("to_station_id"))
-        regions = [attributes.get(endpoint, {}).get("region") for endpoint in endpoints if isinstance(endpoint, str)]
-    else:
+        scope = _grid_scope(asset.get("region"))
+        return [scope] if scope else []
+    if kind != "circuit":
         return []
-    return sorted({_GRID_REGIONS[region] for region in regions if isinstance(region, str) and region in _GRID_REGIONS})
+    scopes = set()
+    for field in ("from_station_id", "to_station_id"):
+        endpoint_id = asset.get(field)
+        station = attributes.get(endpoint_id, {}) if isinstance(endpoint_id, str) else {}
+        if station.get("type") != "station" or not (scope := _grid_scope(station.get("region"))):
+            return []
+        scopes.add(scope)
+    return sorted(scopes)
 
 
 def enqueue(conn: Connection, records: list, config_version: str, refs) -> dict[str, str]:
-    municipalities = defaultdict(set)
-    for attributes in refs.attributes.values():
+    municipalities = defaultdict(dict)
+    for identifier, attributes in refs.attributes.items():
         town = attributes.get("municipality")
-        region = attributes.get("region")
-        if isinstance(town, str) and town.strip() and isinstance(region, str) and region in _GRID_REGIONS:
-            municipalities[town.strip().casefold()].add(_GRID_REGIONS[region])
+        if isinstance(town, str) and town.strip():
+            scope = _grid_scope(attributes.get("region"))
+            municipalities[town.strip().casefold()][f"{relevance.MUNICIPALITY_REF_PREFIX}{identifier}"] = (
+                [scope] if scope else []
+            )
     towns = sorted(municipalities, key=lambda town: (-len(town), town))
     town_matches = (re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, towns)) + r")(?!\w)")
                     if towns else None)
@@ -52,7 +63,7 @@ def enqueue(conn: Connection, records: list, config_version: str, refs) -> dict[
             [author_id] = author["candidate_ids"]
             source_role = refs.roster_role(record.scenario, author_id) or source_role
         passages = [record.body]
-        for field in ("asset", "location"):
+        for field in ("asset", "location", "impact"):
             value = record.metadata.get(field)
             labels = value if isinstance(value, list) else [value]
             passages.extend(label for label in labels if isinstance(label, str))
@@ -60,11 +71,11 @@ def enqueue(conn: Connection, records: list, config_version: str, refs) -> dict[
         for alias, assets in refs.prompt_refs(passages).items():
             matches = {identifier: _asset_scopes(refs.attributes, identifier, kind)
                        for identifier, kind in assets.items() if kind in {"station", "circuit"}}
-            if any(matches.values()):
+            if matches:
                 references[alias] = matches
         if town_matches:
             for alias in {match for passage in passages for match in town_matches.findall(passage.casefold())}:
-                references.setdefault(alias, {})["municipality"] = sorted(municipalities[alias])
+                references.setdefault(alias, {}).update(municipalities[alias])
         context = {
             "config_version": config_version,
             "source_attribution": author,

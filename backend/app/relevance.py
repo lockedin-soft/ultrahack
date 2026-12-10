@@ -12,7 +12,7 @@ from google import genai
 
 from .claims import dumps
 
-POLICY_VERSION = "lock-71-r3-v4"
+POLICY_VERSION = "lock-71-r3-v5"
 MODEL = "gemini-decision-1"
 # Standard Gemini Decision 1 pricing. The context limit includes all question text.
 # https://aistudio.google.com/docs/decisions-api#limits
@@ -36,6 +36,7 @@ PROFILES = {
 _REGIONS = ("noord", "sud")
 _CENTRE_SCOPES = {"ccno": "noord", "cc noord": "noord", "cc sud": "sud"}
 _SCOPE_METADATA_FIELDS = ("affected_scope", "asset", "location", "assigned_centre")
+MUNICIPALITY_REF_PREFIX = "municipality:"
 # Confirmation status stays in the item metadata as uncertainty context.
 _SUPPORT_METADATA_FIELDS = (*_SCOPE_METADATA_FIELDS, "impact")
 
@@ -88,10 +89,11 @@ def _descriptive_evidence(evidence: dict, geography: set[str]) -> dict:
     descriptions = {}
     for key, snippet in evidence.items():
         text = snippet.get("quote", snippet.get("value") if key == "impact" else None)
-        if isinstance(text, str) and any(
-            any(character.isalpha() for character in line) and line.strip().casefold() not in geography
-            for line in text.splitlines()
-        ):
+        if not isinstance(text, str):
+            continue
+        lines = (line.strip().casefold() for line in text.splitlines())
+        if any(line not in geography and line.rstrip(".,;:!?").rstrip() not in geography
+               and any(character.isalpha() for character in line) for line in lines):
             descriptions[key] = snippet
     return descriptions
 
@@ -100,12 +102,12 @@ def _reference_regions(label, references: dict, place_names: dict, *, allow_muni
     if not isinstance(label, str):
         return frozenset()
     name = label.strip().casefold()
-    if name in place_names:
-        return frozenset((place_names[name],))
     alternatives = {
         frozenset(regions) for identifier, regions in references.get(name, {}).items()
-        if allow_municipality or identifier != "municipality"
+        if allow_municipality or not identifier.startswith(MUNICIPALITY_REF_PREFIX)
     }
+    if name in place_names:
+        alternatives.add(frozenset((place_names[name],)))
     # Alternate reference identities must agree on their scope.
     return next(iter(alternatives)) if len(alternatives) == 1 else frozenset()
 
