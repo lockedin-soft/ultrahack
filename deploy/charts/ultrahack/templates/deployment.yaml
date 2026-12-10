@@ -20,6 +20,12 @@ spec:
       containers:
         - name: app
           {{- include "ultrahack.container" . | nindent 10 }}
+          {{- if .Values.supabase.secretName }}
+          volumeMounts:
+            - name: supabase
+              mountPath: /run/ultrahack-supabase
+              readOnly: true
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -31,3 +37,15 @@ spec:
             httpGet:
               path: /readyz
               port: http
+      {{- if .Values.supabase.secretName }}
+      volumes:
+        - name: supabase
+          secret:
+            secretName: {{ .Values.supabase.secretName | quote }}
+            optional: true
+            items:
+              - key: project_url
+                path: project_url
+              - key: publishable_key
+                path: publishable_key
+      {{- end }}

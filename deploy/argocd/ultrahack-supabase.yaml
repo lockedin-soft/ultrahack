@@ -1,0 +1,23 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ultrahack-supabase
+  namespace: ultrahack
+spec:
+  refreshInterval: 5m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: ultrahack-supabase
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: project_url
+      remoteRef:
+        key: apps/ultrahack-supabase
+        property: project_url
+    - secretKey: publishable_key
+      remoteRef:
+        key: apps/ultrahack-supabase
+        property: publishable_key

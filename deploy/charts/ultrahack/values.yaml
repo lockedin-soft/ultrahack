@@ -7,6 +7,10 @@ image:
 database:
   secretName: ""
 
+supabase:
+  # Optional Secret with project_url and publishable_key.
+  secretName: ultrahack-supabase
+
 ingress:
   enabled: false
   className: ""

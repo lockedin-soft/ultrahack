@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { WorkspaceAccount } from '@/auth/AuthGate';
 import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
 import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { Dashboard } from '@/dashboard/Dashboard';
@@ -29,7 +30,7 @@ const incidentFromHash = () => {
 const replaySpeeds = [15, 30, 120];
 const replayDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-export function App() {
+export function App({ account }: { account: WorkspaceAccount | null }) {
   const [screen, setScreenState] = useState(P.screens[0].id);
   const [incidentId, setIncidentId] = useState(incidentFromHash);
   useEffect(() => {
@@ -145,8 +146,13 @@ export function App() {
             <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setPlaying(false); setScreen('activity'); }} />
             <AssistantButton ref={assistantTrigger} label={P.assistant.label} controls={P.assistant.panelId} expanded={assistant.open}
               onToggle={assistant.toggle} />
-            <UserMenu name={P.user.name} triggerLabel={P.user.triggerLabel} menuLabel={P.user.menuLabel}
-              items={P.user.items.map((item) => ({ ...item, onSelect: () => console.info('user menu', item.id) }))} />
+            {account && (
+              <UserMenu name={account.name} triggerLabel={P.user.triggerLabel} menuLabel={P.user.menuLabel}
+                items={[{
+                  id: 'sign-out', label: account.signingOut ? 'Signing out…' : 'Sign out',
+                  onSelect: account.signOut, disabled: account.signingOut, keepOpen: true,
+                }]} error={account.signOutError} />
+            )}
           </>
         )}
       />

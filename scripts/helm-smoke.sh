@@ -22,6 +22,10 @@ if [[ $# -gt 0 ]]; then
     exit 1
   fi
 fi
+
+grep --fixed-strings --quiet 'mountPath: /run/ultrahack-supabase' <<<"$rendered"
+grep --fixed-strings --quiet 'secretName: "ultrahack-supabase"' <<<"$rendered"
+
 helm template ultrahack-db deploy/charts/ultrahack-db --namespace ultrahack \
   --set-string postgres.secretName=ultrahack-db,storage.className=smoke-storage,storage.size=1Gi \
   >/dev/null

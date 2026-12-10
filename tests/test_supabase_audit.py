@@ -82,6 +82,21 @@ def test_audit_login_exposes_only_public_auth_settings(monkeypatch, audit_settin
         assert client.get(route, headers={"Authorization": "Bearer service-reader"}).status_code == 200
 
 
+def test_workspace_config_exposes_only_the_publishable_settings(monkeypatch, audit_settings):
+    with TestClient(main.app) as client:
+        response = client.get("/api/auth/config").raise_for_status()
+        assert response.json() == {
+            "url": "https://my-test-project.supabase.co",
+            "publishableKey": "sb_publishable_test",
+        }
+        assert response.headers["cache-control"] == "no-store"
+
+        monkeypatch.setenv("ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "sb_secret_do_not_expose")
+        unavailable = client.get("/api/auth/config")
+        assert unavailable.status_code == 503
+        assert unavailable.headers["cache-control"] == "no-store"
+
+
 def test_audit_config_reads_the_mounted_secret_on_each_request(monkeypatch, tmp_path):
     for name in ("ULTRAHACK_SUPABASE_URL", "ULTRAHACK_SUPABASE_PUBLISHABLE_KEY"):
         monkeypatch.delenv(name, raising=False)
@@ -95,3 +110,8 @@ def test_audit_config_reads_the_mounted_secret_on_each_request(monkeypatch, tmp_
 
     key.write_text("sb_publishable_updated")
     assert supabase_audit.audit_auth_config().publishable_key == "sb_publishable_updated"
+    with TestClient(main.app) as client:
+        assert client.get("/api/auth/config").raise_for_status().json() == {
+            "url": "https://my-test-project.supabase.co",
+            "publishableKey": "sb_publishable_updated",
+        }
