@@ -51,6 +51,69 @@ def _read(client: TestClient, scenario: str = "one", *, prop: str = "status", **
     return response.json()
 
 
+@pytest.mark.parametrize("restored", [False, True])
+def test_trip_time_disagreement_uses_explicit_times_and_report_availability(client, restored):
+    from backend.app.claims import submit_claim
+    from backend.app.main import database
+    from backend.backfill_trip_conflicts import backfill
+    from sqlalchemy import text
+
+    profile = PROFILE.replace("[status]", "[status, operating_status]").replace(
+        "  metric: {datatype: number}",
+        "  metric: {datatype: number}\n  operating_status: {datatype: enum, values: [in_service, out_of_service]}",
+    ).replace("metric: 25}", "metric: 25, operating_status: 15}").replace(
+        "metric: 0.2}", "metric: 0.2, operating_status: 0}",
+    )
+    client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
+    client.post("/api/reference-records", json={"config_version": "demo-v1", "records": [
+        {"id": "shared-asset", "reference": "shared-asset", "type": "asset"},
+    ]}).raise_for_status()
+
+    def report(source, event, available, quote, **provenance):
+        return submit_claim(database(), {
+            "scenario_id": "one", "config_version": "demo-v1", "subject_ref": "shared-asset",
+            "property": "operating_status", "value": "out_of_service", "source_id": source,
+            "observed_at": f"2026-01-01T{event}:00Z", "recorded_at": "2026-01-01T18:00:00Z",
+            "provenance": {"citation": {"quote": quote}, **provenance},
+        }, source_available_at=datetime.fromisoformat(f"2026-01-01T{available}:00Z"))["claim"]["id"]
+
+    early = report("control-room", "13:10", "13:10", "Circuit déclenché 14h10, WI échoué",
+                   extraction_rule="confirmed-workbook-operating-state-v1")
+    if restored:
+        _claim(client, "one", property="operating_status", value="in_service", observed="2026-01-01T13:40:00Z",
+               recorded="2026-01-01T18:00:00Z")
+    late = report("field-team", "14:10", "14:15", "Circuit tripped at 15:10", time_text="15:10")
+    report("field-team", "14:15", "14:15", "Circuit tripped at 15:10", time_basis="inferred_source")
+    report("duty-manager", "14:10", "14:20", "Circuit tripped at 15:10", time_text="15:10")
+
+    def read(at):
+        return _read(client, prop="operating_status", valid_at=f"2026-01-01T{at}:00Z",
+                     known_at="2026-01-01T18:00:00Z")
+
+    assert not read("14:14")["conflicts"]
+    current = read("14:20")
+    assert current["fact"]["value"] == "out_of_service"
+    if restored:
+        assert not any(c.get("kind") == "trip_time" for c in current["conflicts"])
+        return
+    [conflict] = current["conflicts"]
+    assert conflict["kind"] == "trip_time"
+    assert conflict["observed_at"] == "2026-01-01T14:15:00Z"
+    assert {side["id"]: side["observed_at"] for side in conflict["sides"]} == {
+        early: "2026-01-01T13:10:00Z", late: "2026-01-01T14:10:00Z",
+    }
+    projection = current["projection_id"]
+    with database().begin() as conn:
+        conn.execute(text("DELETE FROM conflicts WHERE projection_id = :projection"), {"projection": projection})
+    assert not read("14:20")["conflicts"]
+    expected = {"shared-asset.operating_status": 2}
+    assert backfill(database(), "one", projection) == expected
+    assert not read("14:20")["conflicts"]
+    assert backfill(database(), "one", projection, apply=True) == expected
+    assert backfill(database(), "one", projection, apply=True) == {}
+    assert read("14:20")["conflicts"] == [conflict]
+
+
 def test_claims_are_bitemporal_and_scenario_scoped(client: TestClient):
     assert client.post("/api/configurations", json={"yaml": PROFILE}).status_code == 200
     assert client.post(

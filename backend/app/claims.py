@@ -15,7 +15,8 @@ from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
 from .conflicts import (
-    Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, reported_evidence_by_key, source_authority,
+    Evidence, conflict_candidates, conflict_rows, fact_evidence, is_trip_time_pair, policy_value,
+    reported_evidence_by_key, source_authority, trip_time_candidates,
 )
 from .import_grouping import validate_grouping
 from .press_updates import read_press_updates
@@ -496,16 +497,23 @@ def _persist_conflicts(
     # Persist policy-compatible pairs independently of correction arrival.
     # Reads and operator writes qualify candidates against their opening clocks.
     pairs = [{**scope, **pair} for pair in conflict_candidates(evidence, config, projection_id, new_claim_id)]
-    if pairs:
-        conn.execute(
-            text("""
-                INSERT INTO conflicts
-                    (id, projection_id, scenario_id, fact_key, first_id, second_id, opened_at, opened_recorded_at)
-                VALUES
-                    (:id, :projection_id, :scenario_id, :fact_key, :first_id, :second_id, :opened_at, :opened_recorded_at)
-            """),
-            pairs,
-        )
+    pairs.extend({**scope, **pair} for pair in trip_time_candidates(evidence, projection_id, new_claim_id))
+    persist_conflict_pairs(conn, pairs)
+
+
+def persist_conflict_pairs(conn: Connection, pairs: list[dict]) -> None:
+    if not pairs:
+        return
+    conn.execute(
+        text("""
+            INSERT INTO conflicts
+                (id, projection_id, scenario_id, fact_key, first_id, second_id, opened_at, opened_recorded_at)
+            VALUES
+                (:id, :projection_id, :scenario_id, :fact_key, :first_id, :second_id, :opened_at, :opened_recorded_at)
+            ON CONFLICT (id) DO NOTHING
+        """),
+        pairs,
+    )
 
 
 def _projection_config(conn: Any, projection_id: str) -> dict[str, Any]:
@@ -629,10 +637,21 @@ def _read_conflicts(conn: Any, params: dict, evidence: Evidence, config: dict) -
     valid_at, known_at = params["valid_at"], params["known_at"]
     sides_by_id = {}
     conflicts = []
+    seen_trip_times = set()
     for row in conflict_rows(conn, params):
         if not evidence.conflict_opened(row):
             continue
         ids = (row["first_id"], row["second_id"])
+        first, second = (evidence.by_id[claim_id] for claim_id in ids)
+        trip_time = is_trip_time_pair(first, second)
+        if trip_time:
+            ids = tuple(sorted(ids, key=lambda claim_id: evidence.by_id[claim_id]["observed_at"]))
+            times = tuple(evidence.by_id[claim_id]["observed_at"] for claim_id in ids)
+            # Repeated reports of a trip time add evidence to the fact without
+            # opening another dispute for the same two asserted times.
+            if times in seen_trip_times:
+                continue
+            seen_trip_times.add(times)
         for claim_id in ids:
             if claim_id not in sides_by_id:
                 claim = evidence.by_id[claim_id]
@@ -653,6 +672,7 @@ def _read_conflicts(conn: Any, params: dict, evidence: Evidence, config: dict) -
             "id": row["id"], "observed_at": iso(row["opened_at"]), "known_at": iso(row["opened_recorded_at"]),
             "sides": sides, "preferred_claim_id": preferred["id"] if preferred is not None else None,
             "status": "resolved" if decision is not None else "open", "resolution": decision,
+            **({"kind": "trip_time"} if trip_time else {}),
         })
     return conflicts
 
