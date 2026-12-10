@@ -46,6 +46,9 @@ def _impact_text(report: Report, changed: tuple[str, ...], references: dict) -> 
 
 
 def _restoration_text(report: Report, changed: tuple[str, ...], references: dict) -> str:
+    labels = ", ".join(_asset_label(asset, references) for asset in changed)
+    if report.kind == "restriction_lifted":
+        return f"Switching available again at {labels}."
     stations = [asset for asset in report.subjects if asset.startswith("station:")]
     circuits = [asset for asset in report.subjects if asset.startswith("circuit:")]
     if len(stations) == len(circuits) == 1:
@@ -54,7 +57,6 @@ def _restoration_text(report: Report, changed: tuple[str, ...], references: dict
             station = _station_name(stations[0], references)
             code = _asset_label(circuits[0], references).removeprefix("Circuit ")
             return f"{station} regained power as circuit {code} returned to service."
-    labels = ", ".join(_asset_label(asset, references) for asset in changed)
     return f"{labels} returned to service."
 
 
@@ -66,11 +68,12 @@ def display_fields(incident: Incident, references: dict) -> dict:
     for report in reports:
         if report.action == "impact":
             state = "at_risk" if report.kind == "restriction" else "out"
-        elif report.action == "update" and report.restores_supply:
+        elif report.action == "update" and (report.restores_supply or report.kind == "restriction_lifted"):
             state = "restored"
         else:
             continue
-        changed = tuple(asset for asset in report.subjects if states.get(asset) != state)
+        changed = tuple(asset for asset in report.subjects if states.get(asset) != state
+                        and (report.kind != "restriction_lifted" or states.get(asset) == "at_risk"))
         if not changed:
             continue
         states.update(dict.fromkeys(changed, state))
