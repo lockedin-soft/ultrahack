@@ -276,7 +276,7 @@ inspectable evidence, not proof of publication, completion or a new observation.
 
 The client logs progress, unavailable payloads and failures locally and prints
 a final run ID, projection ID, charge totals and completeness result. It
-bounds each call before dispatch against the $1 USD ceiling. Unknown charges
+bounds each call before dispatch against the run ceiling, which defaults to $1 USD. Unknown charges
 consume their full bound; it does not retry provider calls or resume
 automatically. A failed or budget-stopped run exits nonzero and keeps the
 evidence already written. Use the reported `projection_id` for fact reads:
@@ -295,6 +295,51 @@ list is not a reported fact.
 
 Pages default to 50 records (`limit` 1–100). Pass `next_after` as `after` for
 the next page, keeping the scope and clocks fixed; `null` marks the last page.
+
+For team and regional relevance, apply migrations through `0011_item_relevance_outcomes`.
+Set `ULTRAHACK_DECISIONS_API_KEY` on the API server to assess newly
+registered synthetic items. The importer submits one Decisions request per
+item revision when configured. Without a key, new assessments stay pending.
+Extraction runs first. The importer submits Decisions requests only when the
+remaining `--budget-usd` covers the $0.0262144 maximum charge for the next request.
+The importer adds reported Decisions token usage at the standard rate to
+`spent_usd`. When usage is unavailable, the maximum charge counts against
+the budget in `unconfirmed_usd`. If extraction stops or the remaining budget
+cannot cover another evaluation, the importer reads each assessment for the
+exact input revision and current policy. Completed assessments are reused at zero cost.
+The report retains the extraction stop reason if extraction stopped. Saved extraction replay
+with `--replay-responses` makes zero Decisions calls. [Gemini Decision 1 pricing](https://aistudio.google.com/docs/pricing#gemini-decision) · [Request limits](https://aistudio.google.com/docs/decisions-api#limits)
+
+Use `GET /api/source-evidence/{record_id}/relevance` with the import bearer
+token to read the source and its assessment history. Each completed assessment
+includes the original team levels, supporting evidence, effective room and
+regional levels, and the affected scope. Pending and failed assessments have
+`result: null`. To retry under the current policy, use
+`POST /api/source-evidence/{record_id}/relevance?input_revision={input_revision}`.
+Custom ingestion clients can use the `relevance` revision map in the
+registration response to request the same evaluation. The assessment POST
+returns `charged_usd` for that request. It returns zero when it makes no
+Decisions call and null when usage is unavailable.
+
+Source browse records and import audit source records include `relevance` for
+the latest assessment under the selected configuration. The protected
+`GET /api/incidents` response includes `relevance_by_record_id` for source
+records cited in the response. The by-ID endpoint still returns the full
+assessment history.
+
+The public fact responses include `relevance_by_claim_id` for displayed claims
+linked to imported items. The claim detail and press updates include the same
+summary as `relevance` when an assessment is available. The summary includes the
+processing state, revision, policy, timestamps, team levels, affected scope,
+shared-impact and safety flags, and effective room and regional levels.
+Authorized source reads also include supporting reasons, evidence and source context.
+
+A source browse or audit record without an assessment has `relevance: null`.
+A pending or failed assessment has `result: null`. A completed all-none
+assessment has a populated result. Replay reads use `known_at` to select the
+latest assessment request and its latest outcome at that cutoff. An assessment
+with no outcome by the cutoff is pending. A later retry leaves earlier replay
+responses intact.
 
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`

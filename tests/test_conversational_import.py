@@ -2495,9 +2495,12 @@ def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connec
     workbook = "Crisis_Logging_SYN-2027-S1.xlsx"
     relative = f"logging/{workbook}"
     locators = {"'SUD Bastogne 220 kV'!2:2", "'SUD Bastogne 220 kV'!8:8", "'SUD Bastogne 220 kV'!10:10"}
-    records = [asdict(record) for record in _sample(S1, relative) if record.locator in locators]
-    assert len(records) == 3
-    projection, _, submit = _submit_source_records(
+    workbook_records = _sample(S1, relative)
+    records = [asdict(record) for record in workbook_records if record.locator in locators]
+    action = next(record for record in workbook_records if record.locator == "'ACTIES'!19:19")
+    records.append(asdict(action))
+    assert len(records) == 4
+    projection, ids, submit = _submit_source_records(
         client, workbook, S1, records, channel="logging", with_context=False, version=version,
         source_digest=sha256((DATA / SCENARIOS[S1] / relative).read_bytes()).hexdigest(),
     )
@@ -2516,6 +2519,7 @@ def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connec
         {**condition, "name": "equipment_ready", "value": "sectionneurs dégelés", "modality": "forecast"},
     ])
     assert ready["rejection"] is None and invented["rejection"] and forecast["rejection"]
+    submit(3, [])
 
     def snapshot(at):
         response = client.get("/api/incidents", headers=AUTH, params={
@@ -2524,21 +2528,27 @@ def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connec
         }).raise_for_status().json()
         case, = response["incidents"]
         nodes = {node["id"]: node for group in case["site"]["groups"] for node in group["nodes"]}
-        return case, nodes
+        return case, nodes, response
 
-    case, before = snapshot("2027-01-19T17:19:00Z")
+    case, before, earlier = snapshot("2027-01-19T17:19:00Z")
     assert case["title"] == "Bastogne 220 kV operating restriction"
     assert set(before) == asset_ids - {"station:1160"}
     assert case["site"]["links"] == [["station:327", "circuit:327-328"], ["circuit:327-328", "station:328"]]
     assert before["station:327"]["states"] == before["circuit:327-328"]["states"] == []
     assert [state["state"] for state in before["station:328"]["states"]] == ["atRisk"]
-    _, after = snapshot("2027-01-19T17:20:00Z")
+    _, after, later = snapshot("2027-01-19T17:20:00Z")
     status = after["station:328"]["states"][-1]
     assert (status["state"], status["at"], status["available_at"]) == (
         "underControl", "2027-01-19T17:20:00Z", "2027-01-19T17:20:00Z",
     )
     assert status["component_type"] == "disconnector"
     assert status["source"]["locator"] == "'SUD Bastogne 220 kV'!D10"
+    assert ids[2] == status["source"]["record_id"]
+    assert ids[2] not in earlier["relevance_by_record_id"]
+    assert later["relevance_by_record_id"][ids[2]]["status"] == "pending"
+    [visible_action] = later["unassigned_actions"]
+    assert visible_action["status_history"][0]["source"]["record_id"] == ids[3]
+    assert later["relevance_by_record_id"][ids[3]]["status"] == "pending"
 
 
 def test_incident_people_use_linked_report_time_and_cited_personnel_updates(client, dataset):
@@ -2596,6 +2606,12 @@ def test_incident_people_use_linked_report_time_and_cited_personnel_updates(clie
             "known_at": datetime.now(UTC).isoformat(),
         }).raise_for_status().json()
         case, = response["incidents"]
+        for person in case["people"]:
+            citations = [person["first_seen_source"], *(
+                event["source"] for event in (*person["assignments"], *person["presence_history"])
+            )]
+            for citation in citations:
+                assert response["relevance_by_record_id"][citation["record_id"]]["status"] == "pending"
         return {person["name"]: person for person in case["people"]}
 
     before = people("16:02")

@@ -32,6 +32,9 @@ from .import_tool import PROFILE, definition as tool_definition, remove_omitted_
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence, pending_resource_row
 from .incident_sources import ACTION_SCOPES, IncidentSources
 from .press_updates import PRESS_GUIDANCE, press_source
+from .relevance import decisions_key
+from .relevance_store import enqueue as enqueue_relevance
+from .relevance_store import latest_for_records
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -223,7 +226,21 @@ def register_evidence(engine: Engine, body: SourceEvidence) -> dict:
             conn.execute(text("UPDATE import_runs SET projection_id = :projection WHERE id = :id"),
                          {"projection": projection, "id": params["id"]})
         ids = _register_source(conn, body, params["id"])
-    return {"projection_id": projection, "record_ids": ids}
+        revisions = {}
+        if ids:
+            refs = References(conn, body.config_version, [body.scenario_id])
+            records = [
+                InputRecord(identifier, body.path, body.scenario_id, body.channel,
+                            Record(record.locator, record.conversation, record.body, record.source_time,
+                                   record.source_time_text, record.metadata),
+                            body.dataset_id, body.sha256)
+                for identifier, record in zip(ids, body.records, strict=True)
+            ]
+            revisions = enqueue_relevance(conn, records, body.config_version, refs)
+    result = {"projection_id": projection, "record_ids": ids}
+    if revisions and decisions_key():
+        result["relevance"] = revisions
+    return result
 
 
 def _register_source(conn: Connection, body: SourceEvidence, run_id: str) -> list[str]:
@@ -567,15 +584,19 @@ def browse_source_evidence(
     scope = {"scenario_id": scenario_id, "projection_id": projection_id}
     params = {**scope, "valid_at": valid_at, "known_at": known_at, "after": after or "", "fetch": limit + 1}
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-        if conn.execute(text("SELECT 1 FROM projections WHERE id = :projection_id"), scope).scalar_one_or_none() is None:
+        version = conn.execute(text("SELECT config_version FROM projections WHERE id = :projection_id"),
+                               scope).scalar_one_or_none()
+        if version is None:
             raise HTTPException(404, "projection not found")
         records = [dict(row) for row in conn.execute(_BROWSE_EVIDENCE, params).mappings()]
+        assessments = latest_for_records(conn, (record["id"] for record in records[:limit]), version, known_at)
     next_after = None
     if len(records) > limit:
         records.pop()
         next_after = records[-1]["id"]
     for record in records:
         record["source_time"] = iso(record["source_time"])
+        record["relevance"] = assessments.get(record["id"])
     return {**scope, "observation_time": iso(valid_at), "knowledge_time": iso(known_at),
             "records": records, "next_after": next_after}
 

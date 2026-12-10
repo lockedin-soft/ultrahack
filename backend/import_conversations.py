@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_CEILING, Decimal, localcontext
+from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
 from hashlib import file_digest, sha256
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from .app.import_model import CompletionError, OpenRouter, OversizedPrompt
 from .app.import_sources import Record
+from .app.relevance import MAX_CHARGE_USD as MAX_DECISIONS_CHARGE_USD
 from .import_dataset import (
     DATASET_ID, DEFAULT_ROOT, SCENARIOS, CorpusManifest, Source, load_manifest, parse_dataset_source, sources,
 )
@@ -192,10 +193,37 @@ def _live_attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal,
     return ExtractionAttempt(output, error, bound, charge)
 
 
+def _request_relevance(api: _API, identifier: str, receipt: dict, *, allow_evaluation: bool) -> Decimal | None:
+    path = f"/api/source-evidence/{identifier}/relevance"
+    revision = receipt["input_revision"]
+    try:
+        if allow_evaluation:
+            assessment = _call(api, "POST", path, params={"input_revision": revision})
+        else:
+            assessment = _call(api, "GET", f"{path}/{revision}")
+        if (assessment.get("input_revision") != revision
+                or assessment.get("status") not in ("pending", "failed", "completed")):
+            raise _APIError("relevance request returned an invalid assessment status")
+    except _APIError:
+        receipt["status"] = "request_failed"
+        return None
+
+    receipt.update(status=assessment["status"], policy_version=assessment.get("policy_version"),
+                   error=assessment.get("error"))
+    if not allow_evaluation:
+        return _ZERO
+    reported = assessment.get("charged_usd")
+    try:
+        charge = Decimal(reported) if isinstance(reported, str) else None
+    except InvalidOperation:
+        return None
+    return charge if _valid_usd(charge) else None
+
+
 def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset_id: str,
                scenarios: Iterable[str], config_version: str, *, manifest: CorpusManifest | None = None,
                budget: Decimal = _BUDGET) -> dict:
-    """Upload evidence, then synchronously extract under the per-invocation USD cap."""
+    """Upload evidence, then extract and assess relevance under one per-invocation USD cap."""
     if not _valid_usd(budget) or not budget:
         raise ValueError("budget must be a positive finite USD amount")
     scenario_ids = sorted(set(scenarios))
@@ -214,6 +242,7 @@ def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset
     files = {path: {"path": path, "expected_sha256": digest, "status": "unprocessed", "records": []}
              for path, digest in (pinned or {}).items()}
     pending: list[_Record] = []
+    pending_relevance: list[tuple[str, dict]] = []
     error_message = None
     _progress(f"Import {run_id}: {dataset_id} ({', '.join(scenario_ids)})")
     try:
@@ -291,8 +320,13 @@ def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset
                 entry["status"] = disposition or ("failed" if error else "partial" if partial else "parsed")
                 if error is None:
                     _progress(f"{relative!r}: uploaded {len(records)} record(s)")
+                relevance_revisions = {} if isinstance(model, ReplayModel) else uploaded.get("relevance", {})
                 for identifier, record, receipt in zip(identifiers, records, entry["records"], strict=True):
                     receipt["record_id"] = identifier
+                    if isinstance(relevance_revisions, dict) and (revision := relevance_revisions.get(identifier)):
+                        assessment = {"status": "pending", "input_revision": revision}
+                        receipt["relevance"] = assessment
+                        pending_relevance.append((identifier, assessment))
                     if receipt["status"] == "unattempted":
                         available_at = None if record.metadata.get("time_uncertainty") else record.source_time
                         pending.append(_Record(identifier, relative, record.locator,
@@ -366,6 +400,25 @@ def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset
             _progress(f"{label}: {status}" + (f" ({reason})" if reason else ""))
             if stop is not None:
                 break
+
+        # Reconcile receipts after an extraction stop with read-only requests.
+        for identifier, receipt in pending_relevance:
+            can_evaluate = stop is None and _add_usd(_add_usd(spent, unconfirmed), MAX_DECISIONS_CHARGE_USD) <= budget
+            charge = _request_relevance(api, identifier, receipt, allow_evaluation=can_evaluate)
+            if not can_evaluate:
+                if receipt["status"] == "completed":
+                    receipt.update(max_charge_usd="0", charged_usd="0")
+                elif stop is None:
+                    stop = "budget_stop"
+                continue
+            receipt.update(max_charge_usd=str(MAX_DECISIONS_CHARGE_USD),
+                           charged_usd=str(charge) if charge is not None else None)
+            if charge is None:
+                unconfirmed = _add_usd(unconfirmed, MAX_DECISIONS_CHARGE_USD)
+            else:
+                spent = _add_usd(spent, charge)
+                if charge > MAX_DECISIONS_CHARGE_USD:
+                    stop = "charge_outside_bound"
     except _APIError as exc:
         incomplete = True
         error_message = str(exc)

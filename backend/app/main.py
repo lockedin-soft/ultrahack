@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import relevance_store
 from .claims import (
     add_reference_records,
     get_claim,
@@ -40,7 +41,7 @@ from .incident_read import read_incidents
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0009_replay_retractions"
+EXPECTED_MIGRATION_REVISION = "0011_item_relevance_outcomes"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
@@ -128,6 +129,24 @@ def import_audit_records(
 @app.post("/api/source-evidence", dependencies=[Depends(_authorize_source_evidence)])
 def source_evidence_create(body: SourceEvidence) -> dict:
     return register_evidence(database(), body)
+
+
+@app.get("/api/source-evidence/{record_id}/relevance", dependencies=[Depends(_authorize_source_evidence)])
+def source_relevance_get(record_id: RecordID, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return relevance_store.read(database(), record_id)
+
+
+@app.get("/api/source-evidence/{record_id}/relevance/{input_revision}",
+         dependencies=[Depends(_authorize_source_evidence)])
+def source_relevance_status(record_id: RecordID, input_revision: RecordID, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return relevance_store.read_status(database(), record_id, input_revision)
+
+
+@app.post("/api/source-evidence/{record_id}/relevance", dependencies=[Depends(_authorize_source_evidence)])
+def source_relevance_assess(record_id: RecordID, input_revision: RecordID) -> dict:
+    return relevance_store.assess(database(), record_id, input_revision)
 
 
 @app.get("/api/source-evidence/{record_id}/extraction", dependencies=[Depends(_authorize_source_evidence)])
