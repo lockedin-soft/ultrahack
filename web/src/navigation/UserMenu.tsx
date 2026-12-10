@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { space } from '@/lib/layout';
@@ -29,6 +29,8 @@ export type UserMenuProps = {
   menuLabel: string;
   /** A message shown at the end of the menu, for example when an action failed. */
   error?: string;
+  /** Content above the items, for example a choice of who the user acts as. */
+  header?: ReactNode;
 };
 
 /** Initials from a name or an email address: the first letters of the first and last word, or the first two letters of one word. */
@@ -38,7 +40,7 @@ export function initialsOf(name: string) {
 }
 
 /** An avatar button with the user's initials and a menu of actions. */
-export function UserMenu({ name, initials, items, triggerLabel, menuLabel, error }: UserMenuProps) {
+export function UserMenu({ name, initials, items, triggerLabel, menuLabel, error, header }: UserMenuProps) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative flex flex-none items-center">
@@ -52,6 +54,7 @@ export function UserMenu({ name, initials, items, triggerLabel, menuLabel, error
         {/* Esc closes the menu only, not the next layer under it. */}
         <DropdownMenuContent align="end" sideOffset={USER_MENU_OFFSET} aria-label={menuLabel} onEscapeKeyDown={(e) => e.stopPropagation()}
           className="w-60 py-1.5 shadow-menu">
+          {header}
           {items.map((item) => (
             <Fragment key={item.id}>
               {item.separatorBefore && <DropdownMenuSeparator />}

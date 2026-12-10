@@ -28,10 +28,9 @@ export function IncidentHeader({ incident, crisisTitle, now, onBack }: {
           <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-muted-foreground">
             <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}><ArrowLeft />{crisisTitle}</Button>
             <span aria-hidden="true">/</span>
-            <span>Incident {incident.number}</span>
+            <span className="truncate">{incident.title}</span>
           </nav>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="t flex size-7 items-center justify-center rounded-sm border border-line-strong text-ui text-foreground">{incident.number}</span>
             {phase && <StateBadge state={phase.state} />}
             {isSolved && <Badge variant="normal" shape="square" size="tag"><CircleCheck />Solved {incident.solvedAt}</Badge>}
             <Badge variant="outline" shape="square" size="tag">{incident.region}</Badge>
