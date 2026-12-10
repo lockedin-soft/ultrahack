@@ -25,19 +25,20 @@ def _asset_scopes(attributes: dict, identifier: str, kind: str) -> list[str]:
     if kind == "station":
         regions = [asset.get("region")]
     elif kind == "circuit":
-        regions = [attributes.get(asset.get(endpoint), {}).get("region")
-                   for endpoint in ("from_station_id", "to_station_id")]
+        endpoints = (asset.get("from_station_id"), asset.get("to_station_id"))
+        regions = [attributes.get(endpoint, {}).get("region") for endpoint in endpoints if isinstance(endpoint, str)]
     else:
         return []
-    return sorted({_GRID_REGIONS[region] for region in regions if region in _GRID_REGIONS})
+    return sorted({_GRID_REGIONS[region] for region in regions if isinstance(region, str) and region in _GRID_REGIONS})
 
 
 def enqueue(conn: Connection, records: list, config_version: str, refs) -> dict[str, str]:
     municipalities = defaultdict(set)
     for attributes in refs.attributes.values():
         town = attributes.get("municipality")
-        if town and attributes.get("region") in _GRID_REGIONS:
-            municipalities[town.casefold()].add(_GRID_REGIONS[attributes["region"]])
+        region = attributes.get("region")
+        if isinstance(town, str) and town.strip() and isinstance(region, str) and region in _GRID_REGIONS:
+            municipalities[town.strip().casefold()].add(_GRID_REGIONS[region])
     towns = sorted(municipalities, key=lambda town: (-len(town), town))
     town_matches = (re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, towns)) + r")(?!\w)")
                     if towns else None)
@@ -50,14 +51,19 @@ def enqueue(conn: Connection, records: list, config_version: str, refs) -> dict[
         if author["status"] == "resolved":
             [author_id] = author["candidate_ids"]
             source_role = refs.roster_role(record.scenario, author_id) or source_role
+        passages = [record.body]
+        for field in ("asset", "location"):
+            value = record.metadata.get(field)
+            labels = value if isinstance(value, list) else [value]
+            passages.extend(label for label in labels if isinstance(label, str))
         references = {}
-        for alias, assets in refs.prompt_refs([record.body]).items():
+        for alias, assets in refs.prompt_refs(passages).items():
             matches = {identifier: _asset_scopes(refs.attributes, identifier, kind)
                        for identifier, kind in assets.items() if kind in {"station", "circuit"}}
             if any(matches.values()):
                 references[alias] = matches
         if town_matches:
-            for alias in set(town_matches.findall(record.body.casefold())):
+            for alias in {match for passage in passages for match in town_matches.findall(passage.casefold())}:
                 references.setdefault(alias, {})["municipality"] = sorted(municipalities[alias])
         context = {
             "config_version": config_version,
@@ -116,11 +122,11 @@ def assess(engine: Engine, identifier: str, input_revision: str) -> dict:
             current = conn.execute(text(_ATTEMPT), params).mappings().one_or_none()
             if current is None:
                 raise HTTPException(404, "relevance input revision not registered for this policy")
-            return _view(current)
+            return {**_view(current), "charged_usd": "0"}
         if row["status"] == "completed" or not (api_key := relevance.decisions_key()):
-            return _view(row)
+            return {**_view(row), "charged_usd": "0"}
         item = _read_item(conn, identifier)
-        result, error = relevance.evaluate(item, row["context"], POLICY_VERSION, api_key)
+        result, error, charge = relevance.evaluate(item, row["context"], POLICY_VERSION, api_key)
         row = conn.execute(text("""
             UPDATE item_relevance
             SET status = :status, result = CAST(:result AS jsonb), error = :error, evaluated_at = clock_timestamp()
@@ -128,4 +134,4 @@ def assess(engine: Engine, identifier: str, input_revision: str) -> dict:
             RETURNING *
         """), {**params, "status": "failed" if error else "completed",
                "result": dumps(result) if result is not None else None, "error": error}).mappings().one()
-    return _view(row)
+    return {**_view(row), "charged_usd": str(charge) if charge is not None else None}

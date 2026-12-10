@@ -57,6 +57,7 @@ class StubDecisions:
     def __init__(self):
         self.calls = []
         self.failure = None
+        self.input_tokens = 1_000
 
     def create(self, **request):
         self.calls.append(request)
@@ -77,7 +78,8 @@ class StubDecisions:
                                  "probabilities": probabilities}
         if self.failure:
             self.failure(body, answers)
-        return CreateDecisionResponse(answers=answers)
+        usage = {"total_input_tokens": self.input_tokens} if self.input_tokens is not None else None
+        return CreateDecisionResponse.model_validate({"answers": answers, "usage": usage})
 
 
 class EmptyExtractor:
@@ -226,7 +228,8 @@ with TestClient(app) as client:
     assert initial["status"] == "completed"
     assert initial["result"]["teams"]["cci"]["level"] == "direct"
     stub.failure = corrupt_one
-    assert api(client, "POST", item_route, params={"input_revision": revision}) == initial
+    assert Decimal(initial.pop("charged_usd")) == Decimal("0.0001")
+    assert api(client, "POST", item_route, params={"input_revision": revision}) == {**initial, "charged_usd": "0"}
     assert api(client, "GET", item_route)["assessments"] == [initial]
     assert len(stub.calls) == len(CASES) + 1
 
@@ -250,7 +253,7 @@ def test_pending_concurrent_retry_and_new_policy(client, relevance_env, monkeypa
     params = {"input_revision": pending["input_revision"]}
     assert registration["relevance"][identifier] == pending["input_revision"]
     monkeypatch.delenv("ULTRAHACK_DECISIONS_API_KEY")
-    assert api(client, "POST", path, params=params) == pending
+    assert api(client, "POST", path, params=params) == {**pending, "charged_usd": "0"}
     assert relevance_env.calls == []
     monkeypatch.setenv("ULTRAHACK_DECISIONS_API_KEY", "stub")
 
@@ -265,17 +268,19 @@ def test_pending_concurrent_retry_and_new_policy(client, relevance_env, monkeypa
         first = executor.submit(api, client, "POST", path, params=params)
         try:
             assert entered.wait(5)
-            assert api(client, "POST", path, params=params) == pending
+            assert api(client, "POST", path, params=params) == {**pending, "charged_usd": "0"}
         finally:
             finish.set()
         completed = first.result(timeout=5)
     assert completed["status"] == "completed"
+    assert Decimal(completed.pop("charged_usd")) == Decimal("0.0001")
     assert len(relevance_env.calls) == 1
     relevance_env.failure = None
     monkeypatch.setattr(relevance_store, "POLICY_VERSION", "next-policy")
     assert api(client, "POST", "/api/source-evidence", json=upload)["record_ids"] == [identifier]
     successor = api(client, "POST", path, params=params)
     assert successor["status"] == "completed" and successor["policy_version"] == "next-policy"
+    successor.pop("charged_usd")
     assert api(client, "GET", path)["assessments"] == [successor, completed]
 
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
@@ -286,10 +291,12 @@ def test_pending_concurrent_retry_and_new_policy(client, relevance_env, monkeypa
     assert new_revision != successor["input_revision"]
     revised = api(client, "POST", path, params={"input_revision": new_revision})
     assert revised["status"] == "completed" and revised["policy_version"] == successor["policy_version"]
+    revised.pop("charged_usd")
     assert api(client, "GET", path)["assessments"] == [revised, successor, completed]
 
 
-def test_decisions_sdk_sends_single_v1beta_request(monkeypatch):
+@pytest.mark.parametrize("status_code", [200, 500])
+def test_decisions_sdk_sends_single_v1beta_request(monkeypatch, status_code):
     native_client = genai.Client
     calls = []
 
@@ -299,12 +306,14 @@ def test_decisions_sdk_sends_single_v1beta_request(monkeypatch):
         assert payload["model"] == relevance.MODEL
         assert set(payload["questions"]) == {*TEAMS, "affected_scope", "shared_high_impact", "cross_region_safety"}
         assert json.loads(payload["input"])["item"]["body"] == CASES[5][0]
+        if status_code == 500:
+            return httpx.Response(500, json={"error": {"code": 500, "status": "INTERNAL"}})
         selected = dict.fromkeys(TEAMS, "none") | {"affected_scope": "unknown", "shared_high_impact": "no",
                                                    "cross_region_safety": "no"}
         answers = {name: {"type": "choice", "choice": selected[name], "confidence": 1,
                           "probabilities": {option: int(option == selected[name]) for option in question["criteria"]}}
                    for name, question in payload["questions"].items()}
-        return httpx.Response(200, json={"answers": answers})
+        return httpx.Response(200, json={"answers": answers, "usage": {"total_input_tokens": 2_500}})
 
     def client(**kwargs):
         kwargs["http_options"]["base_url"] = "https://provider.invalid"
@@ -312,9 +321,136 @@ def test_decisions_sdk_sends_single_v1beta_request(monkeypatch):
         return native_client(**kwargs)
 
     monkeypatch.setattr(genai, "Client", client)
-    result, error = relevance.evaluate({"body": CASES[5][0], "locator": "/messages/0", "metadata": {}},
+    result, error, charge = relevance.evaluate({"body": CASES[5][0], "locator": "/messages/0", "metadata": {}},
                                        {}, relevance.POLICY_VERSION, "stub")
-    assert error is None
-    assert {team: data["level"] for team, data in result["teams"].items()} == dict.fromkeys(TEAMS, "none")
+    if status_code == 200:
+        assert error is None and charge == Decimal("0.00025")
+        assert {team: data["level"] for team, data in result["teams"].items()} == dict.fromkeys(TEAMS, "none")
+    else:
+        assert result is None and error == "decisions_unavailable" and charge is None
     [request] = calls
     assert request.method == "POST" and request.url.path == "/v1beta/decisions"
+
+
+def register_item(client, metadata):
+    upload = {"run_id": str(uuid4()), "dataset_id": DATASET_ID, "scenario_ids": [S1],
+              "config_version": "grid-v1", "model_version": "relevance-replay", "scenario_id": S1,
+              "path": f"{SCENARIOS[S1]}/teams/inspection.json", "channel": "teams", "sha256": "b" * 64,
+              "error": None, "records": [{"locator": "/messages/0", "conversation": "Operations",
+                 "body": CASES[5][0], "source_time": None, "source_time_text": None, "metadata": metadata}]}
+    return api(client, "POST", "/api/source-evidence", json=upload)
+
+
+@pytest.mark.parametrize(("field", "label", "reference"), [
+    ("asset", "station:inspection", "station:inspection"),
+    ("location", "Synthetic South Town", "municipality"),
+])
+def test_metadata_only_scope_is_snapshotted_for_decisions(client, relevance_env, field, label, reference):
+    metadata = {field: label}
+    uploaded = register_item(client, metadata)
+    [identifier] = uploaded["record_ids"]
+    original = uploaded["relevance"][identifier]
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "station:inspection", "type": "station", "region": "Wallonia", "municipality": "Synthetic South Town"},
+    ]}).raise_for_status()
+    uploaded = register_item(client, metadata)
+    assert uploaded["record_ids"] == [identifier]
+    revision = uploaded["relevance"][identifier]
+    assert revision != original
+
+    def choose_metadata(_, answers):
+        scope = answers["affected_scope"]
+        scope["choice"] = f"sud_{field}"
+        scope["probabilities"] = {key: float(key == scope["choice"]) for key in scope["probabilities"]}
+
+    relevance_env.failure = choose_metadata
+    assessment = api(client, "POST", route(identifier), params={"input_revision": revision})
+    assert assessment["result"]["affected_scope"] == "sud"
+    assert assessment["result"]["affected_scope_support"]["evidence"] == [
+        {"metadata_field": field, "value": label},
+    ]
+    expected = {label.casefold(): {reference: ["sud"]}}
+    assert json.loads(relevance_env.calls[0]["input"])["context"]["scope_references"] == expected
+    latest, prior = api(client, "GET", route(identifier))["assessments"]
+    assert latest["context"]["scope_references"] == expected
+    assert prior["context"]["scope_references"] == {}
+
+
+def test_malformed_reference_geography_does_not_block_registration(client, relevance_env):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "station:bad-town", "type": "station", "region": "Flanders", "municipality": ["Town A", "Town B"]},
+        {"id": "station:bad-region", "type": "station", "region": ["Wallonia"], "municipality": "A town"},
+        {"id": "circuit:bad-endpoint", "type": "circuit", "from_station_id": ["station:north"]},
+    ]}).raise_for_status()
+    [identifier] = register_item(client, {"asset": ["station:bad-region", "circuit:bad-endpoint"]})["record_ids"]
+    [assessment] = api(client, "GET", route(identifier))["assessments"]
+    assert assessment["status"] == "pending"
+    assert assessment["context"]["scope_references"] == {}
+
+
+def test_inconsistent_confidence_fails_and_can_be_retried(client, relevance_env):
+    uploaded = register_item(client, {})
+    [identifier] = uploaded["record_ids"]
+    path = route(identifier)
+    params = {"input_revision": uploaded["relevance"][identifier]}
+
+    def disagree(_, answers):
+        answers["ccp"]["confidence"] = 0.0
+
+    relevance_env.failure = disagree
+    failed = api(client, "POST", path, params=params)
+    assert failed["status"] == "failed"
+    assert failed["error"] == "invalid_decisions_response"
+    assert failed["result"] is None
+    [stored] = api(client, "GET", path)["assessments"]
+    assert stored["status"] == "failed"
+    relevance_env.failure = None
+    completed = api(client, "POST", path, params=params)
+    assert completed["status"] == "completed"
+    assert len(api(client, "GET", path)["assessments"]) == 1
+    assert len(relevance_env.calls) == 2
+
+
+@pytest.mark.parametrize(("budget", "tokens", "extractions", "decisions", "spent", "unconfirmed", "stop"), [
+    ("0.05", 200000, 0, 0, "0", "0", "budget_stop"),
+    ("0.18", 200000, 2, 0, "0.16", "0", "budget_stop"),
+    ("0.19", 200000, 2, 1, "0.18", "0", "budget_stop"),
+    ("0.19", None, 2, 1, "0.16", "0.0262144", "budget_stop"),
+    ("0.30", 400000, 2, 1, "0.20", "0", "charge_outside_bound"),
+    ("0.30", 200000, 2, 2, "0.20", "0", None),
+])
+def test_extraction_and_decisions_share_run_budget(
+    client, relevance_env, tmp_path, budget, tokens, extractions, decisions, spent, unconfirmed, stop,
+):
+    events = []
+    relevance_env.input_tokens = tokens
+    relevance_env.failure = lambda *_: events.append("decision")
+
+    class ChargedExtractor(EmptyExtractor):
+        def estimate(self, messages):
+            return Decimal("0.10")
+
+        def complete(self, messages):
+            events.append("extraction")
+            return "[]", Decimal("0.08")
+
+    path = tmp_path / SCENARIOS[S1] / "teams" / "budget.json"
+    path.parent.mkdir(parents=True)
+    data = json.dumps({"messages": [
+        {"id": str(index), "body": {"content": body}} for index, (body, *_) in enumerate(CASES[:2])
+    ]}).encode()
+    path.write_bytes(data)
+    manifest = CorpusManifest("budget", "budget", {path.relative_to(tmp_path).as_posix(): sha256(data).hexdigest()})
+    result = import_conversations.run_import(
+        lambda method, path, **kwargs: api(client, method, path, **kwargs),
+        ChargedExtractor(), tmp_path, DATASET_ID, [S1], "grid-v1", manifest=manifest, budget=Decimal(budget),
+    )
+    assert events == ["extraction"] * extractions + ["decision"] * decisions
+    assert result["error"] == stop
+    assert Decimal(result["spent_usd"]) == Decimal(spent)
+    assert Decimal(result["unconfirmed_usd"]) == Decimal(unconfirmed)
+    assert Decimal(result["spent_usd"]) + Decimal(result["unconfirmed_usd"]) <= Decimal(budget)
+    [file] = result["files"]
+    for entry in file["records"][decisions:]:
+        [assessment] = api(client, "GET", route(entry["record_id"]))["assessments"]
+        assert assessment["status"] == "pending"

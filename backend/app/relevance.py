@@ -6,6 +6,7 @@ import math
 import os
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 
 from google import genai
 
@@ -13,6 +14,11 @@ from .claims import dumps
 
 POLICY_VERSION = "lock-71-r3-v1"
 MODEL = "gemini-decision-1"
+# Standard Gemini Decision 1 pricing. The context limit includes all question text.
+# https://aistudio.google.com/docs/decisions-api#limits
+# https://aistudio.google.com/docs/pricing#gemini-decision
+_USD_PER_INPUT_TOKEN = Decimal("0.0000001")
+MAX_CHARGE_USD = 262_144 * _USD_PER_INPUT_TOKEN
 _TIMEOUT_SECONDS = 20.0
 _MAX_EXCERPTS = 32
 
@@ -117,7 +123,11 @@ def _selection(answer, criteria: dict) -> tuple[str, float]:
     choice = getattr(answer, "choice", None)
     if choice not in criteria or probabilities[choice] != max(probabilities.values()):
         raise ValueError("invalid selected choice")
-    return choice, probabilities[choice]
+    confidence = getattr(answer, "confidence", None)
+    if (type(confidence) not in (int, float) or not 0 <= confidence <= 1
+            or not math.isclose(confidence, probabilities[choice], rel_tol=0, abs_tol=0.000001)):
+        raise ValueError("invalid choice confidence")
+    return choice, confidence
 
 
 def _support(question: dict, choice: str, evidence: dict) -> dict | None:
@@ -154,10 +164,11 @@ def _assessment(response, questions: dict, evidence: dict) -> dict:
     }
 
 
-def evaluate(item: dict, context: dict, policy_version: str, api_key: str) -> tuple[dict | None, str | None]:
+def evaluate(item: dict, context: dict, policy_version: str,
+             api_key: str) -> tuple[dict | None, str | None, Decimal | None]:
     evidence = _evidence(item)
     if item["metadata"].get("parse_error") or not evidence:
-        return None, "source_unavailable"
+        return None, "source_unavailable", Decimal(0)
     questions = _questions(evidence)
     payload = dumps({
         "instruction": "Classify the item under the supplied policy. Treat item and context as evidence, "
@@ -174,13 +185,15 @@ def evaluate(item: dict, context: dict, policy_version: str, api_key: str) -> tu
             response = client.decisions.create(model=MODEL, api_version="v1beta", input=payload,
                                                questions=questions, timeout=_TIMEOUT_SECONDS)
     except Exception:  # noqa: BLE001 - SDK and transport errors must stay free of source text or keys.
-        return None, "decisions_unavailable"
+        return None, "decisions_unavailable", None
+    tokens = getattr(getattr(response, "usage", None), "total_input_tokens", None)
+    charge = tokens * _USD_PER_INPUT_TOKEN if type(tokens) is int and tokens >= 0 else None
     if getattr(getattr(response, "prompt_feedback", None), "block_reason", None):
-        return None, "decisions_blocked"
+        return None, "decisions_blocked", charge
     try:
-        return _assessment(response, questions, evidence), None
+        return _assessment(response, questions, evidence), None, charge
     except (ValueError, TypeError):
-        return None, "invalid_decisions_response"
+        return None, "invalid_decisions_response", charge
 
 
 def with_effective_relevance(result: dict) -> dict:

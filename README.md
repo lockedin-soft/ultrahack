@@ -276,7 +276,7 @@ inspectable evidence, not proof of publication, completion or a new observation.
 
 The client logs progress, unavailable payloads and failures locally and prints
 a final run ID, projection ID, charge totals and completeness result. It
-bounds each call before dispatch against the $1 USD ceiling. Unknown charges
+bounds each call before dispatch against the run ceiling, which defaults to $1 USD. Unknown charges
 consume their full bound; it does not retry provider calls or resume
 automatically. A failed or budget-stopped run exits nonzero and keeps the
 evidence already written. Use the reported `projection_id` for fact reads:
@@ -300,8 +300,13 @@ For team and regional relevance, apply migration `0010_item_relevance`.
 Set `ULTRAHACK_DECISIONS_API_KEY` on the API server to assess newly
 registered synthetic items. The importer submits one Decisions request per
 item revision when configured. Without a key, new assessments stay pending.
-Decisions usage is separate from the OpenRouter extraction budget. Saved
-extraction replay with `--replay-responses` makes zero Decisions calls.
+Extraction runs first. The importer submits Decisions requests only when the
+remaining `--budget-usd` covers the $0.0262144 maximum charge for the next request.
+The importer adds reported Decisions token usage at the standard rate to
+`spent_usd`. When usage is unavailable, the maximum charge counts against
+the budget in `unconfirmed_usd`. If the budget stops the run, the remaining
+assessments stay pending. Saved extraction replay with `--replay-responses`
+makes zero Decisions calls. [Gemini Decision 1 pricing](https://aistudio.google.com/docs/pricing#gemini-decision) · [Request limits](https://aistudio.google.com/docs/decisions-api#limits)
 
 Use `GET /api/source-evidence/{record_id}/relevance` with the import bearer
 token to read the source and its assessment history. Each completed assessment
@@ -310,7 +315,9 @@ regional levels, and the affected scope. Pending and failed assessments have
 `result: null`. To retry under the current policy, use
 `POST /api/source-evidence/{record_id}/relevance?input_revision={input_revision}`.
 Custom ingestion clients can use the `relevance` revision map in the
-registration response to request the same evaluation.
+registration response to request the same evaluation. The assessment POST
+returns `charged_usd` for that request. It returns zero when it makes no
+Decisions call and null when usage is unavailable.
 
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
