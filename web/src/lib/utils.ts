@@ -8,7 +8,7 @@ import { createCn } from "cn/config"
 export const cn = createCn({
   extend: {
     theme: {
-      text: ["3xs", "2xs", "ui", "md", "title", "wordmark", "display", "glyph-1", "glyph-2", "glyph-3"],
+      text: ["3xs", "2xs", "ui", "md", "title", "wordmark", "display", "counter", "glyph-1", "glyph-2", "glyph-3"],
       leading: ["none", "tight", "snug", "normal", "relaxed", "loose", "row-sm", "row"],
       tracking: ["tighter", "tight", "wide", "widest", "spaced"],
       radius: ["xs"],

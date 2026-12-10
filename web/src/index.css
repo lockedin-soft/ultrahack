@@ -49,6 +49,8 @@
     --text-wordmark--line-height: 1;
     --text-display: 1.75rem;/* 28px  big time readout */
     --text-display--line-height: 1.1;
+    --text-counter: 3.25rem;/* 52px  the elapsed-time counter in the incident header */
+    --text-counter--line-height: 1;
 
     /* Glyphs inside map marker tiles: sized to the tile, below the reading scale. Map markers only. */
     --text-glyph-1: 0.375rem;   /* 6px  three-letter marker codes (UGS, POL) */
