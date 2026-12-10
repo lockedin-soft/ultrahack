@@ -14,6 +14,11 @@ export default defineConfig(({ command, isPreview, mode }) => ({
   preview: { proxy },
   define: {
     __BELGIUM_MAP_DATA__: JSON.stringify(adaptGrid(JSON.parse(readFileSync(grid, 'utf8')))),
+    __BELGIUM_MAP_BOUNDARIES__: JSON.stringify(
+      (JSON.parse(readFileSync(new URL('./public/belgium-basemap.geojson', import.meta.url), 'utf8')) as {
+        features: { geometry: { coordinates: [number, number][][] } }[];
+      }).features.flatMap(({ geometry }) => geometry.coordinates),
+    ),
     __HAS_MAP_TILES__: JSON.stringify(existsSync(new URL('./public/tiles/ultrahack.pmtiles', import.meta.url))),
     __LOCAL_AUTH_DISABLED__: JSON.stringify(
       command === 'serve' && !isPreview &&

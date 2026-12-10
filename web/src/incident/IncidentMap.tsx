@@ -15,11 +15,12 @@ const ZOOMS = [1, 1.6, 2.6, 4];
  * A flat drawing of the involved grid: the incident's lines and stations in their state colours over the quiet 220/380 kV grid.
  * It fits the involved assets on first view. `compact` hides controls and secondary labels for previews.
  */
-export function IncidentMap({ data, compact = false, legend = true, selected, onSelect, label }: {
+export function IncidentMap({ data, compact = false, legend = true, showLineLabels = false, selected, onSelect, label }: {
   data: IncidentMapData;
   compact?: boolean;
   /** The count of assets by state under the map. Off in thumbnails. */
   legend?: boolean;
+  showLineLabels?: boolean;
   selected?: string;
   onSelect?: (id: string | undefined) => void;
   label: string;
@@ -80,11 +81,28 @@ export function IncidentMap({ data, compact = false, legend = true, selected, on
     labelled.add(station.id);
   }
 
+  const lineLabels = showLineLabels ? data.lines.flatMap((line) => {
+    const index = Math.floor(line.points.length / 2);
+    const start = line.points[index - 1];
+    const end = line.points[index];
+    if (!start || !end) return [];
+    const point: Point = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+    const [x, y] = toPx(point);
+    const halfWidth = line.label.length * 3.5;
+    const rect = { id: line.id, x0: x - halfWidth, x1: x + halfWidth, y0: y - 16, y1: y };
+    if (!inside(point) || placed.some((o) => rect.x0 < o.x1 && rect.x1 > o.x0 && rect.y0 < o.y1 && rect.y1 > o.y0)) return [];
+    placed.push(rect);
+    return [{ line, point }];
+  }) : [];
+
   return (
     <div className="flex size-full min-h-0 flex-col">
       <div ref={frame} aria-label={label} role="img" className="relative min-h-0 flex-1 overflow-hidden bg-background">
         {/* ds-allow: map geometry. The drawing plane comes from the grid data, colours from the --op-* tokens. */}
         <svg aria-hidden="true" className="absolute inset-0 size-full" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} preserveAspectRatio="none">
+          {data.boundaries?.map((border, index) => (
+            <polygon key={index} points={points(border)} fill="var(--card)" stroke="var(--line-strong)" vectorEffect="non-scaling-stroke" />
+          ))}
           {data.background.map((line, index) => (
             <polyline key={index} points={points(line)} fill="none" stroke="var(--line-strong)" strokeOpacity={0.55} strokeWidth={1} vectorEffect="non-scaling-stroke" />
           ))}
@@ -100,6 +118,11 @@ export function IncidentMap({ data, compact = false, legend = true, selected, on
             );
           })}
         </svg>
+
+        {lineLabels.map(({ line, point }) => (
+          <span key={line.id} className="absolute -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-sm bg-background/90 px-1 text-xs font-semibold"
+            style={at(point)}>{line.label}</span>
+        ))}
 
         {data.lines.filter(({ disputed, points: p }) => disputed && inside(p[Math.floor(p.length / 2)])).map((line) => (
           <span key={`q-${line.id}`} aria-hidden="true"
