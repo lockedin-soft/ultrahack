@@ -3,10 +3,12 @@
   with the high-voltage grid around them as a quiet background.
 */
 import type { GridData } from '@/map/grid-adapter';
-import { situationAt } from '@/map/grid-adapter';
-import type { AssetState } from '@/map/incident-timeline';
+import type { AssetState as FixtureAssetState } from '@/map/incident-timeline';
+import type { ReportedAsset } from '@/map/reported-assets';
+import { reportTime } from '@/map/winter-storm-facts';
 
 export type Point = readonly [number, number];
+type AssetState = FixtureAssetState | ReportedAsset['state'];
 export type IncidentMapLine = { id: string; label: string; points: readonly Point[]; state: AssetState; note: string; disputed?: string };
 /** endpoint: a station that is not involved itself, labelled because an involved line ends there. */
 export type IncidentMapStation = { id: string; label: string; point: Point; state: AssetState | 'endpoint'; note: string };
@@ -25,44 +27,34 @@ const project = ([lon, lat]: readonly [number, number]): Point => [
   Math.round((51.55 - lat) * 111.2 * 10) / 10,
 ];
 
-const ORDER: Record<AssetState, number> = { underControl: 0, planned: 1, restored: 2, atRisk: 3, out: 4 };
+const ORDER: Record<AssetState, number> = { normal: 0, underControl: 1, planned: 2, restored: 3, atRisk: 4, out: 5 };
 
 /**
- * `include` names the incident's assets by circuit ID ("220.142") or station name ("Bastogne 220 kV").
- * Without it the map holds every asset of the scenario: the picture of the whole crisis.
+ * `include` holds the incident's geometry IDs. The full crisis map uses every reported asset.
  */
-export function incidentMapData(grid: GridData, scenarioId: string, minute: number, include: readonly string[] = []): IncidentMapData {
-  const scenario = grid.scenarios.find(({ id }) => id === scenarioId);
-  if (!scenario) throw new Error(`No map scenario ${scenarioId}`);
-  const situation = situationAt(scenario, minute);
-  // Restored assets drop back to the background grid after an hour on the live map. Here they stay, so the picture shows the whole incident.
-  for (const asset of scenario.assets) {
-    if (situation.has(asset.id)) continue;
-    const change = asset.changes.filter(({ at }) => {
-      const [h, m] = at.split(':').map(Number);
-      return h * 60 + m <= minute;
-    }).at(-1);
-    if (change) situation.set(asset.id, { name: asset.name, state: change.state, since: change.at, change });
-  }
-
+export function incidentMapData(grid: GridData, situation: ReadonlyMap<string, ReportedAsset>, include?: ReadonlySet<string>): IncidentMapData {
   const connections = new Map(grid.connections.map((line) => [line.id, line]));
   const stationsById = new Map(grid.stations.map((station) => [station.id, station]));
   const lines: IncidentMapLine[] = [];
   const stations: IncidentMapStation[] = [];
-  const wanted = (name: string) => !include.length || include.some((ref) => name === ref || name.startsWith(`${ref} `));
-  for (const [id, { name, state, change }] of situation) {
-    if (!wanted(name)) continue;
+  for (const [id, { label, state, observedAt }] of situation) {
+    if (include && !include.has(id)) continue;
+    const note = `${label} · Observed ${reportTime(observedAt)}`;
     const line = connections.get(id);
     if (line) {
-      lines.push({ id, label: name.split(' ')[0], points: line.coordinates.map(project), state, note: change.note, disputed: change.disputed });
+      lines.push({ id, label: line.circuit ?? id, points: line.coordinates.map(project), state, note });
       continue;
     }
     const station = stationsById.get(id);
-    if (station) stations.push({ id, label: station.label.replace(/ \d+ kV$/, ''), point: project(station.position), state, note: change.note });
+    if (station) stations.push({ id, label: station.label.replace(/ \d+ kV$/, ''), point: project(station.position), state, note });
   }
   lines.sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 
-  const points = [...lines.flatMap(({ points: p }) => p), ...stations.map(({ point }) => point)];
+  const points = include ? [...include].flatMap((id) => {
+    const coordinates = connections.get(id)?.coordinates;
+    const station = stationsById.get(id);
+    return coordinates?.map(project) ?? (station ? [project(station.position)] : []);
+  }) : [...lines.flatMap(({ points: p }) => p), ...stations.map(({ point }) => point)];
   const xs = points.map(([x]) => x);
   const ys = points.map(([, y]) => y);
   const focus = points.length

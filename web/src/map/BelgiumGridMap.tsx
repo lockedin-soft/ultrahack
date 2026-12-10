@@ -3,6 +3,10 @@ import { Badge } from '@/components/ui/badge';
 import { AssetFacts } from './AssetFacts';
 import { InteractiveMap } from './InteractiveMap';
 import { bounds, incidentLines, legend, situationAt, stateLook, views, type GridData } from './grid-adapter';
+import type { MapLegendEntry } from './map-view';
+import { reportedStatuses, type ReportedAsset } from './reported-assets';
+import type { useWinterStormFacts } from './use-winter-storm-facts';
+import { reportTime } from './winter-storm-facts';
 
 declare const __HAS_MAP_TILES__: boolean;
 declare const __BELGIUM_MAP_DATA__: GridData;
@@ -24,24 +28,37 @@ const statusBadge = {
   restored: 'normal',
   planned: 'outline',
   underControl: 'out',
+  normal: 'normal',
 } as const;
 
-export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, onSelect, children }: {
+const reportedLegend: MapLegendEntry[] = [
+  ...Array.from(reportedStatuses.values(), ({ state, label }): MapLegendEntry => ({
+    label, status: stateLook[state].status, swatch: 'line', glyph: stateLook[state].glyph,
+  })),
+  { label: 'Line · no reported status', status: 'unknown', swatch: 'line', muted: true },
+  { label: 'Station · no reported status', status: 'unknown', swatch: 'marker' },
+];
+
+export function BelgiumGridMap({ scenario, minute, backend, selectedId, selectedCircuit, onSelect, children }: {
   scenario: (typeof gridScenarios)[number];
   minute: number;
+  backend?: ReturnType<typeof useWinterStormFacts> & { assets: ReadonlyMap<string, ReportedAsset> };
   selectedId?: string;
   selectedCircuit?: string;
   onSelect: (id: string | undefined) => void;
   children?: ReactNode;
 }) {
   const station = selectedId ? stationsById.get(selectedId) : undefined;
-  const situation = useMemo(() => situationAt(scenario, minute), [scenario, minute]);
+  const usesBackend = Boolean(backend);
+  const fixtureSituation = useMemo(() => situationAt(scenario, minute), [scenario, minute]);
+  const situation = backend?.assets ?? fixtureSituation;
   const lines = useMemo(() => incidentLines(connections, situation, selectedCircuit), [situation, selectedCircuit]);
-  const stationState = station && situation.get(station.id);
-
+  const fixtureState = !usesBackend && station ? fixtureSituation.get(station.id) : undefined;
+  const reportedState = station && backend?.assets.get(station.id);
+  const stationState = fixtureState ?? reportedState;
   return (
     <InteractiveMap bounds={bounds} views={views} tilesUrl={tilesUrl} fallbackBasemap={fallbackBasemap}
-      labels={labels} lines={lines} areas={[]} legend={legend}
+      labels={labels} lines={lines} areas={[]} legend={usesBackend ? reportedLegend : legend}
       markers={stations.map((item) => {
         const state = situation.get(item.id)?.state;
         return { ...item, status: state ? stateLook[state].status : item.status, icon: state && stateLook[state].glyph,
@@ -59,14 +76,17 @@ export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, 
               <>
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <Badge variant={statusBadge[stationState.state]} shape="square" weight="strong">
-                    {stateLook[stationState.state].label}
+                    {reportedState?.label ?? stateLook[stationState.state].label}
                   </Badge>
-                  <span className="text-xs text-text-secondary tabular-nums">Since {stationState.since}</span>
+                  <span className="text-xs text-text-secondary tabular-nums">
+                    {reportedState ? `Observed ${reportTime(reportedState.observedAt)}` : `Since ${fixtureState?.since}`}
+                  </span>
                 </div>
-                <p>{stationState.change.note}</p>
+                {fixtureState && <p>{fixtureState.change.note}</p>}
               </>
             )}
-            <AssetFacts key={`${scenario.id}:${station.id}`} scenario={scenario} subjectRef={station.subjectRef} minute={minute} />
+            <AssetFacts key={`${scenario.id}:${station.id}`} subjectRef={station.subjectRef}
+              {...(backend ? { snapshot: backend.snapshot, failed: backend.failed } : { scenario, minute })} />
           </div>
         ),
       }}

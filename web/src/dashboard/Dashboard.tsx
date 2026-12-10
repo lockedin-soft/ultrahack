@@ -28,11 +28,13 @@ const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: strin
  * the most severe first. A side column holds the crisis map, what needs attention, the latest facts (new ones since the viewer
  * last looked are marked) and what was sent to the press.
  */
-export function Dashboard({ crisis, crisisMap, now, clock, onOpen, onOpenMap }: {
+export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportStatus, onOpen, onOpenMap }: {
   crisis: Crisis;
   crisisMap: IncidentMapData;
   now: number;
   clock: ReactNode;
+  reportMinute?: number;
+  reportStatus: 'loading' | 'unavailable' | 'ready';
   onOpen: (id: string) => void;
   onOpenMap: () => void;
 }) {
@@ -43,12 +45,18 @@ export function Dashboard({ crisis, crisisMap, now, clock, onOpen, onOpenMap }: 
   const upcoming = crisis.incidents.length - live.length;
   const assets = [...crisisMap.lines, ...crisisMap.stations];
   const out = assets.filter(({ state }) => state === 'out').length;
-  const isolated = assets.filter(({ state }) => state === 'underControl').length;
+  const assetNote = reportMinute === undefined ? 'Awaiting reports'
+    : reportMinute === Math.floor(now / 60) ? `${out} reported out` : `Reports at ${clockOf(reportMinute * 60)}`;
   const { events, people, actingAs, openConflict } = useReviews();
-  const conflicts = crisis.incidents.flatMap((incident) => conflictsAt(incident.conflicts, now).open.map((conflict) => {
+  const linkedConflicts = crisis.incidents.flatMap((incident) => conflictsAt(incident.conflicts, now).open.map((conflict) => {
     const state = conflictAt(conflict, events, people, now);
     return { conflict, incident, state, reopened: state.resolutions.length > 0 };
-  })).sort((a, b) => Number(b.reopened) - Number(a.reopened));
+  }));
+  const unlinkedConflicts = conflictsAt(crisis.conflicts, now).open.map((conflict) => ({
+    conflict, incident: undefined, state: conflictAt(conflict, events, people, now), reopened: false,
+  }));
+  const conflicts = [...new Map([...linkedConflicts, ...unlinkedConflicts].map((item) => [item.conflict.id, item])).values()]
+    .sort((a, b) => Number(b.reopened) - Number(a.reopened));
   const lead = Boolean(people.get(actingAs)?.lead);
   const waiting = [...crisis.incidents.flatMap((incident) => openActions(incident.actions, now).filter(isOpen).map((action) => ({ action, incident })) ),
     ...openActions(crisis.actions, now).filter(isOpen).map((action) => ({ action, incident: undefined }))]
@@ -64,11 +72,11 @@ export function Dashboard({ crisis, crisisMap, now, clock, onOpen, onOpenMap }: 
 
   const kpis = [
     { label: 'Open incidents', value: String(open.length), note: `${closed.length} solved · ${upcoming} not started`, tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
-    { label: 'Assets out', value: String(out + isolated), note: `${out} live · ${isolated} isolated`, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
+    { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
     { label: 'Customers without power', value: figure('Customers without power'), note: 'DSO figures', tone: 'text-foreground' },
     { label: 'Offshore lost', value: figure('Offshore lost'), note: `imports ${figure('Imports')}`, tone: 'text-foreground' },
     { label: 'Load shedding', value: figure('Load shedding'), note: 'tranches 7 and 8', tone: 'text-foreground' },
-    { label: 'Open conflicts', value: String(conflicts.length), note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : 'text-foreground' },
+    { label: 'Open conflicts', value: reportStatus === 'ready' ? String(conflicts.length) : '—', note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : 'text-foreground' },
     { label: 'Actions still open', value: String(waiting.length), note: 'no progress logged', tone: waiting.length ? 'text-op-degraded-foreground' : 'text-foreground' },
   ];
 
@@ -133,17 +141,17 @@ export function Dashboard({ crisis, crisisMap, now, clock, onOpen, onOpenMap }: 
               <ul className="max-h-[--spacing(90)] divide-y divide-border overflow-y-auto">
                 {conflicts.map(({ conflict, incident, state, reopened }) => (
                   <li key={conflict.id}>
-                    <Pressable onClick={() => openConflict(conflict.id)} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent">
+                    <Pressable onClick={() => openConflict(conflict.id)} disabled={!incident} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent disabled:opacity-100">
                       <span className="flex items-center gap-2 text-2xs text-iq-conflict">
-                        <GitFork aria-hidden="true" className="size-3 shrink-0" /><span className="truncate">Conflict · {incident.title}</span>
-                        {lead && <Badge variant="notification" size="sm" className="ml-auto">Resolve</Badge>}
+                        <GitFork aria-hidden="true" className="size-3 shrink-0" /><span className="truncate">Conflict · {incident?.title ?? 'crisis-wide'}</span>
+                        {lead && !conflict.backend && <Badge variant="notification" size="sm" className="ml-auto">Resolve</Badge>}
                       </span>
                       <span className="text-ui text-foreground">{conflict.subject}: {conflict.property.toLowerCase()}</span>
                       <span className="t text-2xs text-text-tertiary">{conflict.reports[0].value} vs {conflict.reports[1].value}</span>
                       <span className="flex flex-wrap gap-x-2 text-3xs text-muted-foreground">
                         <span className="text-iq-conflict">{reopened ? 'Reopened' : 'Open'}</span>
                         {state.reopenedBy && <span>new report at <span className="t">{state.reopenedBy.at}</span></span>}
-                        {!lead && <span>waiting for a room lead</span>}
+                        {!lead && !conflict.backend && <span>waiting for a room lead</span>}
                       </span>
                     </Pressable>
                   </li>
@@ -170,6 +178,9 @@ export function Dashboard({ crisis, crisisMap, now, clock, onOpen, onOpenMap }: 
                 {fresh > 0 && <Button size="sm" variant="ghost" className="ml-auto" onClick={markSeen}><CheckCheck />Mark seen</Button>}
               </header>
               <ol className="max-h-[--spacing(120)] overflow-y-auto">
+                {!latest.length && <li className="px-3 py-3 text-ui text-muted-foreground">
+                  {reportStatus === 'loading' ? 'Loading reports…' : reportStatus === 'unavailable' ? 'Reports are unavailable.' : 'No reports at this replay time.'}
+                </li>}
                 {latest.map((entry) => {
                   const Icon = SOURCE_ICON[entry.kind];
                   const isFresh = isNew(entry.at);

@@ -39,7 +39,7 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
   const { events, people, roster, now, actingAs, setActingAs } = useReviews();
   const state = conflictAt(conflict, events, people, now);
   const me = people.get(actingAs);
-  const lead = Boolean(me?.lead);
+  const lead = !conflict.backend && Boolean(me?.lead);
   const act = (body: ResolutionBody) => addReviewEvent({ ...body, conflict: conflict.id, at: clockOf(now), by: actingAs });
   const name = (id: string) => people.get(id)?.name ?? id;
 
@@ -55,7 +55,7 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
         </SheetDescription>
       </SheetHeader>
 
-      <section aria-label="You" className="flex flex-wrap items-center gap-2 px-4">
+      {!conflict.backend && <section aria-label="You" className="flex flex-wrap items-center gap-2 px-4">
         <span className="text-2xs text-muted-foreground">Acting as</span>
         <Select value={actingAs} onValueChange={setActingAs}>
           <SelectTrigger size="sm" className="min-w-56" aria-label="Person you act as"><SelectValue /></SelectTrigger>
@@ -66,7 +66,7 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
         {lead
           ? <Badge variant="outline" shape="square" size="tag"><ShieldCheck />Room lead</Badge>
           : <span className="text-2xs text-muted-foreground">Not a room lead</span>}
-      </section>
+      </section>}
 
       {state.resolution
         ? <Resolved conflict={conflict} state={state} lead={lead} name={name} onReopen={(reason) => act({ kind: 'reopen', reason })} />
@@ -154,7 +154,8 @@ function Resolve({ conflict, state, lead, onResolve }: {
         <>
           <div className="grid gap-2 compact:grid-cols-2">{versions}</div>
           <p className="rounded-md border border-dashed px-3 py-2 text-2xs text-muted-foreground">
-            Only room leads resolve conflicts: {roster.filter(({ lead: isLead }) => isLead).map(({ name, cell }) => `${name} (${cell})`).join(', ')}.
+            {conflict.backend ? 'This replay shows the recorded conflict evidence.'
+              : `Only room leads resolve conflicts: ${roster.filter(({ lead: isLead }) => isLead).map(({ name, cell }) => `${name} (${cell})`).join(', ')}.`}
           </p>
         </>
       )}
@@ -172,14 +173,17 @@ function Resolved({ conflict, state, lead, name, onReopen }: {
   return (
     <section aria-labelledby="room-resolved" className="grid gap-2 px-4">
       <div className="grid gap-2 compact:grid-cols-2">
-        {([0, 1] as const).map((index) => <Version key={index} conflict={conflict} index={index} state={state} chosen={index === resolution.version} />)}
+        {([0, 1] as const).map((index) => <Version key={index} conflict={conflict} index={index} state={state}
+          chosen={resolution.version === null ? undefined : index === resolution.version} />)}
       </div>
       <div className="grid gap-1.5 rounded-md border border-op-normal/50 bg-card p-3">
         <h3 id="room-resolved" className="text-ui font-semibold text-foreground">
           Resolved at <span className="t">{resolution.at}</span> by {name(resolution.by)}
         </h3>
         <p className="text-ui text-text-secondary">“{resolution.reason}”</p>
-        <p className="text-3xs text-muted-foreground">It reopens by itself if a later report contradicts {conflict.reports[resolution.version].value}.</p>
+        {resolution.version !== null && <p className="text-3xs text-muted-foreground">
+          It reopens by itself if a later report contradicts {conflict.reports[resolution.version].value}.
+        </p>}
         {lead && (reopening ? (
           <div className="mt-1 grid gap-1.5">
             <Textarea value={reason} onChange={(e) => { setReason(e.target.value); setError(undefined); }} rows={2} aria-label="Why reopen" placeholder="A partner still quotes the old figure" autoFocus />
@@ -199,7 +203,9 @@ function History({ conflict, history, name }: { conflict: IncidentConflict; hist
   const line = (entry: HistoryEntry) => {
     switch (entry.kind) {
       case 'raised': return <>Raised: two sources report different values.</>;
-      case 'resolved': return <><span className="text-foreground">{name(entry.by)}</span> resolved it on <span className="t text-foreground">{conflict.reports[entry.version].value}</span>: {entry.reason}</>;
+      case 'resolved': return <><span className="text-foreground">{name(entry.by)}</span> resolved it{entry.version !== null && (
+        <> on <span className="t text-foreground">{conflict.reports[entry.version].value}</span></>
+      )}: {entry.reason}</>;
       case 'reopened': return <><span className="text-foreground">{name(entry.by)}</span> reopened it: {entry.reason}</>;
       case 'report': return (
         <>

@@ -15,10 +15,10 @@ export function MapOptionPicker({ options, value, onValueChange, label }: {
         <ToggleGroup type="single" variant="selection" size="xs" spacing={1} value={value} aria-label={label}
           onValueChange={(next) => { if (next) onValueChange(next); }}>
           {options.map(({ id, label: short, title }) => (
-            <ToggleGroupItem key={id} value={id} aria-label={`${short}: ${title}`}>{short}</ToggleGroupItem>
+            <ToggleGroupItem key={id} value={id} aria-label={short === title ? title : `${short}: ${title}`}>{short}</ToggleGroupItem>
           ))}
         </ToggleGroup>
-        <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">{current?.title}</span>
+        {current && current.title !== current.label && <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">{current.title}</span>}
       </div>
     </section>
   );

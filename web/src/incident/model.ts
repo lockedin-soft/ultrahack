@@ -60,6 +60,8 @@ export type IncidentConflict = {
   property: string;
   /** The two versions that disagree. The conflict is raised when both are known. */
   reports: readonly [ConflictReport, ConflictReport];
+  openedAt?: Clock;
+  backend?: true;
   later?: readonly LaterReport[];
   impact?: string;
   suggestion?: string;
@@ -188,7 +190,8 @@ export const openActions = (actions: readonly IncidentAction[], now: number) =>
   actions.filter(({ at, closedAt }) => known(at, now) && !(closedAt && known(closedAt, now)));
 
 export function conflictsAt(conflicts: readonly IncidentConflict[], now: number) {
-  const raised = conflicts.filter(({ reports }) => reports.every(({ at }) => known(at, now)));
+  const raised = conflicts.filter(({ openedAt, reports }) => openedAt
+    ? known(openedAt, now) : reports.every(({ at }) => known(at, now)));
   return {
     open: raised.filter(({ resolvedAt }) => !(resolvedAt && known(resolvedAt, now))),
     settled: raised.filter(({ resolvedAt }) => resolvedAt && known(resolvedAt, now)),

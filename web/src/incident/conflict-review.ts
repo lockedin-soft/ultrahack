@@ -22,12 +22,12 @@ export type ResolutionDraft = DistributiveOmit<ResolutionEvent, 'id'>;
 /** What an event says, without who, when and where. */
 export type ResolutionBody = DistributiveOmit<ResolutionEvent, keyof Base>;
 
-export type Resolution = { at: Clock; by: string; version: 0 | 1; reason: string };
+export type Resolution = { at: Clock; by: string; version: 0 | 1 | null; reason: string };
 
 /** One line of a conflict's history. */
 export type HistoryEntry =
   | { kind: 'raised'; at: Clock }
-  | { kind: 'resolved'; at: Clock; by: string; version: 0 | 1; reason: string; source?: EventSource }
+  | ({ kind: 'resolved'; source?: EventSource } & Resolution)
   | { kind: 'reopened'; at: Clock; by: string; reason: string; source?: EventSource }
   | { kind: 'report'; at: Clock; report: LaterReport; effect: 'reopened' | 'agrees' | 'while-open' };
 
@@ -43,10 +43,18 @@ export type ConflictState = {
   later: LaterReport[][];
 };
 
-const raisedAt = (conflict: IncidentConflict) => conflict.reports.map(({ at }) => at).sort().at(-1)!;
+const raisedAt = (conflict: IncidentConflict) => conflict.openedAt ?? conflict.reports.map(({ at }) => at).sort().at(-1)!;
 
 /** The conflict as known at `now`. Events by anyone who is not a room lead are ignored. */
 export function conflictAt(conflict: IncidentConflict, events: readonly ResolutionEvent[], people: ReadonlyMap<string, Reviewer>, now: number): ConflictState {
+  if (conflict.backend) {
+    const history: HistoryEntry[] = [{ kind: 'raised', at: raisedAt(conflict) }];
+    const resolution: Resolution | undefined = conflict.resolvedAt && known(conflict.resolvedAt, now)
+      ? { at: conflict.resolvedAt, by: conflict.resolvedBy ?? 'Operator', version: null, reason: conflict.resolution ?? '' }
+      : undefined;
+    if (resolution) history.push({ kind: 'resolved', ...resolution });
+    return { status: resolution ? 'resolved' : 'open', resolution, resolutions: resolution ? [resolution] : [], history, later: [[], []] };
+  }
   type Step = { at: Clock; event?: ResolutionEvent; report?: LaterReport };
   const steps: Step[] = [
     ...events.filter((event) => event.conflict === conflict.id && known(event.at, now) && people.get(event.by)?.lead).map((event): Step => ({ at: event.at, event })),
@@ -88,12 +96,13 @@ export function applyResolutions(crisis: Crisis, events: readonly ResolutionEven
     incidents: crisis.incidents.map((incident) => ({
       ...incident,
       conflicts: incident.conflicts.map((conflict) => {
+        if (conflict.backend) return conflict;
         const { resolution } = conflictAt(conflict, events, people, now);
         return {
           ...conflict,
           resolvedAt: resolution?.at,
           resolvedBy: resolution && people.get(resolution.by)?.name,
-          resolution: resolution && `${conflict.reports[resolution.version].value}. ${resolution.reason}`,
+          resolution: resolution && `${resolution.version === null ? '' : `${conflict.reports[resolution.version].value}. `}${resolution.reason}`,
         };
       }),
     })),
