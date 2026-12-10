@@ -34,12 +34,24 @@ function Report({ report, summarizes }: { report: FactReport; summarizes: boolea
         <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
           <h4 className="text-sm font-medium wrap-anywhere">{report.source}</h4>
           <time className="t text-ui text-muted-foreground">{report.at}</time>
-          <div className="col-span-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui text-text-secondary">
-            <span>{sourceLabels[report.kind]}</span>
-            {report.reporter && <span className="wrap-anywhere">Reported by {report.reporter}</span>}
-            {summarizes && <Badge variant="outline" shape="square" size="tag">Basis for summary</Badge>}
-            {report.hidden && <Badge variant="unknown" shape="square" size="tag">Hidden workbook row</Badge>}
-          </div>
+          <dl className="col-span-2 flex flex-wrap gap-x-4 gap-y-1 text-ui text-text-secondary">
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="inline text-muted-foreground">Source:</dt>{' '}
+              <dd className="inline">{sourceLabels[report.kind]}</dd>
+            </div>
+            {report.reporter && (
+              <div className="min-w-0 wrap-anywhere">
+                <dt className="inline text-muted-foreground">Reported by:</dt>{' '}
+                <dd className="inline">{report.reporter}</dd>
+              </div>
+            )}
+          </dl>
+          {(summarizes || report.hidden) && (
+            <div className="col-span-2 flex flex-wrap gap-1">
+              {summarizes && <Badge variant="outline" shape="square" size="tag">Basis for summary</Badge>}
+              {report.hidden && <Badge variant="unknown" shape="square" size="tag">Hidden workbook row</Badge>}
+            </div>
+          )}
         </header>
         <p className="text-sm wrap-anywhere whitespace-pre-wrap">{report.message}</p>
       </article>
@@ -140,7 +152,7 @@ export function ActivityFacts({ time, onOpen }: { time: string; onOpen: () => vo
           </div>
           {selected.reports.length ? <>
             <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="activity-report-source" className="text-ui text-text-secondary">Source</label>
+              <label htmlFor="activity-report-source" className="text-ui text-text-secondary">Source type</label>
               <Select value={activeSource} onValueChange={setSource}>
                 <SelectTrigger id="activity-report-source" size="sm"><SelectValue /></SelectTrigger>
                 <SelectContent position="popper" className="font-display-scope">
