@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,8 +20,8 @@ def _migrate() -> None:
     command.upgrade(config, "head")
 
 
-@pytest.fixture
-def client(monkeypatch):
+@contextmanager
+def _isolated_client(monkeypatch):
     database_url = make_url(os.environ.get("DATABASE_URL", main.DATABASE_URL))
     if database_url.get_backend_name() != "postgresql":
         pytest.fail("Set DATABASE_URL to a PostgreSQL database where tests can create schemas")
@@ -31,16 +32,35 @@ def client(monkeypatch):
     options = database_url.query.get("options", "")
     isolated_url = database_url.update_query_dict({"options": f"{options} -csearch_path={schema}".strip()})
     test_url = isolated_url.render_as_string(hide_password=False)
-    monkeypatch.setenv("DATABASE_URL", test_url)
-    monkeypatch.setattr(main, "DATABASE_URL", test_url)
-    monkeypatch.setattr(main, "_engine", None)
     try:
-        _migrate()
-        with TestClient(main.app) as test_client:
-            yield test_client
+        with monkeypatch.context() as scoped:
+            scoped.setenv("DATABASE_URL", test_url)
+            scoped.setattr(main, "DATABASE_URL", test_url)
+            scoped.setattr(main, "_engine", None)
+            try:
+                _migrate()
+                with TestClient(main.app) as test_client:
+                    yield test_client
+            finally:
+                if main._engine is not None:
+                    main._engine.dispose()
     finally:
-        if main._engine is not None:
-            main._engine.dispose()
-        with admin.begin() as conn:
-            conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-        admin.dispose()
+        try:
+            with admin.begin() as conn:
+                conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        finally:
+            admin.dispose()
+
+
+@pytest.fixture
+def fresh_client(monkeypatch):
+    def create():
+        return _isolated_client(monkeypatch)
+
+    return create
+
+
+@pytest.fixture
+def client(fresh_client):
+    with fresh_client() as test_client:
+        yield test_client

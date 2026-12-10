@@ -3,11 +3,14 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 import yaml
 
+from backend import grid_dataset
 from backend.app import claims
+from backend.import_dataset import SCENARIOS
 
 ROOT = Path(__file__).resolve().parents[1]
 ONTOLOGY = ROOT / "data" / "ontology"
@@ -275,3 +278,44 @@ def test_conflict_gate_rejects_nonboolean_condition(client, invalid):
     result = client.post("/api/configurations", json={"yaml": yaml.safe_dump(config)})
     assert result.status_code == 422, result.text
     assert "requires_no_open_conflict" in result.json()["detail"]
+
+
+@pytest.fixture
+def pinned_reference_root(tmp_path, monkeypatch):
+    for relative in (
+        "grid/stations.csv", "grid/circuits.csv",
+        *(f"{folder}/roster_crisis_contacts.csv" for folder in SCENARIOS.values()),
+    ):
+        destination = tmp_path / relative
+        destination.parent.mkdir(exist_ok=True)
+        copyfile(DATASET / relative, destination)
+    monkeypatch.setattr(grid_dataset, "_DEFAULT_DATASET", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["grid_dataset"])
+    return tmp_path
+
+
+def test_archived_roster_cannot_enter_the_supplied_world(client, pinned_reference_root, capsys):
+    archived = pinned_reference_root / "SYN-2026-S0_archived" / "roster_crisis_contacts.csv"
+    archived.parent.mkdir()
+    archived.write_text(
+        "name,role,crisis_cell,organisation,email,phone,label\n"
+        "Archived Contact,Operator,Previous exercise,Elia,archived@example.test,,fictional\n",
+    )
+    grid_dataset.main()
+    bundle = json.loads(capsys.readouterr().out)
+    assert bundle["loaded"] == 4339
+    result = _post(client, FIRE, "available", reference="Archived Contact", prop="contact_availability")
+    assert result["claim"]["resolution"] == "unmatched" and result["fact_key"] is None
+
+
+@pytest.mark.parametrize("relative", [
+    "grid/stations.csv", "SYN-2027-S2_Substation_fire_380kV/roster_crisis_contacts.csv",
+])
+def test_reference_digests_are_checked_before_registration(client, pinned_reference_root, capsys, relative):
+    file = pinned_reference_root / relative
+    file.write_bytes(file.read_bytes() + b"\n")
+    with pytest.raises(SystemExit) as exc:
+        grid_dataset.main()
+    assert exc.value.code != 0
+    assert f"reference digest mismatch: {relative}" in capsys.readouterr().err
+    assert client.get(f"/api/configurations/{VERSION}").status_code == 404

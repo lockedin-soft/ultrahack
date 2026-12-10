@@ -1,0 +1,26 @@
+{
+  "corpus_revision": "5f3a067cd4233507314f5909f539fea288f8a11b",
+  "corpus_tree": "653f0d129cd8ad86abb5ed47318ce78cf080a211",
+  "files": [
+    {
+      "path": "SYN-2027-S1_Winter_storm_icing/roster_crisis_contacts.csv",
+      "sha256": "1a998ac1c861551565d8472aae7b25532cd0a0bbd725c9f0cb972a1e548e6425"
+    },
+    {
+      "path": "SYN-2027-S2_Substation_fire_380kV/roster_crisis_contacts.csv",
+      "sha256": "225b0087db50748e05cf7517f8655a9725321ba60a001d7c1982b047b76b796d"
+    },
+    {
+      "path": "SYN-2027-S3_Cyber_and_sabotage/roster_crisis_contacts.csv",
+      "sha256": "c69c680b1798d3e0c96ed1465f9e9cf7546b5149284697d1218ed2ac3b4f31b9"
+    },
+    {
+      "path": "grid/circuits.csv",
+      "sha256": "891633683ef6da29626ae89d95afcb783a8134c39990b4c7cc2b8367594ff5c6"
+    },
+    {
+      "path": "grid/stations.csv",
+      "sha256": "7a446c6c6e1b855dbfd98433f83b6da9898a642f34f19976a19798f5a6a2994b"
+    }
+  ]
+}

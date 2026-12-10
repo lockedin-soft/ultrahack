@@ -18,7 +18,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationInfo
 from sqlalchemy import Connection, Engine, text
 
 from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
-from .claims import _config, dumps, iso, submit_claim, utc_now
+from .claims import _config, _retract_claims, dumps, iso, submit_claim, utc_now
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
 from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS,
@@ -130,6 +130,7 @@ class InputRecord:
     channel: str
     record: Record
     dataset: str
+    sha256: str
 
     @property
     def body(self) -> str:
@@ -306,7 +307,7 @@ def _inputs(conn: Connection, run_id: UUID, record_id: str, context_ids: list[st
     """), {"run": str(run_id), "ids": ids}).mappings()
     records = {r["id"]: InputRecord(r["id"], r["path"], r["scenario_id"], r["channel"], Record(
         r["locator"], r["conversation"], r["body"], r["source_time"], r["source_time_text"], r["metadata"]
-    ), r["dataset_id"]) for r in rows}
+    ), r["dataset_id"], r["sha256"]) for r in rows}
     if record_id not in records:
         raise HTTPException(404, "source record not registered for this run")
     current = records[record_id]
@@ -329,6 +330,22 @@ def _extractable(record: InputRecord) -> bool:
 
 def _tool_run(run) -> bool:
     return run["extractor_version"].partition("/")[2].startswith(f"{PROFILE}:")
+
+
+def _registered_history(conn: Connection, run_id: str, record: InputRecord, context: list[InputRecord]):
+    if not context:
+        return []
+    # A caller selects which records the extractor sees and cites. Topic changes
+    # are checked against the registered conversation, including omitted records.
+    return conn.execute(text("""
+        SELECT r.id, r.source_time, r.body
+        FROM import_records r JOIN import_run_sources s ON s.path = r.path AND s.record_ids ? r.id
+        WHERE s.run_id = :run AND r.scenario_id = :scenario AND r.channel = :channel
+          AND r.conversation = :conversation AND r.source_time >= :earliest AND r.source_time < :current
+        ORDER BY r.source_time, r.id
+    """), {"run": run_id, "scenario": record.scenario, "channel": record.channel,
+           "conversation": record.record.conversation, "earliest": min(available(item) for item in context),
+           "current": available(record)}).mappings().all()
 
 
 def _request(conn: Connection, run, record: InputRecord, context: list[InputRecord]):
@@ -399,25 +416,49 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                                occurrence_refs=occurrence_refs, line_ids=line_ids,
                                spans=tuple(key for key, clause in clauses.items() if not clause.preparation),
                                preparations=tuple(key for key, clause in clauses.items() if clause.preparation))
-    key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(attribution))
-    return config, refs, prompt, key, tool, pending, proposals
+    history = _registered_history(conn, run["id"], record, context)
+    history_ids = [item["id"] for item in history]
+    history_refs = refs.prompt_refs([item["body"] for item in history])
+
+    key = _digest(run["projection_id"], run["extractor_version"], dumps(prompt), dumps(tool),
+                  dumps(attribution), dumps(history_ids), dumps(history_refs))
+    return config, refs, prompt, history, key, tool, pending, proposals
 
 
 def _prior_extraction(conn: Connection, key: str):
     return conn.execute(text("""
-        SELECT status, error FROM import_extractions WHERE interpretation_key = :key
-        AND status IN ('accepted', 'rejected_candidates')
+        SELECT e.id, e.status, e.error, e.tool_arguments, e.response_output,
+               (SELECT count(*) FROM import_candidates c WHERE c.extraction_id = e.id) AS candidate_count
+        FROM import_extractions e WHERE e.interpretation_key = :key
+        AND e.status IN ('accepted', 'rejected_candidates')
     """), {"key": key}).mappings().one_or_none()
+
+
+def _outcome(receipt) -> dict:
+    return {field: receipt[field] for field in ("status", "error", "candidate_count")}
+
+
+def _latest_key(conn: Connection, projection: str, record_id: str) -> str | None:
+    return conn.execute(text("""
+        SELECT e.interpretation_key
+        FROM import_extractions e JOIN import_runs r ON r.id = e.run_id
+        WHERE r.projection_id = :projection AND e.record_id = :record
+          AND e.status IN ('accepted', 'rejected_candidates', 'reused')
+        ORDER BY e.imported_at DESC, e.id DESC LIMIT 1
+    """), {"projection": projection, "record": record_id}).scalar_one_or_none()
 
 
 def prepare_extraction(engine: Engine, run_id: UUID, record_id: str, context_ids: list[str]) -> dict:
     with engine.connect() as conn:
         run = _client_run(conn, run_id)
         record, context = _inputs(conn, run_id, record_id, context_ids)
-        _, _, prompt, key, tool, _, _ = _request(conn, run, record, context)
+        _, _, prompt, _, key, tool, _, _ = _request(conn, run, record, context)
         prior = _prior_extraction(conn, key)
-    if prior:
-        return dict(prior)
+        if prior:
+            outcome = _outcome(prior)
+            if _latest_key(conn, run["projection_id"], record.id) != key:
+                outcome.update(reconcile=True, interpretation_key=key)
+            return outcome
     return {"status": "pending", "messages": prompt, "interpretation_key": key, **(
         {"tool": tool} if tool is not None else {}
     )}
@@ -504,29 +545,35 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
         # Serialize interpretations of the same immutable record (including
         # independent CLI runs), not jobs or calls to the model.
         conn.execute(text("SELECT id FROM import_records WHERE id = :id FOR NO KEY UPDATE"), {"id": record.id})
-        config, refs, _, key, tool, pending, proposals = _request(conn, run, record, context)
+        config, refs, _, history, key, tool, pending, proposals = _request(conn, run, record, context)
         rows = conn.execute(text("""
-            SELECT status, error FROM import_extractions
-            WHERE run_id = :run AND record_id = :record AND interpretation_key = :key
+            SELECT e.status, e.error,
+                   (SELECT count(*) FROM import_candidates c WHERE c.extraction_id = e.id) AS candidate_count
+            FROM import_extractions e
+            WHERE e.run_id = :run AND e.record_id = :record AND e.interpretation_key = :key
         """), {"run": run["id"], "record": record.id, "key": body.interpretation_key}).mappings().one_or_none()
         if rows is not None:
-            return dict(_prior_extraction(conn, body.interpretation_key)) if rows["status"] == "reused" else dict(rows)
+            return _outcome(_prior_extraction(conn, body.interpretation_key)) if rows["status"] == "reused" else dict(rows)
+        prior = _prior_extraction(conn, key)
         cost = body.charged_usd
         error = body.error
+        cached_submission = prior is not None and body.output is None and cost == body.max_charge_usd == 0
         if cost is not None and cost > body.max_charge_usd:
             error = "reported provider charge exceeded the preflight bound"
         elif key != body.interpretation_key:
             error = "interpretation inputs changed after preparation"
-        elif error is None and (cost is None or body.output is None):
+        elif error is None and (cost is None or body.output is None and not cached_submission):
             raise HTTPException(422, "extraction success requires output and a reported charge")
-        prior = _prior_extraction(conn, key)
         attempt = str(uuid4())
         status = "failed" if error is not None else "reused" if prior else "accepted"
         output = body.output
         candidates = None
         native_tool = tool is not None
         document_contract = False
-        if status == "accepted":
+        reconcile = status == "reused" and _latest_key(conn, run["projection_id"], record.id) != key
+        if reconcile:
+            output = json.loads(prior["tool_arguments"]) if native_tool else json.loads(prior["response_output"])
+        if status == "accepted" or reconcile:
             try:
                 fence = None if native_tool else _JSON_FENCE.fullmatch(output)
                 candidates = json.loads(fence[1] if fence else output, parse_constant=_reject_constant,
@@ -540,30 +587,39 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
                     raise ValueError("tool arguments require a candidates envelope")
                 if not isinstance(candidates, list):
                     raise ValueError("extraction must return a JSON array")
-            except (ValueError, RecursionError) as exc:
+            except (TypeError, ValueError, RecursionError) as exc:
                 status, error = "failed", f"invalid extraction output: {exc}"
+        reconcile = reconcile and status == "reused"
         if status == "reused":
             error = prior["error"]
         conn.execute(text("""
             INSERT INTO import_extractions (id, run_id, record_id, interpretation_key, status, context_ids,
-                                            error, invalid_output, max_charge_usd, charged_usd, imported_at, tool_arguments)
-            VALUES (:id, :run, :record, :key, :status, CAST(:context AS jsonb), :error, :output, :bound, :cost, now(), :args)
+                                            error, invalid_output, max_charge_usd, charged_usd, imported_at,
+                                            tool_arguments, response_output)
+            VALUES (:id, :run, :record, :key, :status, CAST(:context AS jsonb),
+                    :error, :output, :bound, :cost, clock_timestamp(), :args, :response)
         """), {"id": attempt, "run": run["id"], "record": record.id, "key": body.interpretation_key, "status": status,
                "context": dumps(body.context_ids), "bound": body.max_charge_usd, "cost": cost, "error": error,
                "args": json.dumps(output) if native_tool and output is not None else None,
+               "response": json.dumps(output) if not native_tool and output is not None else None,
                "output": dumps(output) if status == "failed" and output is not None else None})
-        if status == "accepted":
+        rejected = candidate_count = 0
+        if status == "accepted" or reconcile:
             # Serialize matching and appending history across concurrent client runs.
             # Only supplement a parsed empty result; failed or rejected model output keeps its diagnostics.
             fallback = pending_resource_evidence(record) if not candidates and not native_tool else []
             conn.execute(text("SELECT projection_id FROM import_projections WHERE projection_id = :id FOR NO KEY UPDATE"),
                          {"id": run["projection_id"]})
-            rejected = _submit_candidates(engine, conn, attempt, candidates or fallback, record, context, config, refs,
-                                          run["projection_id"], document_contract=document_contract and not fallback,
-                                          fallback_rule=PENDING_RESOURCES_POLICY if fallback else None,
-                                          native_tool=native_tool, pending=pending, proposals=proposals)
+            rejected, candidate_count = _submit_candidates(
+                engine, conn, attempt, candidates or fallback, record, context, history, config, refs,
+                run["projection_id"], complete=not reconcile or prior["status"] == "accepted",
+                document_contract=document_contract and not fallback,
+                fallback_rule=PENDING_RESOURCES_POLICY if fallback else None,
+                native_tool=native_tool, pending=pending, proposals=proposals,
+            )
             if rejected:
-                status, error = "rejected_candidates", f"{rejected} candidate(s) rejected"
+                status = "rejected_candidates" if status == "accepted" else status
+                error = f"{rejected} candidate(s) rejected"
                 conn.execute(text("UPDATE import_extractions SET status = :status, error = :error WHERE id = :id"),
                              {"id": attempt, "status": status, "error": error})
         conn.execute(text("""
@@ -571,14 +627,32 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
             WHERE id = :id
         """), {"id": run["id"], "spent": cost if cost is not None else 0,
                "unconfirmed": body.max_charge_usd if cost is None else 0})
-    return {"status": prior["status"] if status == "reused" else status, "error": error}
+    if status == "reused":
+        return ({"status": "rejected_candidates", "error": error, "candidate_count": candidate_count}
+                if rejected else _outcome(prior))
+    return {"status": status, "error": error, "candidate_count": candidate_count}
 
 
-def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection, *,
-                       document_contract: bool, fallback_rule: str | None, native_tool: bool,
-                       pending: bool, proposals: tuple[int, ...]) -> int:
-    rejected = 0
+def _submit_candidates(engine, conn, attempt, candidates, record, context, history, config, refs,
+                       projection, *, complete: bool, document_contract: bool, fallback_rule: str | None,
+                       native_tool: bool, pending: bool, proposals: tuple[int, ...]) -> tuple[int, int]:
+    rejected = count = 0
     projected = {}
+    at = utc_now()
+    previous = conn.execute(text("""
+        SELECT DISTINCT c.id, c.source_id, c.corrects_claim_id, c.provenance_json, c.recorded_at, c.retracted_at,
+                        c.property_name, c.resolved_subject_id, c.value_json, c.observed_at
+        FROM import_extractions e JOIN import_candidates x ON x.extraction_id = e.id
+        JOIN claims c ON c.id = x.claim_id
+        WHERE e.record_id = :record AND c.projection_id = :projection AND NOT c.retracted_by_replay
+        ORDER BY c.recorded_at DESC, c.id DESC
+    """), {"record": record.id, "projection": projection}).mappings().all()
+    # Keep the oldest claim if an earlier interpretation already duplicated it.
+    reusable = {(row["source_id"], row["corrects_claim_id"], row["provenance_json"]): row["id"]
+                for row in previous if row["retracted_at"] is None}
+    retracted = {(row["property_name"], row["resolved_subject_id"], row["value_json"], iso(row["observed_at"])):
+                 row["id"] for row in previous if row["retracted_at"] is not None}
+    sources = {item.id: item for item in (record, *context)}
     preparations = tuple(key for key, span in pdf_spans(record).items() if span.preparation) if (
         native_tool and document_contract
     ) else ()
@@ -597,6 +671,7 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
                 yield candidate, candidate, candidate, "explicit-pdf-preparation-v1"
 
     for ordinal, (candidate, shaped, part, rule) in enumerate(proposals_with_provenance()):
+        count += 1
         reason = result = claim_id = None
         encoded = dumps(candidate)
         try:
@@ -611,17 +686,24 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
                 validate_document_candidate(part)
                 if (part["kind"], part["modality"], part["name"]) != ("communication", "planned", "proposed_communication"):
                     raise ValueError("draft wording requires planned communication evidence")
-            result = interpret(part, record, context, config, refs)
+            result = interpret(part, record, context, history, config, refs)
             if rule:
                 result["extraction_rule"] = rule
+            for citation in (result["citation"], *result["context"]):
+                source = sources[citation["record_id"]]
+                citation.update(path=source.path, sha256=source.sha256)
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
             if preparations and result["modality"] == "planned":
                 retained_preparations.add(result["citation"].get("span"))
             if result["projectable"]:
-                identity = dumps((result["name"], result["resolved_subject_id"], result["value"], result["event_at"]))
-                if identity not in projected:
-                    projected[identity] = _project(engine, conn, config, projection, record, result)
-                claim_id = projected[identity]
+                identity = (result["name"], result["resolved_subject_id"], dumps(result["value"]), result["event_at"])
+                if identity in retracted:
+                    claim_id = retracted[identity]
+                    result.update(projectable=False, projection_reason="explicitly_retracted")
+                else:
+                    if identity not in projected:
+                        projected[identity] = _project(engine, conn, config, projection, record, result, reusable, at)
+                    claim_id = projected[identity]
         except (ValueError, HTTPException, RecursionError) as exc:
             rejected += 1
             result = None
@@ -631,11 +713,17 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
             VALUES (:id, :ordinal, :candidate, CAST(:result AS jsonb), :reason, :claim)
         """), {"id": attempt, "ordinal": ordinal, "candidate": encoded, "reason": reason, "claim": claim_id,
                "result": dumps(result) if result is not None else None})
-    return rejected
+    # A partial response does not establish that omitted contributions are unsupported.
+    if complete and not rejected:
+        active = {row["id"] for row in previous if row["retracted_at"] is None}
+        unsupported = sorted(active - set(projected.values()))
+        if unsupported:
+            _retract_claims(conn, unsupported, "source_reinterpreted", at, by_replay=True)
+    return rejected, count
 
 
 def _project(engine: Engine, conn: Connection, config: dict, projection: str, record: InputRecord,
-             result: dict) -> str | None:
+             result: dict, reusable: dict, at: datetime) -> str | None:
     attribution = result["attribution"]
     source_id = attribution["candidate_ids"][0].removeprefix("contact:") if attribution["status"] == "resolved" else None
     correction = None
@@ -646,16 +734,20 @@ def _project(engine: Engine, conn: Connection, config: dict, projection: str, re
             SELECT DISTINCT c.id FROM import_extractions e JOIN import_candidates x ON x.extraction_id = e.id
             JOIN claims c ON c.id = x.claim_id WHERE e.record_id = :target AND c.source_id = :author
             AND c.projection_id = :projection AND c.property_name = :name AND c.resolved_subject_id = :subject
+            AND c.retracted_at IS NULL
         """), {"target": target, "author": source_id, "projection": projection, "name": result["name"],
                  "subject": result["resolved_subject_id"]}).scalars().all()
         if len(targets) != 1:
             result["correction_status"] = "unresolved"
             return None
         correction = targets[0]
+    source_id = source_id or f"unresolved-import:{record.id}"
+    if existing := reusable.get((source_id, correction, dumps(result))):
+        return existing
     saved = submit_claim(engine, {"scenario_id": record.scenario, "config_version": config["version"],
                                   "projection_id": projection, "subject_ref": result["resolved_subject_id"],
                                   "property": result["name"], "value": result["value"], "observed_at": result["event_at"],
-                                  "recorded_at": iso(utc_now()), "source_id": source_id or f"unresolved-import:{record.id}",
+                                  "recorded_at": iso(at), "source_id": source_id,
                                   "provenance": result, "corrects_claim_id": correction},
                          connection=conn, source_available_at=available(record), config=config)
     return saved["claim"]["id"]

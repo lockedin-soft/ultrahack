@@ -352,6 +352,7 @@ def _claim_response(row: Any, known_at: datetime | None = None) -> dict[str, Any
         "corrects_claim_id": row["corrects_claim_id"],
         "observed_at": iso(row["observed_at"]),
         "known_at": iso(row["recorded_at"]),
+        "source_available_at": iso(row["source_available_at"]),
         "retracted_at": iso(retracted_at),
         "provenance": loads(row["provenance_json"], {}),
     }
@@ -536,6 +537,7 @@ def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, ve
         "property": current["property_name"],
         "observed_at": iso(current["observed_at"]),
         "known_at": iso(current["recorded_at"]),
+        "source_available_at": iso(current["source_available_at"]),
         "configuration_version": version,
         "label": current["fact_label"],
         "claim_id": current["id"],
@@ -673,17 +675,21 @@ def get_claim(engine: Engine, claim_id: str) -> dict[str, Any]:
     return _claim_response(row)
 
 
+def _retract_claims(conn: Connection, ids: list[str], reason: str | None, at: datetime, *, by_replay: bool = False):
+    return conn.execute(
+        text("""
+            UPDATE claims SET retracted_at = :at, retraction_reason = :reason, retracted_by_replay = :by_replay
+            WHERE id = ANY(:ids) AND retracted_at IS NULL
+            RETURNING *
+        """),
+        {"at": at, "reason": reason, "ids": ids, "by_replay": by_replay},
+    ).mappings()
+
+
 def retract_claim(engine: Engine, claim_id: str, reason: str | None) -> dict[str, Any]:
     at = utc_now()
     with engine.begin() as conn:
-        updated = conn.execute(
-            text("""
-                UPDATE claims SET retracted_at = :at, retraction_reason = :reason
-                WHERE id = :id AND retracted_at IS NULL
-                RETURNING *
-            """),
-            {"at": at, "reason": reason, "id": claim_id},
-        ).mappings().one_or_none()
+        updated = _retract_claims(conn, [claim_id], reason, at).one_or_none()
         if updated is None:
             row = conn.execute(text("SELECT * FROM claims WHERE id = :id"), {"id": claim_id}).mappings().one_or_none()
             if row is None:

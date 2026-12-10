@@ -1,5 +1,9 @@
 # Agent guide
 
+## Original dataset
+
+Treat `data/1_dataset_for_teams/` and all its contents as read-only. Do not create, edit, overwrite, move, rename, or delete anything in this directory. This applies to agents and to any scripts, tests, imports, or other tools they run. Keep generated data, reports, caches, and modified copies outside the original dataset directory.
+
 ## Design system
 
 Read this before you build or change UI in `web/`.
