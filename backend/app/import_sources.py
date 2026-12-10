@@ -34,10 +34,15 @@ _PHOTO = re.compile(r"^\[photo: (?P<name>[^\r\n\]]+)\]\r?$", re.MULTILINE)
 _ATTACHMENT_REFERENCES = ("Notification form attached.", "IOCs attached (hashes, IPs, domains).")
 _EVENT_DAY = r"(?:yesterday|today|tomorrow|\d{4}-\d{2}-\d{2})\b"
 _LEADING_EVENT_DAY = re.compile(rf"^\s*(?:on\s+)?(?P<day>{_EVENT_DAY})", re.IGNORECASE)
-_CLAUSE_BREAK = re.compile(r"\s*,\s*(?:and|or|but|yet|whereas)\s+|\s+(?:but|yet|whereas)\s+", re.IGNORECASE)
+_COMPLETED_VERB = r"\b(?:notified|informed|called|reported|confirmed|started|completed|restored|reopened|closed|arrived)\b"
+_CLAUSE_BREAK = re.compile(
+    rf"(?:\s*,\s*|\s+)(?:and|but|yet|whereas)\s++(?!(?:then\s+)?{_COMPLETED_VERB})",
+    re.IGNORECASE,
+)
+_CONDITIONAL_LEAD = re.compile(r"^\s*if\b", re.IGNORECASE)
 _COMPLETED_EVENT_CLOCK = re.compile(
-    r"\b(?:notified|informed|called|reported|confirmed|started|completed|restored|reopened|closed|arrived)"
-    rf"\s+(?:(?:on\s+)?(?P<before>{_EVENT_DAY})\s+)?(?:at\s+)?"
+    _COMPLETED_VERB
+    + rf"\s+(?:(?:on\s+)?(?P<before>{_EVENT_DAY})\s+)?(?:at\s+)?"
     rf"(?P<clock>(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?![\d:])"
     rf"(?:\s+(?:on\s+)?(?P<after>{_EVENT_DAY}))?",
     re.IGNORECASE,
@@ -127,10 +132,11 @@ def _reported_day(text: str | None, authored_day: date) -> date | None:
 def _later_completed_clock(body: str, authored_at: datetime) -> str | None:
     authored_day = authored_at.astimezone(_BRUSSELS).date()
     for sentence in re.split(r"(?<=[.!?;])\s+|\n+", body):
-        if sentence.rstrip().endswith("?"):
+        if sentence.rstrip().endswith("?") or _CONDITIONAL_LEAD.match(sentence):
             continue
         # A leading day qualifies the sentence; a day next to an event
         # qualifies that event. A modal in a separate clause does neither.
+        # A coordinated bare predicate can still share the first predicate's modal.
         leading = _LEADING_EVENT_DAY.match(sentence)
         default_day = leading["day"] if leading else None
         for clause in _CLAUSE_BREAK.split(sentence):
