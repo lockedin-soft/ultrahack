@@ -63,7 +63,7 @@ export function IncidentMap({ data, compact = false, legend = true, selected, on
   const info = selectedLine ?? selectedStation;
 
   // Labels go on in order of severity. A label that would overlap one already placed is left off; its marker stays.
-  const PRIORITY = { out: 0, atRisk: 1, underControl: 2, restored: 3, planned: 4, endpoint: 5 } as const;
+  const PRIORITY = { out: 0, atRisk: 1, underControl: 2, restored: 3, planned: 4, normal: 5, endpoint: 6 } as const;
   const toPx = ([px, py]: Point) => [(px - box.x) / box.width * frameWidth, (py - box.y) / box.height * frameWidth / aspect];
   // Every marker is an obstacle, so a label never runs through another station.
   const placed = data.stations.filter(({ point }) => inside(point)).map(({ id, point }) => {

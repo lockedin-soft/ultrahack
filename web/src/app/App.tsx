@@ -15,16 +15,25 @@ import { seconds } from '@/incident/model';
 import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap';
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
-import { clock, minutes, type GridData } from '@/map/grid-adapter';
+import { clock, incidentAssetIds, minutes, type GridData } from '@/map/grid-adapter';
+import { gridSubjects, reportedAssets } from '@/map/reported-assets';
+import { useWinterStormFacts } from '@/map/use-winter-storm-facts';
+import { readReplayHistory, type FactDetail } from '@/map/winter-storm-facts';
 import { ActivityReplay } from './activity-placeholder';
 import { Wordmark } from './icons';
 import { PLACEHOLDER as P } from './placeholder-data';
+import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
 import { WINTER_STORM as CRISIS } from './winter-storm/crisis';
 import { PEOPLE, personId, REVIEWERS, SEED_EVENTS } from './winter-storm/reviews';
 
 declare const __BELGIUM_MAP_DATA__: GridData;
 const CRISIS_START = seconds(CRISIS.start);
 const CRISIS_END = seconds(CRISIS.end);
+const grid = __BELGIUM_MAP_DATA__;
+const subjects = gridSubjects(grid);
+const winterStorm = scenarios.find(({ id }) => id === CRISIS.scenarioId);
+if (!winterStorm) throw new Error('Winter storm map metadata is missing');
+const incidentMembers = new Map(CRISIS.incidents.map(({ id, mapAssets }) => [id, incidentAssetIds(winterStorm, mapAssets)]));
 
 /** #/incidents/<id> opens one incident on top of the Dashboard, so the browser's back button returns to the tiles. */
 const INCIDENT_HASH = '#/incidents/';
@@ -56,6 +65,19 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const openIncident = (id: string) => { window.location.hash = `${INCIDENT_HASH}${encodeURIComponent(id)}`; window.scrollTo(0, 0); };
   const closeIncident = () => { if (incidentId) window.location.hash = '#/'; };
   const setScreen = (id: string) => { closeIncident(); setScreenState(id); };
+  const [history, setHistory] = useState<FactDetail[] | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    readReplayHistory(CRISIS.date, minutes(CRISIS.end), controller.signal).then((details) => {
+      if (!controller.signal.aborted) setHistory(details);
+    }).catch(() => {
+      if (!controller.signal.aborted) setHistory(null);
+    });
+    return () => controller.abort();
+  }, []);
+  const historyStatus = history === undefined ? 'loading' : history === null ? 'unavailable' : 'ready';
+  const backendCrisis = useMemo(() => withBackendReports(CRISIS, history ?? [], subjects, incidentMembers), [history]);
+  const activityFacts = useMemo(() => activityFactsFromHistory(CRISIS.date, history ?? [], subjects), [history]);
 
   // The crisis clock: every Dashboard and incident screen shows what was known at `now`. It opens at the scenario's initial moment and runs live.
   const [now, setNow] = useState(seconds(CRISIS.initial));
@@ -64,17 +86,12 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const stopCrisisClock = useCallback(() => setCrisisPlaying(false), []);
   useCrisisClock({ now, end: CRISIS_END, playing: crisisPlaying, speed: crisisSpeed, onChange: setNow, onStop: stopCrisisClock });
   const clockMinute = Math.floor(now / 60);
-  // Map pictures change once a minute at most, so they are computed per minute of the clock.
-  const crisisMaps: Record<string, IncidentMapData> = useMemo(() => ({
-    all: incidentMapData(__BELGIUM_MAP_DATA__, CRISIS.scenarioId, clockMinute),
-    ...Object.fromEntries(CRISIS.incidents.map((item) => [item.id, incidentMapData(__BELGIUM_MAP_DATA__, CRISIS.scenarioId, clockMinute, item.mapAssets)])),
-  }), [clockMinute]);
   // Conflict reviews: the dataset's seeded events plus what people add here, applied to the crisis once a minute of the clock.
   const userEvents = useReviewEvents();
   const reviewEvents = useMemo(() => [...SEED_EVENTS, ...userEvents], [userEvents]);
   const [actingAs, setActingAs] = useActingAs(personId('Hilde Vanroose'));
   const [conflictId, setConflictId] = useState<string>();
-  const crisis = useMemo(() => applyResolutions(CRISIS, reviewEvents, PEOPLE, clockMinute * 60 + 59), [reviewEvents, clockMinute]);
+  const crisis = useMemo(() => applyResolutions(backendCrisis, reviewEvents, PEOPLE, clockMinute * 60 + 59), [backendCrisis, reviewEvents, clockMinute]);
   const incident = crisis.incidents.find(({ id }) => id === incidentId);
   const reviews: ReviewContextValue = {
     crisis, events: reviewEvents, people: PEOPLE, roster: ROSTER, now, actingAs, setActingAs, openConflict: setConflictId,
@@ -92,7 +109,18 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const end = minutes(scenario.end);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(30);
+  const mapMinute = Math.floor(minute);
+  const mapUsesBackend = scenario.id === CRISIS.scenarioId;
+  const usesBackendMap = screen === 'dashboard' || (floating && mapUsesBackend);
+  const replay = useWinterStormFacts(usesBackendMap ? CRISIS.date : undefined, floating ? mapMinute : clockMinute,
+    floating ? playing : crisisPlaying);
+  const assets = useMemo(() => reportedAssets(replay.snapshot?.facts ?? [], subjects), [replay.snapshot]);
+  const crisisMaps = useMemo<Record<string, IncidentMapData> | undefined>(() => screen === 'dashboard' ? ({
+    all: incidentMapData(grid, assets),
+    ...Object.fromEntries(Array.from(incidentMembers, ([id, memberIds]) => [id, incidentMapData(grid, assets, memberIds)])),
+  }) : undefined, [screen, assets]);
   const events = useMemo(() => {
+    if (mapUsesBackend) return crisis.log.map(({ at }) => minutes(at));
     const loggedTimes = new Map<string, number>();
     for (const { changes } of scenario.assets) {
       for (const { at, note, source } of changes) {
@@ -100,7 +128,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
       }
     }
     return [...loggedTimes.values()];
-  }, [scenario]);
+  }, [scenario, mapUsesBackend, crisis.log]);
 
   useEffect(() => {
     if (!playing || !floating) return;
@@ -194,7 +222,8 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           {screen === 'map' && (
             <>
               <div className="min-h-0 flex-1">
-                <BelgiumGridMap scenario={scenario} minute={Math.floor(minute)} selectedId={selectedId} onSelect={setSelectedId}>
+                <BelgiumGridMap scenario={scenario} minute={mapMinute} backend={mapUsesBackend ? { ...replay, assets } : undefined}
+                  selectedId={selectedId} onSelect={setSelectedId}>
                   <MapOptionPicker options={scenarios} value={scenario.id} label="Incident scenario" onValueChange={(id) => {
                     const next = scenarios.find((item) => item.id === id);
                     if (!next) return;
@@ -210,11 +239,12 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
               </div>
             </>
           )}
-          {screen === 'activity' && <ActivityReplay />}
-          {screen === 'dashboard' && !incident && (
-            <Dashboard crisis={crisis} crisisMap={crisisMaps.all} now={now} clock={crisisClock} onOpen={openIncident} onOpenMap={openOnMap} />
+          {screen === 'activity' && <ActivityReplay facts={activityFacts} reportStatus={historyStatus} />}
+          {crisisMaps && !incident && (
+            <Dashboard crisis={crisis} crisisMap={crisisMaps.all} now={now} clock={crisisClock}
+              reportMinute={replay.snapshot?.minute} reportStatus={historyStatus} onOpen={openIncident} onOpenMap={openOnMap} />
           )}
-          {screen === 'dashboard' && incident && (
+          {crisisMaps && incident && (
             <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incident.mapAssets.length ? crisisMaps[incident.id] : crisisMaps.all}
               now={now} clock={crisisClock} onBack={closeIncident} onOpenMap={openOnMap}
               onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} />

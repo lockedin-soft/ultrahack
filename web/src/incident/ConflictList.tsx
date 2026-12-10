@@ -43,7 +43,7 @@ export function ConflictList({ conflicts, now, open = false }: { conflicts: read
 function ConflictCard({ conflict, open = false, settled = false }: { conflict: IncidentConflict; open?: boolean; settled?: boolean }) {
   const { events, people, now, actingAs, openConflict } = useReviews();
   const state = conflictAt(conflict, events, people, now);
-  const lead = Boolean(people.get(actingAs)?.lead);
+  const lead = !conflict.backend && Boolean(people.get(actingAs)?.lead);
   const reopened = !settled && state.resolutions.length > 0;
   return (
     <Collapsible defaultOpen={open} className={cn('group/conflict rounded-md border bg-card', settled ? 'border-border' : 'border-iq-conflict/40')}>

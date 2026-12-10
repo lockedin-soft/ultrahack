@@ -1,18 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useCrisisClock, type ClockSpeed } from '@/incident/CrisisClock';
 import { clockOf, seconds } from '@/incident/model';
 import { TimelineView } from '@/timeline/TimelineView';
+import { useWinterStormFacts } from '@/map/use-winter-storm-facts';
 import { ActivityFacts } from './activity-facts';
 import { PLACEHOLDER } from './placeholder-data';
 import { WINTER_STORM } from './winter-storm/crisis';
-import { WINTER_STORM_FACTS } from './winter-storm/facts';
+import type { ActivityFact } from './winter-storm/backend-replay';
 
-// Placeholder replay assembled from the bundled winter-storm exercise.
 const start = seconds(WINTER_STORM.start);
 const end = seconds(WINTER_STORM.end);
 const defaultTime = seconds(WINTER_STORM.initial);
-const reportTimes = [...new Map(WINTER_STORM_FACTS.flatMap(({ reports }) =>
-  reports.map(({ id, at }) => [id, seconds(at)] as const))).values()];
 const milestoneLabels: Record<string, string> = {
   '13:45': 'Code orange',
   '14:50': 'Offshore wind loss',
@@ -38,12 +36,16 @@ const labels = {
   jump: (time: string, text: string) => `Jump to ${time} ${text}`,
 };
 
-export function ActivityReplay() {
+export function ActivityReplay({ facts, reportStatus }: { facts: ActivityFact[]; reportStatus: 'loading' | 'unavailable' | 'ready' }) {
   const [time, setTime] = useState(defaultTime);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(30);
   const stop = useCallback(() => setPlaying(false), []);
   useCrisisClock({ now: time, end, playing, speed: (speed * 60) as ClockSpeed, onChange: setTime, onStop: stop });
+  const reportTimes = useMemo(() => [...new Map(facts.flatMap(({ reports }) =>
+    reports.map(({ id, at }) => [id, seconds(at)] as const))).values()], [facts]);
+  const minute = Math.floor(time / 60);
+  const { snapshot } = useWinterStormFacts(WINTER_STORM.date, minute, playing);
 
   return (
     <TimelineView eventTimes={reportTimes} milestones={milestones} start={start} end={end} time={time} tickInterval={1800} playing={playing}
@@ -54,7 +56,8 @@ export function ActivityReplay() {
         if (!playing && time >= end) setTime(start);
         setPlaying(!playing);
       }}>
-      <ActivityFacts time={clockOf(time)} onOpen={stop} />
+      <ActivityFacts time={clockOf(time)} facts={facts} current={snapshot?.minute === minute ? snapshot.facts : []}
+        reportStatus={reportStatus} onOpen={stop} />
     </TimelineView>
   );
 }

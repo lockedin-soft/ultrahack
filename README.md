@@ -444,6 +444,14 @@ workspace and the `#/design-system` reference are available. The gate controls
 access through the browser UI. The demo assets are served as static files, and
 the backend APIs use their own access rules.
 
+Winter storm Aurel uses the same pinned projection from `/env/s1/api/facts`
+for the Map, Reported facts, and the Dashboard and incident maps. Activity and
+the incident logs use evidence from the projected fact keys. Vite proxies the
+path to the shared read-only exercise API. Grid geometry is bundled with the
+app. For a seeded local deployment, set `VITE_S1_FACTS_PATH=/api/facts` and
+`VITE_S1_PROJECTION_ID` to the projection ID printed by the grid loader. Pass
+the same values as build arguments for the combined Docker image.
+
 For local UI testing without Google sign-in, set `VITE_DISABLE_AUTH=1` in
 `web/.env.local` and start the Vite dev server on `http://127.0.0.1:5173/`.
 Set it to `0` and restart Vite to test sign-in again. The flag only applies

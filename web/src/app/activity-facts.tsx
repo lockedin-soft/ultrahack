@@ -8,10 +8,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { SourceKind } from '@/incident/model';
 import { SOURCE_ICON } from '@/incident/TimelineLog';
 import { cn } from '@/lib/utils';
-import { WINTER_STORM_FACTS, type FactReport } from './winter-storm/facts';
+import type { ReportedFact } from '@/map/winter-storm-facts';
+import { valueText, type ActivityFact } from './winter-storm/backend-replay';
+import type { FactReport } from './winter-storm/facts';
 
 const sourceLabels: Record<SourceKind, string> = {
-  log: 'Workbook', action: 'Action', chat: 'Chat', email: 'Email', call: 'Call',
+  log: 'Report', action: 'Action', chat: 'Chat', email: 'Email', call: 'Call',
   transcript: 'Briefing', note: 'Note', social: 'Social', press: 'Press',
 };
 
@@ -59,21 +61,28 @@ function Report({ report, summarizes }: { report: FactReport; summarizes: boolea
   );
 }
 
-export function ActivityFacts({ time, onOpen }: { time: string; onOpen: () => void }) {
+export function ActivityFacts({ time, facts: history, current, reportStatus, onOpen }: {
+  time: string;
+  facts: ActivityFact[];
+  current: readonly ReportedFact[];
+  reportStatus: 'loading' | 'unavailable' | 'ready';
+  onOpen: () => void;
+}) {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>();
   const [source, setSource] = useState('all');
   const opener = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const facts = WINTER_STORM_FACTS.map((fact) => ({
-    ...fact,
-    reports: fact.reports.filter(({ at }) => at <= time),
-    reading: fact.readings.find(({ at }) => at <= time),
-    status: fact.disagreement && time >= fact.disagreement.from
-      ? fact.disagreement.resolvedAt && time >= fact.disagreement.resolvedAt ? 'Corrected' : 'Disputed'
-      : undefined,
-  }));
+  const currentByKey = new Map(current.map((fact) => [fact.fact_key, fact]));
+  const facts = history.map((fact) => {
+    const reading = currentByKey.get(fact.id);
+    const raised = fact.conflicts.filter(({ openedAt }) => openedAt <= time);
+    const disputed = raised.some(({ resolvedAt }) => !resolvedAt || time < resolvedAt);
+    return { ...fact, reports: fact.reports.filter(({ at }) => at <= time),
+      reading: reading && { value: valueText(reading.value), reportId: reading.claim_id },
+      status: disputed ? 'Disputed' : raised.length ? 'Resolved' : undefined };
+  });
   const selected = facts.find(({ id }) => id === selectedId);
   const needle = query.trim().toLowerCase();
   const visible = facts.filter((fact) => fact.reports.length &&
@@ -129,7 +138,8 @@ export function ActivityFacts({ time, onOpen }: { time: string; onOpen: () => vo
             ))}
           </ul>
         ) : <p className="rounded-md border p-4 text-sm text-muted-foreground" role="status">
-          {facts.some(({ reports }) => reports.length) ? 'No facts match your search.' : 'No facts reported by this replay time.'}
+          {reportStatus === 'loading' ? 'Loading reports…' : reportStatus === 'unavailable' ? 'Reports are unavailable.'
+            : facts.some(({ reports }) => reports.length) ? 'No facts match your search.' : 'No facts reported by this replay time.'}
         </p>}
       </section>
 

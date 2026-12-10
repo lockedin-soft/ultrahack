@@ -27,12 +27,14 @@ export const views: MapViews = { overview: bounds, detail: [3.95, 4.65, 50.63, 5
 /* The "Map colours and highlighting" doc: one colour per state, a glyph so that colour is never the only cue,
    voltage as thickness, and the normal grid as a quiet background. */
 /* `glyph` marks stations and the legend; `tag` is its text form for line tags. */
-export const stateLook: Record<AssetState, { status: MapStatus; glyph: ReactNode; tag: string; label: string; dash?: string }> = {
+type MapAssetState = AssetState | 'normal';
+export const stateLook: Record<MapAssetState, { status: MapStatus; glyph: ReactNode; tag: string; label: string; dash?: string }> = {
   out: { status: 'alarm', glyph: '×', tag: '×', label: 'Out, active' },
   atRisk: { status: 'warning', glyph: '!', tag: '!', label: 'At risk' },
   restored: { status: 'normal', glyph: '✓', tag: '✓', label: 'Restored (first hour)' },
   planned: { status: 'info', glyph: createElement(WrenchIcon), tag: 'planned', label: 'Planned outage' },
   underControl: { status: 'unknown', glyph: createElement(PauseIcon), tag: '‖', label: 'Out, under control', dash: '6 4' },
+  normal: { status: 'normal', glyph: '✓', tag: '✓', label: 'In service' },
 };
 const RESTORED_MINUTES = 60;
 const INVOLVED_EXTRA = 2;
@@ -116,6 +118,11 @@ export function adaptGrid({ features }: GridGeometry) {
 export type GridData = ReturnType<typeof adaptGrid>;
 export type AssetSituation = { name: string; state: AssetState; since: string; change: StateChange };
 
+export function incidentAssetIds(scenario: GridData['scenarios'][number], references: readonly string[]) {
+  return new Set(scenario.assets.filter(({ name }) => references.some((ref) => name === ref || name.startsWith(`${ref} `)))
+    .map(({ id }) => id));
+}
+
 export function minutes(time: string) {
   const [h, m] = time.split(':').map(Number);
   return h * 60 + m;
@@ -140,13 +147,15 @@ export function situationAt(scenario: ResolvedScenario, minute: number) {
   return situation;
 }
 
-export function incidentLines(connections: GridConnection[], situation: globalThis.Map<string, AssetSituation>, selectedCircuit?: string): MapLine[] {
+export function incidentLines(connections: GridConnection[],
+  situation: ReadonlyMap<string, { state: MapAssetState; change?: Pick<StateChange, 'label' | 'disputed'> }>, selectedCircuit?: string): MapLine[] {
   const lines = connections.map(({ voltage, circuit, ...line }): MapLine => {
     const asset = situation.get(line.id);
     const width = voltageWidth(voltage) + (selectedCircuit && circuit === selectedCircuit ? INVOLVED_EXTRA : 0);
     if (!asset) return { ...line, status: 'unknown', width, muted: true };
     const look = stateLook[asset.state];
-    const { label, disputed } = asset.change;
+    const label = asset.change?.label;
+    const disputed = asset.change?.disputed;
     const involved = asset.state === 'out' || asset.state === 'atRisk' || asset.state === 'restored';
     return { ...line, status: look.status, dash: look.dash, width: width + (involved ? INVOLVED_EXTRA : 0),
       tag: [`${look.tag} ${circuit}`, label, disputed && '?'].filter(Boolean).join(' · ') };

@@ -54,8 +54,8 @@ const log = (scenario: string, tab: string, time: string) =>
 export const SCENARIOS: Scenario[] = [
   {
     id: 'S1',
-    label: 'S1',
-    title: 'Winter storm and icing',
+    label: 'Winter storm Aurel',
+    title: 'Winter storm Aurel',
     date: '2027-01-19',
     start: '13:45',
     end: '21:00',

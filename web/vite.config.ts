@@ -7,7 +7,11 @@ import { defineConfig, loadEnv } from 'vite';
 import { adaptGrid } from './src/map/grid-adapter.ts';
 
 const grid = new URL('../data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json', import.meta.url);
-const proxy = { '/api/auth/config': 'http://127.0.0.1:8080' };
+const proxy = {
+  '/api/auth/config': 'http://127.0.0.1:8080',
+  '/api/facts': 'http://127.0.0.1:8080',
+  '/env/s1/api/facts': { target: 'https://ultrahack.lockedin.software', changeOrigin: true },
+};
 
 export default defineConfig(({ command, isPreview, mode }) => ({
   server: { proxy },

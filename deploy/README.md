@@ -117,6 +117,16 @@ audit. Add the ingress root URL (with its trailing slash) and the ingress
 
 Argo CD `PreSync` and Helm pre-install/pre-upgrade hooks run `alembic upgrade head` from the exact application image before applying the new workload. If the Job fails, fix the cause and retry the full sync or upgrade; inspect `kubectl -n ultrahack logs job/ultrahack-migrate` before retrying. Do not bypass the hook. `/healthz` measures process health; `/readyz` checks that the database is reachable and at the revision expected by that app image.
 
+## Mock workspace
+
+`codex/mock-demo` preserves the fixture-backed workspace. The separate
+`ultrahack-mock` Deployment and ClusterIP Service in `mock-demo.yaml` use a
+published image with the same frontend tree. The mock workspace uses the
+workspace sign-in Secret and serves the demo without an attached database.
+
+Forward `service/ultrahack-mock` to `127.0.0.1:8081` for access. For Google
+sign-in, the exact preview URL must also be in the Supabase redirect list.
+
 ## Rollback and retention
 
 - Roll back the app only to a release that supports the **current database schema**. In the operator's source of truth for the Argo CD Application, change `spec.source.targetRevision` from `0.x` to the exact previous chart version (for example `0.41.1`) and apply it. Argo CD syncs that version using its matching image. Leave the exact version pinned until ready to resume automatic selection; then restore `0.x` and apply it. With Helm, run `helm rollback ultrahack <revision> --namespace ultrahack --wait`. An app rollback does not downgrade Alembic or undo a migration, including one that completed before a later rollout failure. If revisions are incompatible, fix forward or make a separate database recovery plan. Downtime is acceptable.
