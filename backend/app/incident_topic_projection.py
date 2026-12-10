@@ -49,6 +49,10 @@ _INSERT = text("""
         (projection_id, scenario_id, record_id, valid_at, known_at, version, decisions)
     VALUES (:projection_id, :scenario_id, :record_id, :valid_at, :known_at, :version, CAST(:decisions AS jsonb))
 """)
+_DELETE = text("""
+    DELETE FROM incident_topic_events
+    WHERE projection_id = :projection_id AND scenario_id = :scenario_id AND record_id = ANY(:records)
+""")
 _EVENTS = """
     SELECT record_id, valid_at, known_at, version, decisions FROM incident_topic_events
     WHERE projection_id = :projection_id AND scenario_id = :scenario_id
@@ -110,11 +114,14 @@ def _source_time(row, sources) -> datetime | None:
     return None if meta.get("time_uncertainty") else row["source_time"]
 
 
-def projection_status(conn: Connection, scope: dict, sources, reviewed_rows, *, visible: bool) -> str:
-    if not visible and not conn.execute(text("""
-        SELECT EXISTS (SELECT 1 FROM incident_topic_events
-                       WHERE scenario_id = :scenario_id AND projection_id = :projection_id)
-    """), scope).scalar_one():
+def projection_status(conn: Connection, scope: dict, sources, reviewed_rows) -> str:
+    saved = conn.execute(text("""
+        SELECT count(*) > 0 AS generated, bool_or(NOT starts_with(version, :prefix)) AS stale
+        FROM incident_topic_events WHERE scenario_id = :scenario_id AND projection_id = :projection_id
+    """), {**scope, "prefix": f"{VERSION}:"}).mappings().one()
+    if saved["stale"]:
+        return "needs_regeneration"
+    if not saved["generated"]:
         return "not_generated"
     # Check unprocessed inputs rather than the most recent saved event. A
     # budget stop or a new backdated receipt can leave a gap behind that event.
@@ -129,7 +136,7 @@ def projection_status(conn: Connection, scope: dict, sources, reviewed_rows, *, 
 
 
 def project_topics(engine: Engine, scenario_id: str, projection_id: str, model: TopicModel,
-                   budget: Decimal, known_at: datetime) -> dict:
+                   budget: Decimal, known_at: datetime, *, regenerate: bool = False) -> dict:
     if scenario_id != S1:
         raise ValueError(f"Topic projection is available for {S1}")
     if not budget.is_finite() or budget < 0:
@@ -150,7 +157,7 @@ def project_topics(engine: Engine, scenario_id: str, projection_id: str, model: 
         try:
             conn = session.execution_options(isolation_level="REPEATABLE READ")
             with conn.begin():
-                processed, complete = _project(conn, scope, known_at, version, allowance)
+                processed, complete = _project(conn, scope, known_at, version, allowance, regenerate=regenerate)
         finally:
             session.execute(text("SELECT pg_advisory_unlock(hashtextextended(:scope_key, 0))"), lock_args)
             session.commit()
@@ -158,26 +165,72 @@ def project_topics(engine: Engine, scenario_id: str, projection_id: str, model: 
             "input_known_at": iso(known_at)}
 
 
-def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
-             allowance: ModelBudget) -> tuple[int, bool]:
-    sources = incident_sources(conn, **scope)
-    saved = topic_events(conn, scope, cutoff=False)
-    if any(row["version"] != version for row in saved):
-        raise ValueError("Topic model or prompt version differs from the saved projection")
-    history = [(row["known_at"], row["valid_at"], row["record_id"], row["decisions"]) for row in saved]
-    reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], known_at)
-    openings = _reviewed_openings(sources, reviewed)
-    processed = 0
+@dataclass(frozen=True)
+class TopicInput:
+    record: TopicRecord
+    valid_at: datetime
+    known_at: datetime
+
+    @property
+    def replay_order(self) -> tuple[datetime, datetime, str]:
+        return self.known_at, self.valid_at, self.record.id
+
+
+def _topic_inputs(conn: Connection, scope: dict, sources, known_at: datetime, openings: list) -> list[TopicInput]:
+    inputs = []
     for row in _pending_records(conn, scope, known_at, openings):
         valid_at = _source_time(row, sources)
         if valid_at is None:
             continue
-        # A backfill can be processed after a later report. Its association is
-        # known from its own receipt and the context eligible at that time.
         learned_at = row["available_known_at"]
         record = TopicRecord(row["id"], scope["scenario_id"], row["path"], row["locator"],
                              row["channel"], row["conversation"], row["body"], valid_at, row["metadata"])
         association_valid_at = _reviewed_opening_cutoff(record.body, valid_at, openings, learned_at)
+        inputs.append(TopicInput(record, association_valid_at, learned_at))
+    return sorted(inputs, key=lambda item: item.replay_order)
+
+
+def _first_affected_event(saved: list, inputs: list[TopicInput]) -> int:
+    for index, event in enumerate(saved):
+        order = event["known_at"], event["valid_at"], event["record_id"]
+        if any(item.replay_order < order and item.valid_at <= event["valid_at"] for item in inputs):
+            return index
+    return len(saved)
+
+
+def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
+             allowance: ModelBudget, *, regenerate: bool) -> tuple[int, bool]:
+    sources = incident_sources(conn, **scope)
+    saved = topic_events(conn, scope, cutoff=False)
+    if not regenerate and any(row["version"] != version for row in saved):
+        raise ValueError("Saved topic decisions use a different model or projection version. Run with --regenerate.")
+    reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], known_at)
+    openings = _reviewed_openings(sources, reviewed)
+    inputs = _topic_inputs(conn, scope, sources, known_at, openings)
+    start = 0 if regenerate else _first_affected_event(saved, inputs)
+    if start == len(saved):
+        return _save_events(conn, scope, sources, reviewed, inputs, saved, version, allowance)
+
+    # Replay the suffix because a changed decision can affect the inputs
+    # available to subsequent decisions. Replace it only after a complete run.
+    if known_at < saved[-1]["known_at"]:
+        raise ValueError(f"Recovery requires --known-at at or after {iso(saved[-1]['known_at'])}.")
+    with conn.begin_nested() as replacement:
+        conn.execute(_DELETE, {**scope, "records": [row["record_id"] for row in saved[start:]]})
+        inputs = _topic_inputs(conn, scope, sources, known_at, openings)
+        processed, complete = _save_events(conn, scope, sources, reviewed, inputs, saved[:start], version, allowance)
+        if not complete:
+            replacement.rollback()
+            return 0, False
+    return processed, True
+
+
+def _save_events(conn: Connection, scope: dict, sources, reviewed, inputs: list[TopicInput],
+                 saved: list, version: str, allowance: ModelBudget) -> tuple[int, bool]:
+    history = [(row["known_at"], row["valid_at"], row["record_id"], row["decisions"]) for row in saved]
+    processed = 0
+    for item in inputs:
+        record, association_valid_at, learned_at = item.record, item.valid_at, item.known_at
         incidents, reports, _ = incident_snapshot(conn, sources, scope["projection_id"],
                                                   association_valid_at, learned_at,
                                                   reviewed_rows=reviewed)
@@ -198,9 +251,9 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
                 return processed, False
         if decisions:
             ids = sorted({item["source"]["record_id"] for item in decisions})
-            claims = cited_claims(conn, {**scope, "valid_at": valid_at, "known_at": learned_at}, ids)
-            for item in decisions:
-                item["claim_ids"] = sorted(claim["id"] for claim in passage_claims(item["source"], claims))
+            claims = cited_claims(conn, {**scope, "valid_at": record.source_time, "known_at": learned_at}, ids)
+            for decision in decisions:
+                decision["claim_ids"] = sorted(claim["id"] for claim in passage_claims(decision["source"], claims))
         conn.execute(_INSERT, {**scope, "record_id": record.id, "valid_at": association_valid_at, "known_at": learned_at,
                                "version": version, "decisions": dumps(decisions)})
         insort(history, (learned_at, association_valid_at, record.id, decisions), key=lambda event: event[:3])

@@ -55,12 +55,13 @@ def main() -> None:
     parser.add_argument("--projection", required=True, help="Projection returned by the source import")
     parser.add_argument("--known-at", help="Latest import time to include, in ISO 8601 format")
     parser.add_argument("--budget-usd", required=True, help="Maximum model charge for this run")
+    parser.add_argument("--regenerate", action="store_true", help="Rebuild saved topics for this scenario and projection")
     args = parser.parse_args()
     try:
         known_at = parse_time(args.known_at, "known_at") if args.known_at else datetime.now(UTC)
         model = TopicToolModel(OpenRouter.from_env(forced_tool=True))
         result = project_topics(database(), args.scenario, args.projection, model,
-                                Decimal(args.budget_usd), known_at)
+                                Decimal(args.budget_usd), known_at, regenerate=args.regenerate)
     except (ValueError, InvalidOperation) as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(result))

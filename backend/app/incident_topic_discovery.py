@@ -14,7 +14,7 @@ from .claims import iso
 from .import_interpretation import References, _source_span, _span
 from .incident_flow import Decision, Evidence, Incident
 
-VERSION = "incident-topics-v1"
+VERSION = "incident-topics-v2"
 MAX_SOURCE_CHARS = 12_000
 MAX_INCIDENTS = 6
 MAX_TOPICS = 8

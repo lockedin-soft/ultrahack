@@ -107,9 +107,10 @@ def scenario(client, monkeypatch):
 class RecordedModel:
     version = "recorded-test-model"
 
-    def __init__(self, respond):
+    def __init__(self, respond, *, charge=Decimal(0)):
         self.respond = respond
         self.calls = []
+        self.charge = charge
 
     def estimate(self, messages):
         return Decimal("0.001")
@@ -117,7 +118,7 @@ class RecordedModel:
     def complete(self, messages):
         request = json.loads(messages[-1]["content"])
         self.calls.append(request)
-        return json.dumps(self.respond(request)), Decimal(0)
+        return json.dumps(self.respond(request)), self.charge
 
 
 def test_held_out_topic_replay_uses_source_and_entity_context(client, scenario):
@@ -718,18 +719,24 @@ def test_backfill_model_context_respects_both_replay_cutoffs(scenario):
     assert result["processed"] == 1 and model.calls[-1]["record"]["text"] == backfill
 
 
-def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario):
+@pytest.mark.parametrize("mode", ["both_pending", "saved_followup", "legacy_recovery"])
+def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario, mode, monkeypatch, capsys):
+    import sys
+
+    from backend import project_incident_topics
+    from backend.app import incident_topic_projection
+
     opening = "Case A: Alder Point relay failed."
     placement = "Order P-612 placed."
     delivery = "Delivery confirmed."
     unrelated = "Order P-699 placed."
 
-    def run(backfill):
-        model_version = "backfill-import" if backfill else "one-pass-import"
+    def run(method):
+        writing_legacy = False
 
         def seed(index, observed, known, body, **fields):
             return _seed_message(
-                scenario, index, observed, body, known=known, model_version=model_version, **fields,
+                scenario, index, observed, body, known=known, model_version=f"{method}-import", **fields,
             )
 
         def respond(request):
@@ -737,7 +744,7 @@ def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario):
             if quote == delivery:
                 incident, = request["incidents"]
                 order = next((topic for topic in incident["topics"] if topic["title"] == "P-612"), None)
-                if order is None:
+                if writing_legacy or order is None:
                     return [{"quote": delivery, "reason": "No order in the candidate history"}]
                 return [{**_relay_proposal(request, title="P-612"), "topic_id": order["id"]}]
             title = {opening: "Relay", placement: "P-612", unrelated: "P-699"}[quote]
@@ -746,13 +753,67 @@ def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario):
         projection_id, _ = seed(0, "13:00", "14:00", opening, incident="case-a")
         seed(3, "13:06", "17:00", unrelated)
         model = RecordedModel(respond)
-        if backfill:
+        if method == "both_pending":
             project_topics(main.database(), S1, projection_id, model, Decimal(1), at("17:00", 20))
             assert [call["record"]["text"] for call in model.calls] == [opening, unrelated]
-        seed(1, "13:02", "15:00", placement)
-        seed(2, "13:10", "15:05", delivery)
-        project_topics(main.database(), S1, projection_id, model, Decimal(1), at("21:00", 20))
-        prompt = next(call for call in model.calls if call["record"]["text"] == delivery)
+        if method == "saved_followup":
+            seed(2, "13:10", "15:05", delivery)
+            project_topics(main.database(), S1, projection_id, model, Decimal(1), at("17:00", 20))
+            delivered = [call for call in model.calls if call["record"]["text"] == delivery]
+            assert len(delivered) == 1 and "P-612" not in json.dumps(delivered[0])
+
+        _, placement_id = seed(1, "13:02", "15:00", placement)
+        if method != "saved_followup":
+            _, delivery_id = seed(2, "13:10", "15:05", delivery)
+
+        engine = main.database()
+        if method == "legacy_recovery":
+            # abc2d63 stored both backfilled calls after the 17:00 event,
+            # and the saved delivery decision had no topic membership.
+            writing_legacy = True
+            with monkeypatch.context() as legacy:
+                legacy.setattr(incident_topic_projection, "VERSION", "incident-topics-v1")
+                project_topics(engine, S1, projection_id, model, Decimal(1), at("21:00", 20))
+            writing_legacy = False
+            with engine.begin() as conn:
+                for offset, record_id in enumerate((placement_id, delivery_id), start=1):
+                    conn.execute(text("""
+                        UPDATE incident_topic_events SET known_at = :known
+                        WHERE projection_id = :projection AND scenario_id = :scenario AND record_id = :record
+                    """), {"known": at("17:00", 20).replace(microsecond=offset), "projection": projection_id,
+                           "scenario": S1, "record": record_id})
+            scope, route = _incident_route(client, projection_id)
+            stale = _at_cutoffs(client, route, scope, known="15:05").raise_for_status().json()
+            assert stale["projection_status"] == "needs_regeneration" and stale["projection_ready"] is False
+            assert stale["topics"] == []
+            with pytest.raises(ValueError, match="--regenerate"):
+                project_topics(engine, S1, projection_id, model, Decimal(1), at("21:00", 20))
+            with pytest.raises(ValueError, match="Recovery requires --known-at"):
+                project_topics(engine, S1, projection_id, model, Decimal(1), at("15:05", 20), regenerate=True)
+            limited = RecordedModel(respond, charge=Decimal(".001"))
+            insufficient = project_topics(engine, S1, projection_id, limited, Decimal(".001"), at("21:00", 20),
+                                          regenerate=True)
+            assert insufficient["processed"] == 0 and insufficient["complete"] is False
+            assert Decimal(insufficient["charged_usd"]) == Decimal(".001") and len(limited.calls) == 1
+            with engine.connect() as conn:
+                assert conn.execute(text("""
+                    SELECT count(*) FROM incident_topic_events WHERE projection_id = :projection
+                    AND version = :version
+                """), {"projection": projection_id, "version": f"incident-topics-v1:{model.version}"}).scalar_one() == 4
+            with monkeypatch.context() as cli:
+                cli.setattr(sys, "argv", ["project_incident_topics", "--projection", projection_id, "--regenerate",
+                                        "--known-at", at("21:00", 20).isoformat(), "--budget-usd", "1"])
+                cli.setattr(project_incident_topics.OpenRouter, "from_env", lambda **_: model)
+                cli.setattr(project_incident_topics, "TopicToolModel", lambda endpoint: endpoint)
+                project_incident_topics.main()
+            restored = json.loads(capsys.readouterr().out)
+            assert restored["complete"] is True and restored["processed"] == 4
+        else:
+            result = project_topics(engine, S1, projection_id, model, Decimal(1), at("21:00", 20))
+            assert result["complete"] is True
+        saved = project_topics(engine, S1, projection_id, model, Decimal(1), at("21:00", 20))
+        assert saved["processed"] == 0 and saved["complete"] is True
+        prompt = next(call for call in reversed(model.calls) if call["record"]["text"] == delivery)
         scope, route = _incident_route(client, projection_id)
         snapshots = {}
         for valid, known in (("15:00", "14:59"), ("15:00", "15:00"), ("13:09", "15:05"),
@@ -760,10 +821,10 @@ def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario):
             data = _at_cutoffs(client, route, scope, valid=valid, known=known).raise_for_status().json()
             assert data["projection_ready"] is True
             snapshots[(valid, known)] = data["topics"]
-        return prompt, snapshots
+        return prompt, snapshots, scope, route
 
-    one_pass_prompt, one_pass = run(backfill=False)
-    backfill_prompt, backfilled = run(backfill=True)
+    one_pass_prompt, one_pass, clean_scope, clean_route = run("one_pass")
+    backfill_prompt, backfilled, _, _ = run(mode)
     for prompt in (one_pass_prompt, backfill_prompt):
         incident, = prompt["incidents"]
         order = next((topic for topic in incident["topics"] if topic["title"] == "P-612"), None)
@@ -786,6 +847,7 @@ def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario):
         ]
     assert {topic["title"] for topic in backfilled[("15:00", "15:05")]} == {"P-612", "Relay"}
     assert {topic["title"] for topic in backfilled[("15:00", "21:00")]} == {"P-612", "P-699", "Relay"}
+    assert _at_cutoffs(client, clean_route, clean_scope).json()["topics"] == one_pass[("15:00", "21:00")]
 
 
 def test_disputed_linked_claim_keeps_unresolved_peer_out_of_evidence(client, scenario):

@@ -90,7 +90,9 @@ def read_incident_topics(engine: Engine, incident_id: str, scenario_id: str, pro
         if not any(incident.id == incident_id for incident in incidents):
             raise HTTPException(404, "incident not found at this replay cutoff")
         events = topic_events(conn, scope)
-        coverage = projection_status(conn, scope, sources, reviewed, visible=bool(events))
+        coverage = projection_status(conn, scope, sources, reviewed)
+        if coverage == "needs_regeneration":
+            events = []
         by_topic = defaultdict(list)
         for event, item, rejection in _checked_entries(events, reports):
             if item["incident_id"] == incident_id and not rejection:

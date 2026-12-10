@@ -420,10 +420,28 @@ The optional `--known-at` limits the input to source evidence known by that
 time. The projection saves each grouping decision and validates its cited
 passage against the imported record. Repeat the command with the same model
 to continue after a budget stop. A result with `"complete": false` means the
-budget stopped the run before all eligible records were processed. A completed
-run skips records it already processed. The reviewed Offshore workbook row
+budget stopped the run before all eligible records were processed. If a
+backfill adds context that a saved decision could have used, the projector
+replays from the first affected decision. The reviewed Offshore workbook row
 anchors the national generation-loss incident under the existing workbook
 authority checks.
+
+To recover a projection that shows `needs_regeneration`, use the same database
+and import projection ID as the original run.
+
+```sh
+python -m backend.project_incident_topics --scenario SYN-2027-S1 \
+  --projection <import-projection-id> --regenerate --budget-usd <amount>
+```
+
+This command rebuilds the selected scenario's topic decisions from its saved
+source receipts. It keeps the import projection, claims and other topic
+projections intact. If you set `--known-at`, include the latest saved decision
+time so the rebuild can replace the existing replay history. The projector
+publishes the replacement only when it finishes. If the budget runs out
+during a replacement, the old decisions stay saved and the result includes
+any model charges incurred by the attempt. Repeat with a sufficient budget
+and check that the result reports `"complete": true`.
 
 All topic reads require the same `scenario_id=SYN-2027-S1`, `projection_id`,
 `valid_at`, and `known_at` for a replay snapshot. Use a verified workspace
@@ -433,7 +451,7 @@ service calls. The backend returns excerpts with no-store caching.
 | Read | Response |
 | --- | --- |
 | `GET /api/incident-topic-incidents` | Incident IDs and trigger path and locator for mapping dashboard cards. |
-| `GET /api/incidents/{incident_id}/topics` | Topic rows, current cited statements, passage history and conflicts. The `projection_status` field is `not_generated`, `partial` or `ready`. `projection_ready` is true when the projector has processed all eligible input at the requested cutoffs. |
+| `GET /api/incidents/{incident_id}/topics` | Topic rows, current cited statements, passage history and conflicts. The `projection_status` field is `not_generated`, `partial`, `needs_regeneration` or `ready`. `projection_ready` is true when the requested cutoffs have complete coverage from the current projector. |
 | `GET /api/incidents/{incident_id}/topics/{topic_id}/sources/{source_id}` | The exact linked passage at the same replay cutoffs, with source identity and character offsets. |
 | `GET /api/incident-topic-decisions` | Grouping outcomes, including unresolved candidates, reasons and the cutoffs at which links became visible. |
 
