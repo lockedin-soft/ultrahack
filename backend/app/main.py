@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -28,6 +28,7 @@ from .claims import (
     retract_claim,
     submit_claim,
 )
+from .import_audit import AuditOutcome, read_import_audit
 from .import_evidence import (
     RecordID, SourceEvidence, SourceExtraction, browse_source_evidence, prepare_extraction, register_evidence,
     submit_extraction,
@@ -59,6 +60,24 @@ def _authorize_source_evidence(authorization: Annotated[str | None, Header()] = 
         raise HTTPException(503, "source evidence API is disabled")
     if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
         raise HTTPException(401, "source evidence bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+def _authorize_import_audit(authorization: Annotated[str | None, Header()] = None) -> None:
+    token = os.environ.get("ULTRAHACK_AUDIT_TOKEN")
+    if not token:
+        raise HTTPException(503, "import audit API is disabled")
+    if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "audit bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+@app.get("/api/import-runs/{run_id}/records", dependencies=[Depends(_authorize_import_audit)])
+def import_audit_records(
+    run_id: UUID, outcome: AuditOutcome, response: Response,
+    scenario_id: str | None = None, after: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return read_import_audit(database(), run_id, outcome, scenario_id, after, limit)
 
 
 @app.post("/api/source-evidence", dependencies=[Depends(_authorize_source_evidence)])
