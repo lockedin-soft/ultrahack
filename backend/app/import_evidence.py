@@ -23,6 +23,7 @@ from .import_grouping import POLICY_VERSION, apply_grouping, validate_origin_met
 from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, interpret, messages
 from .import_sources import Record
 
+_JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 USD = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 
@@ -395,8 +396,9 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
         candidates = None
         if status == "accepted":
             try:
-                candidates = json.loads(output, parse_constant=_reject_constant, parse_float=_parse_number,
-                                        object_pairs_hook=_parse_object)
+                fence = _JSON_FENCE.fullmatch(output)
+                candidates = json.loads(fence[1] if fence else output, parse_constant=_reject_constant,
+                                        parse_float=_parse_number, object_pairs_hook=_parse_object)
                 if not isinstance(candidates, list):
                     raise ValueError("extraction must return a JSON array")
             except (ValueError, RecursionError) as exc:

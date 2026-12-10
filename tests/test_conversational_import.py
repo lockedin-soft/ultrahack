@@ -113,6 +113,41 @@ def test_source_evidence_protects_extraction_and_rejects_future_context(client, 
     assert ordinary.raise_for_status().json()["claim"]["value"] == "in_service"
 
 
+def test_extraction_rejects_text_outside_json_fence_and_invalid_json_inside(client, dataset):
+    registration = {
+        "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v1", "model_version": "fence-qa",
+        "scenario_id": S1, "path": dataset.relative_to(dataset.parents[2]).as_posix(), "channel": "whatsapp",
+        "sha256": "a" * 64, "error": None,
+        "records": [
+            {"locator": "L1", "conversation": "Operations", "body": "Circuit status pending.",
+             "source_time": "2027-01-19T13:30:00Z", "source_time_text": "19/01/2027, 14:30", "metadata": {}},
+        ],
+    }
+    for output in (
+        "Answer:\n```json\n[]\n```",
+        "```json\n[]\n```\nDone.",
+        "```json\n[]\n```\n```json\n[]\n```",
+        "```\n[]\n```",
+        '```json\n[{"value":1,"value":2}]\n```',
+        "```json\n[NaN]\n```",
+        "```json\n[1e999]\n```",
+        "```json\n{}\n```",
+    ):
+        run_id = str(uuid4())
+        registered = client.post("/api/source-evidence", headers=AUTH,
+                                 json={**registration, "run_id": run_id}).raise_for_status().json()
+        record_id, = registered["record_ids"]
+        prepared = client.get(f"/api/source-evidence/{record_id}/extraction", headers=AUTH,
+                              params={"run_id": run_id}).raise_for_status().json()
+        result = client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+            "run_id": run_id, "record_id": record_id, "context_ids": [],
+            "interpretation_key": prepared["interpretation_key"], "output": output, "error": None,
+            "max_charge_usd": "0.01", "charged_usd": "0",
+        }}).raise_for_status().json()
+        assert result["status"] == "failed", output
+        assert "invalid extraction output" in result["error"]
+
+
 def test_conversational_api_persists_citations_versions_and_chronology(client, dataset, capsys):
     seen = []
 
@@ -134,8 +169,9 @@ def test_conversational_api_persists_citations_versions_and_chronology(client, d
                      "evidence": body, "context": [{"record_id": prior["record_id"], "quote": "Herstal-Zoning"}]},
                     _claim("invented evidence"),
                 ]
+                return f"```json\n{json.dumps(candidates)}\n```", Decimal(".001")
             elif body.startswith("220.142 en service!"):
-                candidates = [_claim(body)]
+                return f" \n```json\r\n{json.dumps([_claim(body)])}\r\n```\n", Decimal(".001")
             elif body.startswith("Arrivé Bastogne"):
                 candidates = [_claim(body, subject="Bastogne", value="restricted")]
             elif "Canons à chaleur demandés" in body:
