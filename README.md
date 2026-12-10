@@ -184,15 +184,55 @@ evidence already written. Use the reported `projection_id` for fact reads:
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
 to `import_extractions.id` for accepted and rejected candidates, citations,
-modality, and optional projected `claim_id`. Source-described work and
-unresolved claims remain inspectable evidence; they do not update a candidate
-asset or close a job. Absent attachments are not corroboration.
+modality, and optional projected `claim_id`. Absent attachments are not corroboration.
 
 `import_runs` groups source and extraction receipts by the client run ID; new
 rows are not server jobs. `import_run_sources` holds per-file dispositions,
 partial-read errors and unavailable references. The client prints counts for
 those dispositions and unprocessed sources. Extraction failures and unparsed
 model responses remain in `import_extractions`. Earlier history is preserved.
+
+#### Occurrence grouping and report origins
+
+The import matches a grounded, unambiguous occurrence or task reference in
+the same scenario. Without an explicit reference, equipment grouping is off
+unless the selected ontology version declares a policy for that occurrence
+type. Example opt-in rule:
+
+```yaml
+occurrence_grouping:
+  equipment_failure:
+    asset_types: [circuit]
+    window_seconds: 900
+    eligible_states: [open, active, reopened]
+```
+
+Inferred matches require the same resolved affected asset, an eligible
+episode and a known event time within the inclusive window from its opening.
+Closed episodes are never reopened in place. Without a task reference, work
+reports require a unique match on work kind, resolved asset and assignee
+against the latest supported assignment. An unresolved or conflicting
+reassignment prevents inference from an older assignment. An unresolved
+completion has no effect. Source-described assignments and completions are import evidence,
+not new entries in the generated tasks API.
+
+Normalized source readers can supply `metadata.report_origin` with source
+evidence: `type: copy_of` with `record_id` and `evidence`; `type: independent`
+with `evidence`; or `type: snapshot_entry` with `series`, `entry`, `revision`
+and `evidence`. Use a source-authored stream, entry and occurrence/revision
+identity, not a row number or a hash of the reported value. `evidence`
+describes the source field or reference supporting the classification. A
+snapshot repeat needs a unique earlier origin with that identity and matching
+content. A conversational forward such as `Forwarded from message 123: …`
+links only when the native message ID identifies a unique earlier record and
+the copied passage is cited. A generic forward marker and matching text
+leave the origin unknown. Copies, repeats and unresolved forwards retain
+their citations but do not project another observation or change a lifecycle.
+
+Inspect `import_candidates.interpretation->'grouping'` and `->'origin'` for
+policy version, match reason, candidate/target evidence and lifecycle state.
+Group IDs are scoped to the import projection and scenario. The selected
+configuration and extractor/grouping versions are pinned on `import_runs`.
 
 ### Declarative tasks
 

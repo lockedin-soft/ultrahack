@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
 from .conflicts import Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, source_authority
+from .import_grouping import validate_grouping
 from .tasks import materialize_tasks, validate_task_rules
 
 
@@ -22,7 +23,8 @@ _EXECUTABLE = re.compile(
     r"(?:!!python|__import__|\bimport\b|\bexec\b|\beval\b|\blambda\b|javascript:|<script)",
     re.IGNORECASE,
 )
-_ALLOWED_CONFIG_KEYS = {"version", "things", "properties", "policies", "roles", "relations", "task_rules"}
+_ALLOWED_CONFIG_KEYS = {"version", "things", "properties", "policies", "roles", "relations", "task_rules",
+                        "occurrence_grouping"}
 _REQUIRED_CONFIG_KEYS = {"version", "things", "properties", "policies"}
 _REQUIRED_POLICY_KEYS = {"conflict_window_minutes", "freshness_minutes", "tolerances", "authority"}
 _ALLOWED_POLICY_KEYS = _REQUIRED_POLICY_KEYS | {"property_overrides"}
@@ -182,6 +184,7 @@ def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
         if _EXECUTABLE.search(string):
             raise HTTPException(422, "executable YAML constructs are not allowed")
     validate_task_rules(document)
+    validate_grouping(document)
     return document["version"], document
 
 

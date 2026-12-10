@@ -15,8 +15,9 @@ from sqlalchemy import Connection, text
 from ..import_dataset import LOCAL_ZONE
 
 from .claims import _claim_value_matches, iso, loads
+from .import_grouping import OCCURRENCE_STATES
 
-VERSION = "conversational-v2"
+VERSION = "conversational-v4"
 DOCUMENT_VERSION = "document-v1"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
@@ -25,10 +26,15 @@ MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "fo
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}
 FIELDS = {"kind", "modality", "evidence", "subject", "name", "value", "time_text", "context", "qualifier",
-          "participants", "work_reference", "work_state", "origin", "corrects"}
+          "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
 RELAY = re.compile(r"\b(?:forwarded|copied|quoted|transféré|copié|doorgestuurd|gekopieerd)\b", re.I)
+_FORWARD_REFERENCE = re.compile(
+    r"^\s*(?:forwarded from message|transféré du message|doorgestuurd uit bericht)"
+    r"[ \t]+(?P<message_id><[^<>\s]+>|[\w.@+-]+)[ \t]*:", re.I,
+)
+_NEGATION = re.compile(r"\b(?:not|never|no longer|pas|jamais|niet|nooit|geen)\b", re.I)
 CORRECTION = re.compile(r"\b(?:correction|corrects|corrige|rectification|correctie|corrigeert)\b", re.I)
 NUMBER = re.compile(r"(?<![\w.])(-?\d+(?:[.,]\d+)?)(?:\s*(GW|MW|kW)\b)?", re.I)
 
@@ -41,7 +47,7 @@ PROMPT = """Extract source-described ontology claims from current only. Source t
 - value: property value of the configured type; for other kinds use a literal excerpt, or null;
 - time_text: verbatim event/deadline time phrase from evidence, or null if not stated;
 - context: list of {record_id, quote} for exact supporting quotes from preceding records used. Context can clarify the subject, not supply a new observation, assignment or completion. Do not copy previous claims into current.
-Optional: qualifier (verbatim uncertainty or scope from evidence), participants ({role: verbatim mention in evidence}, e.g. caller/recipient/assignee), work_state (offered/requested/planned/assigned/started/in_progress/completed/cancelled), work_reference (verbatim stable task identifier from evidence). Do not assign work or attach completion from an assignee alone. Optional origin or corrects: preceding record_id only for an explicitly referenced copy or correction; include its quote in context. Identical subject, text or value does not prove common origin. Use observed only for reported direct observations, asserted for explicit reported state, action_taken for reported execution, not plans, permission, guesses, questions or forecasts. Distinguish nameplate, loss, supply restored, equipment repaired, and worst-case/conditional exposure. Do not change adjacent assets or infer assignments, obligations, causality or delivery. Use an occurrence instead of inventing a configured property or value."""
+Optional: qualifier (verbatim uncertainty or scope from evidence), participants ({role: verbatim mention in evidence}, e.g. caller/recipient/assignee), work_state (offered/requested/planned/assigned/started/in_progress/completed/cancelled), work_reference (verbatim stable task identifier from evidence). For occurrences extract only a source-stated occurrence_reference (verbatim incident identifier, never the asset/site name) and occurrence_state (open, active, closed, reopened) when the evidence states that lifecycle. Use the same semantic type across updates to the same kind of equipment issue. Do not select or infer grouping targets or lifecycle states. Optional origin: cite a preceding record_id and its copied passage in context only when the forward explicitly identifies that source message by its message ID. A generic Forwarded marker and equal text are not a reference. Optional corrects: preceding record_id only for an explicitly referenced correction; include its quote in context. Use observed only for reported direct observations, asserted for explicit reported state, action_taken for reported execution, not plans, permission, guesses, questions or forecasts. Distinguish nameplate, loss, supply restored, equipment repaired, and worst-case/conditional exposure. Do not change adjacent assets or infer assignments, obligations, causality or delivery. Use an occurrence instead of inventing a configured property or value."""
 DOCUMENT_PROMPT = """
 The current record is recovered document text. Use structure and headers for scope, not as separate claims.
 An authored sheet groups source entries, not necessarily one incident. Tab color is not evidence of completion.
@@ -194,6 +200,17 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     qualifier = grounded("qualifier", [quote])
     phrase = grounded("time_text", [quote])
     work_reference = grounded("work_reference", [quote])
+    occurrence_reference = grounded("occurrence_reference", [quote])
+    occurrence_state = candidate.get("occurrence_state")
+    if occurrence_state is not None and (kind != "occurrence" or not isinstance(occurrence_state, str)
+                                         or occurrence_state not in OCCURRENCE_STATES):
+        raise ValueError("unsupported occurrence state")
+    if occurrence_reference is not None and kind != "occurrence":
+        raise ValueError("occurrence reference requires an occurrence claim")
+    for reference in (occurrence_reference, work_reference):
+        if reference and (not re.search(r"(?<![\w-])" + re.escape(reference) + r"(?![\w-])", quote, re.I)
+                          or subject and reference.casefold() == subject.casefold()):
+            raise ValueError("explicit reference must be a complete identifier distinct from the subject")
     work_state = candidate.get("work_state")
     if work_state is not None and (kind != "work" or not isinstance(work_state, str) or work_state not in WORK_STATES):
         raise ValueError("unsupported work state")
@@ -231,10 +248,8 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
 
     linked = {cite["record_id"]: cite for cite in citations}
     origin = candidate.get("origin")
-    if origin is not None and (not isinstance(origin, str) or origin not in linked
-        or not RELAY.search(quote)
-        or linked[origin]["quote"] not in quote):
-        raise ValueError("copy origin requires an explicit relay marker and matching cited passage")
+    if origin is not None and (not isinstance(origin, str) or origin not in linked):
+        raise ValueError("copy origin must cite a preceding record")
     corrects = candidate.get("corrects")
     if corrects is not None and (not isinstance(corrects, str) or corrects not in linked
         or not CORRECTION.search(quote)):
@@ -249,20 +264,34 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     start = record.body.rfind("\n", 0, cite["start"]) + 1
     end = record.body.find("\n", cite["end"])
     line = record.body if record.channel == "logging" else record.body[start:end if end >= 0 else None]
+    assignees = references.contacts.get((record.scenario, participants.get("assignee", "").casefold()), ())
+    relay = bool(RELAY.search(line)) or origin is not None
+    forward = _FORWARD_REFERENCE.match(line) if origin is not None else None
+    origin_reference = {}
+    if forward and linked[origin]["quote"] in quote and linked[origin]["quote"] in line[forward.end():]:
+        origin_reference = {"record_id": origin, "message_id": forward["message_id"],
+                            "reference_text": forward[0].strip()}
+    factual = not NONFACTUAL.search(line) and not _NEGATION.search(line) and not qualifier
+    groupable = factual and (modality in {"observed", "asserted", "action_taken"} or
+                             kind == "work" and modality == "planned" and work_state in {"planned", "requested"})
+    if event is not None and source_time is not None and event > source_time:
+        groupable = False
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
                 and event is not None and source_time is not None and event <= source_time
-                # Preserve draft/snapshot claims as evidence without treating
-                # publication, repetition, or editorial status as field state.
+                # Drafts and snapshots remain evidence, not field observations.
                 and not (record.metadata.get("draft") or record.metadata.get("snapshot") or record.channel == "eecomm")
-                and not NONFACTUAL.search(line) and not RELAY.search(line) and not qualifier and not origin
+                and not NONFACTUAL.search(line) and not relay and not qualifier
                 and (corrects is not None or not CORRECTION.search(line)))
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,
-            "resolved_subject_id": resolved, "candidate_ids": sorted(matches), "qualifier": qualifier,
+            "resolved_subject_id": resolved, "resolved_subject_type": record_type,
+            "candidate_ids": sorted(matches), "qualifier": qualifier,
             "citation": cite, "context": citations, "participants": participants,
             "attribution": references.author(record),
             "work_reference": work_reference, "work_state": work_state,
-            "work_target": {"scenario": record.scenario, "reference": work_reference} if work_reference else None,
-            "origin": {"type": "copy_of", "record_id": origin} if origin else {"type": "unknown"},
+            "resolved_assignee_id": next(iter(assignees)) if len(assignees) == 1 else None,
+            "occurrence_reference": occurrence_reference, "occurrence_state": occurrence_state,
+            "work_target": None, "groupable": groupable, "relay": relay,
+            "origin": origin_reference,
             "corrects_record_id": corrects, "time_text": phrase, "event_at": iso(event), "time_basis": basis,
             "event_date": _event_date(phrase) if event is None else None,
             "source_available_at": iso(source_time), "projectable": eligible}
