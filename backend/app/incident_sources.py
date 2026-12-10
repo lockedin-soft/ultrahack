@@ -307,6 +307,7 @@ class IncidentSources:
         kind = result["name"]
         state = result.get("occurrence_state")
         action = None
+        operating_asset = None
         restored = set()
         if result["kind"] == "equipment" and kind == "equipment_restricted":
             if any(_CAPABILITY_LOSS.search(clause) for _, clause in _assertion_clauses(row["body"], result["citation"])):
@@ -335,9 +336,12 @@ class IncidentSources:
             if action and action != "observe" and not result.get("event_at"):
                 action = "unclear"
         elif result["kind"] == "property" and kind == "operating_status" and row["active_claim"]:
+            operating_asset = result.get("resolved_subject_id")
+            if not operating_asset:
+                return None
             action = "update"
-            if result.get("value") == "in_service" and result.get("resolved_subject_id"):
-                restored = {result["resolved_subject_id"]}
+            if result.get("value") == "in_service":
+                restored = {operating_asset}
         if action is None:
             return None
         attribution = result.get("attribution", {})
@@ -346,13 +350,18 @@ class IncidentSources:
         cite = result["citation"]
         reference = result.get("occurrence_reference")
         outage_stations = self._status_assets(row["body"], cite, _STATION_OUT, kinds={"station"}) if action == "impact" else set()
-        subjects = restored if action == "update" and restored else set(self._subjects(result, row, None))
+        if operating_asset:
+            subjects = {operating_asset}
+        else:
+            subjects = restored if action == "update" and restored else set(self._subjects(result, row, None))
         if action == "impact" and kind == "operational_impact":
             # A place mentioned as a direction or landmark does not establish a station outage.
             subjects = {asset for asset in subjects if asset.startswith("circuit:")}
             if not (subjects or outage_stations):
                 action = "unclear"
-        identity = f"{row['record_id']}\0{cite['start']}\0{cite['end']}\0{action}\0{kind}\0{reference or ''}"
+        # Multiple circuit facts can cite the same sentence with different status values.
+        identity_kind = f"{kind}:{result['value']}" if operating_asset else kind
+        identity = f"{row['record_id']}\0{cite['start']}\0{cite['end']}\0{action}\0{identity_kind}\0{reference or ''}"
         return Report(
             id=sha256(identity.encode()).hexdigest(),
             available_at=datetime.fromisoformat(result["source_available_at"]),

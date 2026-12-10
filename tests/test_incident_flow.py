@@ -1,8 +1,10 @@
 from datetime import UTC, datetime, timedelta
+from dataclasses import replace
 import json
 from pathlib import Path
 
 from backend.app.incident_flow import Evidence, Report, replay
+from backend.app.incident_phases import display_fields
 from backend.import_dataset import DEFAULT_ROOT
 from backend.replay_incidents import replay_source_reports
 
@@ -46,6 +48,19 @@ def test_overlap_keeps_distinct_cases_for_review():
     assert decisions[-1].reason == "multiple_active_incidents"
 
 
+def test_partial_recovery_keeps_incident_out_until_remaining_circuit_returns():
+    trip = report(1, "impact", ["circuit:a", "circuit:b"])
+    first = replace(report(2, "update", ["circuit:a"]), restores_supply=True)
+    last = replace(report(3, "update", ["circuit:b"]), restores_supply=True)
+    (incident,), _ = replay("exercise", [trip, first, last], frozenset({"control-room"}))
+    markers = display_fields(incident, {})["phase_markers"]
+    assert [(marker["state"], marker["text"]) for marker in markers] == [
+        ("out", "Incident opened. Circuit a, Circuit b went out."),
+        ("out", "Circuit a returned to service."),
+        ("restored", "Circuit b returned to service."),
+    ]
+
+
 def test_original_s1_replay_has_source_backed_triggers_and_one_explicit_closure():
     review = Path(__file__).with_name("fixtures") / "s1-incident-report-review.json"
     result = replay_source_reports(DEFAULT_ROOT, "SYN-2027-S1", json.loads(review.read_bytes()))
@@ -66,8 +81,6 @@ def test_original_s1_replay_has_source_backed_triggers_and_one_explicit_closure(
 
 
 def test_explicit_report_reference_can_extend_an_incident_to_another_asset():
-    from dataclasses import replace
-
     opened = replace(report(1, "impact", ["a"]), reference="ext-17")
     extension = replace(report(2, "impact", ["b"]), reference="ext-17")
     independent = replace(report(3, "impact", ["b"]), reference="ext-18")
