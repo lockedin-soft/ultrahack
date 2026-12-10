@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 from backend.app import main
 from backend.app import supabase_audit
@@ -95,6 +96,29 @@ def test_workspace_config_exposes_only_the_publishable_settings(monkeypatch, aud
         unavailable = client.get("/api/auth/config")
         assert unavailable.status_code == 503
         assert unavailable.headers["cache-control"] == "no-store"
+
+
+def test_workspace_can_read_replay_without_receiving_importer_decisions(monkeypatch, audit_settings):
+    monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "service-importer")
+    monkeypatch.setattr(main, "read_incidents", lambda *_args: {"incidents": [], "decisions": ["import audit evidence"]})
+
+    def authorize(_config, authorization):
+        if authorization != "Bearer workspace-reader":
+            raise HTTPException(401)
+
+    monkeypatch.setattr(main, "authorize_supabase_audit", authorize)
+    with TestClient(main.app) as client:
+        route = f"/api/incidents?scenario_id=SYN-2027-S1&projection_id={uuid4()}"
+        assert client.get(route).status_code == 401
+        assert client.get(route, headers={"Authorization": "Bearer forged"}).status_code == 401
+        workspace = client.get(route, headers={"Authorization": "Bearer workspace-reader"}).raise_for_status()
+        assert workspace.json() == {"incidents": []}
+        assert workspace.headers["cache-control"] == "no-store"
+        importer = client.get(route, headers={"Authorization": "Bearer service-importer"}).raise_for_status()
+        assert importer.json()["decisions"] == ["import audit evidence"]
+        response = client.get("/api/source-evidence", headers={"Authorization": "Bearer workspace-reader"},
+                              params={"scenario_id": "SYN-2027-S1", "projection_id": str(uuid4())})
+        assert response.status_code == 401
 
 
 def test_audit_config_reads_the_mounted_secret_on_each_request(monkeypatch, tmp_path):

@@ -16,7 +16,7 @@ from sqlalchemy import Connection, text
 from ..import_dataset import LOCAL_ZONE
 
 from .claims import _claim_value_matches, iso, loads
-from .dashboard_figures import FIGURE_GUIDANCE, figure_evidence, figure_hints, figure_prompt, figure_scope
+from .dashboard_figures import FIGURE_GUIDANCE, figure_evidence, figure_hints, figure_prompt, figure_scope, rejects_other_power
 from .equipment_observations import EQUIPMENT_STATES, equipment_mentions
 from .import_document_evidence import NAMES as DOCUMENT_EVIDENCE_NAMES
 from .import_grouping import OCCURRENCE_STATES, evidence_only_source
@@ -25,7 +25,7 @@ from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
 from .people_evidence import PEOPLE_EVENT, grid_target, grid_targets, roster_person
 from .press_updates import PRESS_GUIDANCE, press_source, press_update
 
-VERSION = "conversational-v13"
+VERSION = "conversational-v14"
 DOCUMENT_VERSION = "document-v7"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
@@ -101,12 +101,16 @@ _ENUM_SOURCE_ALIASES = {
     },
 }
 _NUMBERED_CIRCUIT = r"[0-9]{3}\.[0-9]{3}"
+_CIRCUIT_ROUTE = r"[^\W\d_]+(?:-[^\W\d_]+)+"
+_CIRCUIT_SUBJECT = re.compile(rf"({_NUMBERED_CIRCUIT})\s+{_CIRCUIT_ROUTE}", re.I)
 _CIRCUIT_TRIP_LIST = re.compile(
-    rf"!?(?P<circuits>{_NUMBERED_CIRCUIT}(?:\s+et\s+{_NUMBERED_CIRCUIT})*)\s+déclenchés?", re.I,
+    rf"!?(?P<circuits>{_NUMBERED_CIRCUIT}(?:\s+et\s+{_NUMBERED_CIRCUIT})*)"
+    rf"(?:\s+{_CIRCUIT_ROUTE})?\s+déclenchés?(?:\s+\([^()?]+\))?", re.I,
 )
 _CIRCUIT_OUT = re.compile(
-    rf"!(?P<circuits>{_NUMBERED_CIRCUIT})(?:\s+[^\W\d_]+(?:-[^\W\d_]+)+)?\s+uit", re.I,
+    rf"!(?P<circuits>{_NUMBERED_CIRCUIT})(?:\s+{_CIRCUIT_ROUTE})?\s+uit", re.I,
 )
+_CIRCUIT_HOLD = re.compile(rf"(?P<circuits>{_NUMBERED_CIRCUIT})\s+tient", re.I)
 # The explicit numbered forms above require all cited aliases to resolve to circuits.
 
 CORRECTION = re.compile(r"\b(?:correction|corrects|corrige|rectification|correctie|corrigeert)\b", re.I)
@@ -501,17 +505,19 @@ def _assertion_clauses(body: str, citation: dict, *, maintenance_status: bool = 
                 yield offset + lo, statement[lo:hi]
 
 
-def _numbered_circuit_outages(clause: str, references: References) -> set[str]:
+def _numbered_circuit_status(clause: str, references: References) -> tuple[set[str], str | None]:
     report = _CIRCUIT_TRIP_LIST.fullmatch(clause) or _CIRCUIT_OUT.fullmatch(clause)
+    state = "out_of_service" if report else "in_service"
+    report = report or _CIRCUIT_HOLD.fullmatch(clause)
     if report is None:
-        return set()
+        return set(), None
     circuits = set()
     for number in re.findall(_NUMBERED_CIRCUIT, report["circuits"]):
         matches = references.aliases.get(number, {})
         if len(matches) != 1 or next(iter(matches.values())) != "circuit":
-            return set()
+            return set(), None
         circuits.update(matches)
-    return circuits
+    return circuits, state
 
 
 def _maintenance_reply_assets(clause: str, references: References) -> set[str]:
@@ -604,8 +610,9 @@ def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str
             continue
         if name in ASSET_WORK_STATE_GUIDANCE and _PENDING_WORK_STATE.search(clause):
             continue
-        if name == "operating_status" and subject_id in _numbered_circuit_outages(clause.strip(), references):
-            if value != "out_of_service":
+        circuits, state = _numbered_circuit_status(clause.strip(), references) if name == "operating_status" else (set(), None)
+        if subject_id in circuits:
+            if value != state:
                 return False
             first = offset + len(clause) - len(clause.lstrip())
             last = offset + len(clause.rstrip())
@@ -647,7 +654,8 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     if personnel != (name == PEOPLE_EVENT) or (not personnel and candidate.keys() & {"person", "assignment", "on_site"}):
         raise ValueError("unsupported personnel event")
     scoped_occurrence = workbook if kind == "occurrence" else None
-    if not equipment and not personnel and (kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE):
+    if not equipment and not personnel and (kind != "property" or
+            name not in ASSET_WORK_STATE_GUIDANCE and name != "operating_status"):
         workbook = None
     cite = _citation(record, candidate, "evidence")
     quote = cite["quote"]
@@ -778,6 +786,11 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     if "span" in cite:
         line = quote  # PDF clause slots are only issued for evidence-only snapshots.
     matches = references.aliases.get(subject.casefold(), {}) if subject else {}
+    if not matches and kind == "property" and name == "operating_status" and subject:
+        numbered_route = _CIRCUIT_SUBJECT.fullmatch(subject)
+        if numbered_route:
+            matches = {identifier: asset_type for identifier, asset_type in
+                       references.aliases.get(numbered_route[1], {}).items() if asset_type == "circuit"}
     resolved, record_type = next(iter(matches.items())) if len(matches) == 1 else (None, None)
     if dashboard_figure:
         resolved, record_type = figure_scope(name, record, line, citations, previous, config, references)
@@ -868,13 +881,15 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     estimated = False
     if dashboard_figure:
         state_supported, value, estimated = figure_evidence(name, value, line, quote)
+    corrected_power = (dashboard_figure and name in {"offshore_lost_mw", "imports_mw"} and qualifier
+                       and CORRECTION.search(line) and rejects_other_power(qualifier, value))
     factual_modality = modality in {"observed", "asserted"} or (dashboard_figure and name == "load_shedding" and modality == "action_taken")
     eligible = (kind == "property" and factual_modality and compatible
                 and (not workbook or resolved == workbook.asset_id)
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
                 and not evidence_only_source(record)
-                and state_supported and not proposed and not relay and (not qualifier or estimated)
+                and state_supported and not proposed and not relay and (not qualifier or estimated or corrected_power)
                 and not approximate_numeric_value and (dashboard_figure or corrects is not None or not CORRECTION.search(line)))
     press = press_update(record, config, candidate, cite, iso(available(record))) if not relay else None
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,

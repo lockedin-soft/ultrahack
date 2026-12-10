@@ -5,16 +5,17 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { actionStatus, seconds, waited, type ActionStatus, type IncidentAction } from './model';
 
-const ORDER: ActionStatus[] = ['open', 'in-progress', 'prepared'];
+const ORDER: ActionStatus[] = ['open', 'in-progress', 'prepared', 'unknown'];
 const BAR: Record<ActionStatus, string> = {
   open: 'bg-op-degraded',
   'in-progress': 'bg-primary',
   prepared: 'bg-op-unknown',
+  unknown: 'bg-op-unknown',
 };
 
 /** Open actions at `now`, the ones nobody has logged progress on first, with a filter by status. Each action shows its owner and how long it has waited. */
 export function ActionList({ actions, now, filters = true, showIncident }: {
-  actions: readonly (IncidentAction & { incident?: string })[];
+  actions: readonly (IncidentAction & { status: ActionStatus; incident?: string })[];
   now: number;
   filters?: boolean;
   showIncident?: boolean;

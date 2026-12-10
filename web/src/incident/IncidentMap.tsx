@@ -3,21 +3,33 @@ import { LocateFixed, Minus, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Pressable } from '@/components/ui/pressable';
 import { cn } from '@/lib/utils';
-import type { IncidentMapData, Point } from './incident-map';
+import { belgiumOverview, type IncidentMapData, type Point } from './incident-map';
 import { stateTone } from './model';
 
 const points = (line: readonly Point[]) => line.map(([x, y]) => `${x},${y}`).join(' ');
+const polygonPath = (outline: readonly (readonly Point[])[]) => outline.map((ring) => `M${points(ring)}Z`).join(' ');
+const belgiumPath = polygonPath(belgiumOverview.outline);
+const neighbouringPaths = belgiumOverview.neighbouringLand.map(polygonPath);
 /** The smallest area the map shows, in km, so one station does not fill the whole frame. */
 const MIN_SPAN = 36;
 const ZOOMS = [1, 1.6, 2.6, 4];
+const CITY_LABEL_POSITION = {
+  right: 'left-1.5 -translate-y-1/2',
+  left: 'right-1.5 -translate-y-1/2',
+  above: 'bottom-1.5 -translate-x-1/2',
+  below: 'top-1.5 -translate-x-1/2',
+} as const;
+type LabelSide = keyof typeof CITY_LABEL_POSITION;
+const CITY_LABEL_SIDES: LabelSide[] = ['right', 'left', 'above', 'below'];
 
 /**
  * A flat drawing of the involved grid: the incident's lines and stations in their state colours over the quiet 220/380 kV grid.
  * It fits the involved assets on first view. `compact` hides controls and secondary labels for previews.
  */
-export function IncidentMap({ data, compact = false, legend = true, selected, onSelect, label }: {
+export function IncidentMap({ data, compact = false, countryOverview = false, legend = true, selected, onSelect, label }: {
   data: IncidentMapData;
   compact?: boolean;
+  countryOverview?: boolean;
   /** The count of assets by state under the map. Off in thumbnails. */
   legend?: boolean;
   selected?: string;
@@ -42,18 +54,19 @@ export function IncidentMap({ data, compact = false, legend = true, selected, on
   const selectedLine = data.lines.find(({ id }) => id === selected);
   const selectedStation = data.stations.find(({ id }) => id === selected);
   const box = useMemo(() => {
-    const [minX, minY, maxX, maxY] = data.focus;
+    const [minX, minY, maxX, maxY] = countryOverview ? belgiumOverview.focus : data.focus;
     const centre = selectedStation?.point
       ?? (selectedLine ? selectedLine.points[Math.floor(selectedLine.points.length / 2)] : undefined)
       ?? [(minX + maxX) / 2, (minY + maxY) / 2];
-    // 25% room around the involved assets, so labels at the edge stay readable.
-    let width = Math.max(MIN_SPAN, (maxX - minX) * 1.5);
-    let height = Math.max(MIN_SPAN / aspect, (maxY - minY) * 1.5);
+    // Leave room for labels beyond the edge of the focused area.
+    const padding = countryOverview ? 1.2 : 1.5;
+    let width = Math.max(MIN_SPAN, (maxX - minX) * padding);
+    let height = Math.max(MIN_SPAN / aspect, (maxY - minY) * padding);
     if (width / height > aspect) height = width / aspect; else width = height * aspect;
     width /= ZOOMS[zoom];
     height /= ZOOMS[zoom];
     return { x: centre[0] - width / 2, y: centre[1] - height / 2, width, height };
-  }, [data.focus, aspect, zoom, selectedLine, selectedStation]);
+  }, [data.focus, countryOverview, aspect, zoom, selectedLine, selectedStation]);
 
   const at = ([x, y]: Point) => ({ left: `${100 * (x - box.x) / box.width}%`, top: `${100 * (y - box.y) / box.height}%` });
   const inside = ([x, y]: Point) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
@@ -63,28 +76,50 @@ export function IncidentMap({ data, compact = false, legend = true, selected, on
   const info = selectedLine ?? selectedStation;
 
   // Labels go on in order of severity. A label that would overlap one already placed is left off; its marker stays.
-  const PRIORITY = { out: 0, atRisk: 1, underControl: 2, restored: 3, planned: 4, normal: 5, endpoint: 6 } as const;
+  const PRIORITY = { out: 0, atRisk: 1, underControl: 2, restored: 3, planned: 4, normal: 5, unknown: 6, endpoint: 7 } as const;
   const toPx = ([px, py]: Point) => [(px - box.x) / box.width * frameWidth, (py - box.y) / box.height * frameWidth / aspect];
   // Every marker is an obstacle, so a label never runs through another station.
   const placed = data.stations.filter(({ point }) => inside(point)).map(({ id, point }) => {
     const [x, y] = toPx(point);
     return { id, x0: x - 6, x1: x + 6, y0: y - 6, y1: y + 6 };
   });
-  const labelled = new Set<string>();
-  for (const station of [...data.stations].sort((a, b) => PRIORITY[a.state] - PRIORITY[b.state])) {
-    if (!inside(station.point)) continue;
-    const [x, y] = toPx(station.point);
-    const rect = { id: station.id, x0: x + 8, x1: x + 14 + station.label.length * 6, y0: y - 7, y1: y + 7 };
-    if (placed.some((o) => o.id !== station.id && rect.x0 < o.x1 && rect.x1 > o.x0 && rect.y0 < o.y1 && rect.y1 > o.y0)) continue;
+  function placeLabel(id: string, label: string, point: Point, side: LabelSide = 'right') {
+    if (!inside(point)) return false;
+    const [x, y] = toPx(point);
+    const width = 6 + label.length * 6;
+    const x0 = side === 'right' ? x + 8 : side === 'left' ? x - 8 - width : x - width / 2;
+    const y0 = side === 'above' ? y - 21 : side === 'below' ? y + 7 : y - 7;
+    const rect = { id, x0, x1: x0 + width, y0, y1: y0 + 14 };
+    if (rect.x0 < 0 || rect.x1 > frameWidth || rect.y0 < 0 || rect.y1 > frameWidth / aspect) return false;
+    if (placed.some((o) => o.id !== id && rect.x0 < o.x1 && rect.x1 > o.x0 && rect.y0 < o.y1 && rect.y1 > o.y0)) return false;
     placed.push(rect);
-    labelled.add(station.id);
+    return true;
   }
+  const labelled = new Set([...data.stations].sort((a, b) => PRIORITY[a.state] - PRIORITY[b.state])
+    .filter(({ id, label, point }) => placeLabel(id, label, point)).map(({ id }) => id));
+  const labelledStationNames = new Set(data.stations.filter(({ id }) => labelled.has(id)).map(({ label }) => label));
+  const places = countryOverview ? [
+    ...belgiumOverview.countries.map((place) => ({ ...place, country: true })),
+    ...belgiumOverview.cities.map((place) => ({ ...place, country: false })),
+  ].flatMap((place) => {
+    const { label, point } = place;
+    if (labelledStationNames.has(label)) return [];
+    const side = CITY_LABEL_SIDES.find((side) => placeLabel(`place-${label}`, label, point, side));
+    return side ? [{ ...place, side }] : [];
+  }) : [];
 
   return (
     <div className="flex size-full min-h-0 flex-col">
-      <div ref={frame} aria-label={label} role="img" className="relative min-h-0 flex-1 overflow-hidden bg-background">
+      <div ref={frame} aria-label={label} role="img" className="relative min-h-0 flex-1 overflow-hidden bg-background"
+        style={countryOverview ? { backgroundColor: 'var(--map-water)' } : undefined}>
         {/* ds-allow: map geometry. The drawing plane comes from the grid data, colours from the --op-* tokens. */}
         <svg aria-hidden="true" className="absolute inset-0 size-full" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} preserveAspectRatio="none">
+          {countryOverview && neighbouringPaths.map((path, index) => (
+            <path key={index} d={path} fill="var(--map-river)" fillRule="evenodd" stroke="var(--map-boundary)"
+              strokeOpacity={0.65} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+          ))}
+          {countryOverview && <path d={belgiumPath} fill="var(--map-land)" fillRule="evenodd" stroke="var(--map-boundary)"
+            strokeWidth={1} vectorEffect="non-scaling-stroke" />}
           {data.background.map((line, index) => (
             <polyline key={index} points={points(line)} fill="none" stroke="var(--line-strong)" strokeOpacity={0.55} strokeWidth={1} vectorEffect="non-scaling-stroke" />
           ))}
@@ -100,6 +135,14 @@ export function IncidentMap({ data, compact = false, legend = true, selected, on
             );
           })}
         </svg>
+
+        {places.map(({ label, point, side, country }) => (
+          <span key={label} className="pointer-events-none absolute text-3xs text-text-tertiary" style={at(point)}>
+            {!country && <span className="absolute size-1 -translate-1/2 rounded-full bg-text-tertiary" />}
+            <span className={cn('absolute whitespace-nowrap', CITY_LABEL_POSITION[side],
+              country ? 'font-semibold uppercase tracking-wide' : 'rounded-xs bg-background/80 px-0.5')}>{label}</span>
+          </span>
+        ))}
 
         {data.lines.filter(({ disputed, points: p }) => disputed && inside(p[Math.floor(p.length / 2)])).map((line) => (
           <span key={`q-${line.id}`} aria-hidden="true"

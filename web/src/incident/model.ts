@@ -4,7 +4,7 @@
   replayed: the Dashboard and an incident show only what was known at the clock's time.
   Components take everything through props; the data comes from app/winter-storm/.
 */
-import type { AssetState } from '@/map/incident-timeline';
+import type { AssetState } from '@/map/grid-adapter';
 
 /** A time on the crisis day, "HH:MM", local to the crisis. */
 export type Clock = string;
@@ -33,15 +33,16 @@ export type LogEntry = {
 };
 
 /** The status of an action in the workbook's ACTIES list: open, in progress ("ongoing", "en cours") or prepared. Closing is `closedAt`. */
-export type ActionStatus = 'open' | 'in-progress' | 'prepared';
+export type ActionStatus = 'open' | 'in-progress' | 'prepared' | 'unknown';
 
 export type IncidentAction = {
   id: string;
   at: Clock;
   title: string;
+  scope: 'incident' | 'crisis' | 'unassigned';
   /** The crisis cell that owns it. */
   owner: string;
-  status: ActionStatus;
+  status: ActionStatus | 'completed';
   closedAt?: Clock;
   /** The status as written in the workbook, for example "en cours" or "closed 17:30". */
   logged?: string;
@@ -49,7 +50,10 @@ export type IncidentAction = {
   detail?: string;
 };
 
-export type Person = { id: string; name: string; role: string; team: string; organisation: string; onSite: boolean; firstAt: Clock };
+export type Person = {
+  id: string; name: string; role: string; team: string; organisation: string;
+  onSite: boolean | null; firstAt: Clock; assignment?: string;
+};
 
 export type ConflictReport = { value: string; source: string; at: Clock };
 /** A report that arrives after the conflict was raised. It backs one of the two versions; one that contradicts the resolution reopens it. */
@@ -107,20 +111,20 @@ export type ExternalMessage = {
   by: string;
   title: string;
   text?: string;
-  lang: Lang;
+  lang: Lang | 'de' | null;
 };
 
-export type Figure = { label: string; points: readonly { at: Clock; value: string }[] };
+export type Figure = { label: string; points: readonly { at: Clock; value: string }[]; note?: string };
 export type Phase = { at: Clock; state: StateKey; text: string };
 
 export type Incident = {
   id: string;
   /** The tab in the logging workbook. */
-  tab: string;
+  tab?: string;
   number: number;
   title: string;
-  location: string;
-  region: 'North' | 'South' | 'National';
+  location?: string;
+  region?: 'North' | 'South' | 'National';
   kind: 'line' | 'substation' | 'system';
   description: string;
   /** Assets of the map scenario that belong to this incident, by circuit ID or station name. */
@@ -133,23 +137,19 @@ export type Incident = {
   actions: readonly IncidentAction[];
   conflicts: readonly IncidentConflict[];
   people: readonly Person[];
-  site: SiteSchema;
+  site: SiteSchema | null;
 };
 
 export type Crisis = {
   id: string;
   scenarioId: string;
   title: string;
-  location: string;
-  description: string;
   date: string;
   timeZone: string;
   start: Clock;
   end: Clock;
   /** The moment the screens open at. */
   initial: Clock;
-  level: 1 | 2 | 3;
-  phases: readonly Phase[];
   figures: readonly Figure[];
   incidents: readonly Incident[];
   /** Actions that belong to no single incident. */
@@ -184,10 +184,12 @@ export function waited(at: Clock, now: number) {
 export const latest = <T extends { at: Clock }>(items: readonly T[], now: number) => items.filter(({ at }) => known(at, now)).at(-1);
 export const phaseAt = (phases: readonly Phase[], now: number) => latest(phases, now);
 export const figureAt = (figure: Figure, now: number) => latest(figure.points, now)?.value;
-export const nodeStateAt = (node: SiteNode, now: number) => latest(node.states, now) ?? node.states[0];
+export const nodeStateAt = (node: SiteNode, now: number) => latest(node.states, now);
 
 export const openActions = (actions: readonly IncidentAction[], now: number) =>
-  actions.filter(({ at, closedAt }) => known(at, now) && !(closedAt && known(closedAt, now)));
+  actions.filter((action): action is IncidentAction & { status: ActionStatus } =>
+    action.status !== 'completed' &&
+    known(action.at, now) && !(action.closedAt && known(action.closedAt, now)));
 
 export function conflictsAt(conflicts: readonly IncidentConflict[], now: number) {
   const raised = conflicts.filter(({ openedAt, reports }) => openedAt
@@ -221,6 +223,7 @@ export const actionStatus: Record<ActionStatus, { label: string; badge: 'degrade
   open: { label: 'Open', badge: 'degraded' },
   'in-progress': { label: 'In progress', badge: 'outline' },
   prepared: { label: 'Prepared', badge: 'unknown' },
+  unknown: { label: 'Status not recorded', badge: 'unknown' },
 };
 
 /** An action still marked open in the workbook: nobody has logged progress on it. */

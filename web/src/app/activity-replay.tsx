@@ -4,28 +4,16 @@ import { clockOf, seconds } from '@/incident/model';
 import { TimelineView } from '@/timeline/TimelineView';
 import { useWinterStormFacts } from '@/map/use-winter-storm-facts';
 import { ActivityFacts } from './activity-facts';
-import { PLACEHOLDER } from './placeholder-data';
-import { WINTER_STORM } from './winter-storm/crisis';
+import { workspaceCopy } from './workspace-copy';
+import { winterStorm } from './winter-storm/replay';
 import type { ActivityFact } from './winter-storm/backend-replay';
 
-const start = seconds(WINTER_STORM.start);
-const end = seconds(WINTER_STORM.end);
-const defaultTime = seconds(WINTER_STORM.initial);
-const milestoneLabels: Record<string, string> = {
-  '13:45': 'Code orange',
-  '14:50': 'Offshore wind loss',
-  '15:12': 'Arlon at N-0',
-  '16:55': 'Federal response',
-  '18:15': 'Peak margin restored',
-  '19:46': 'Peak without shedding',
-  '20:47': 'Shift handover',
-};
-const milestones = WINTER_STORM.phases.map(({ at, text }) => ({
-  time: seconds(at), label: milestoneLabels[at] ?? text, detail: text,
-}));
+const start = seconds(winterStorm.start);
+const end = seconds(winterStorm.end);
+const defaultTime = seconds(winterStorm.initial);
 const speeds = [15, 30, 120];
 const labels = {
-  ...PLACEHOLDER.replay,
+  ...workspaceCopy.replay,
   title: 'Activity replay',
   restart: 'Replay from the start',
   end: 'Back to end',
@@ -45,10 +33,10 @@ export function ActivityReplay({ facts, reportStatus }: { facts: ActivityFact[];
   const reportTimes = useMemo(() => [...new Map(facts.flatMap(({ reports }) =>
     reports.map(({ id, at }) => [id, seconds(at)] as const))).values()], [facts]);
   const minute = Math.floor(time / 60);
-  const { snapshot } = useWinterStormFacts(WINTER_STORM.date, minute, playing);
+  const { snapshot } = useWinterStormFacts(winterStorm.date, minute, playing);
 
   return (
-    <TimelineView eventTimes={reportTimes} milestones={milestones} start={start} end={end} time={time} tickInterval={1800} playing={playing}
+    <TimelineView eventTimes={reportTimes} milestones={[]} start={start} end={end} time={time} tickInterval={1800} playing={playing}
       speed={speed} speeds={speeds} formatTime={clockOf} labels={labels} onSpeedChange={setSpeed}
       onSeek={(next) => { stop(); setTime(next); }}
       onRestart={() => { setTime(start); setPlaying(true); }}

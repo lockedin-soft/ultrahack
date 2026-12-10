@@ -88,13 +88,13 @@ reports. The final column tracks missing backend data.
 | Screen or panel | What the screen reads today | What the backend can provide | Backend data still needed |
 | --- | --- | --- | --- |
 | Map and Reported facts | `/api/facts` for operating status at the slider time, report evidence, and conflicts. Bundled grid geometry by asset ID. | The same facts, plus isolation and planned maintenance in `grid-v2` and later. | — |
-| Dashboard | `/api/facts` for the map, assets-out count, latest facts, and conflicts. Bundled figures and press updates. | `grid-v3` supplies regional customer outage estimates, offshore loss, imports, and load shedding. `/api/facts?include_press=true` adds the press feed. | A crisis-wide customer outage total with verified coverage. |
-| Dashboard incident cards and Incident header | Bundled incident list, titles, phases, and solved times. | `/api/incidents` supplies incident IDs, display titles, affected assets, opening reports, timestamped phases, and closure times. | — |
-| Incident map, log, and Conflict Room | `/api/facts` for asset status, report history, and conflicts. Bundled incident-to-asset links scope each screen. | Backend incident asset IDs and linked reports from `/api/incidents`, with asset status and conflicts from `/api/facts`. | — |
-| Incident actions and Dashboard action count | Bundled action workbook rows. | `/api/incidents` supplies actions from the original S1 workbook with incident or crisis scope, recorded owners, and explicitly timed status updates. Unresolved actions are returned for review. | — |
-| Incident people | People from the original logs matched to the roster in the bundled replay. | `/api/incidents` supplies roster contacts, their first linked report, and cited assignments and on-site status. | — |
-| Incident site diagram | Bundled equipment, connections, and status changes based on the exercise logs. | `/api/incidents` supplies the grid connections for the incident's sites and timestamped equipment conditions cited from reports. | Detailed switchyard wiring where the source grid has no component-level connections. |
-| Activity | Report history, facts, and conflicts from `/api/facts`. Bundled milestone labels and times. | Report history, facts, and conflicts. | Timestamped replay milestones with labels and details. |
+| Dashboard | `/api/incidents` supplies affected assets for Grid situation and confirmed asset-specific reports where status facts are missing. `/api/facts?include_press=true` supplies asset status, figures, and press updates. Keyed fact reads supply report history and conflicts. | `grid-v3` supplies regional customer outage estimates, offshore loss, imports, and load shedding. | A crisis-wide customer outage total with verified coverage. |
+| Dashboard incident cards and Incident header | `/api/incidents` at the replay playhead. | Incident IDs, titles, affected assets, opening reports, timestamped phases, and closure times. | — |
+| Incident map, log, and Conflict Room | Incident asset IDs and linked reports from `/api/incidents`, with asset status and conflicts from `/api/facts`. | Scoped map data, report history, conflict evidence, and recorded resolutions. | — |
+| Incident actions and Dashboard action count | `/api/incidents` at the replay playhead. | Workbook actions with scope, owners, and explicitly timed status updates. | — |
+| Incident people | `/api/incidents` at the replay playhead. | Roster contacts, their first linked report, and cited assignments and on-site status. | — |
+| Incident site diagram | `/api/incidents` at the replay playhead. | Grid connections and timestamped equipment conditions cited from reports. | Detailed switchyard wiring where the source grid has no component-level connections. |
+| Activity | Report history, facts, and conflicts from `/api/facts`. | Report history, facts, and conflicts. | Timestamped replay milestones with labels and details. |
 
 See the [frontend–backend contract](docs/frontend-backend-contract.md) for payload details.
 
@@ -586,19 +586,20 @@ resolves to `web/src/`.
 
 The home page requires Google sign-in through Supabase. After sign-in, the
 workspace and the `#/design-system` reference are available. The gate controls
-access through the browser UI. The demo assets are served as static files, and
-the backend APIs use their own access rules.
+access through the browser UI. Incident reads also validate the signed-in
+workspace session on the backend.
 
-Winter storm Aurel uses the same pinned projection from `/env/s1/api/facts`
-for the Map, Reported facts, and the Dashboard and incident maps. Activity and
-the incident logs use evidence from the projected fact keys. Vite proxies the
-path to the shared read-only exercise API. Grid geometry is bundled with the
-app. For a seeded local deployment, set `VITE_S1_FACTS_PATH=/api/facts` and
+Winter storm Aurel reads the same pinned projection through
+`/env/s1/api/facts` and `/env/s1/api/incidents`. Vite proxies both paths
+to the shared exercise API. The frontend bundles grid geometry and replay
+settings. For a seeded local deployment, set `VITE_S1_FACTS_PATH=/api/facts` and
 `VITE_S1_PROJECTION_ID` to the projection ID printed by the grid loader. Pass
 the same values as build arguments for the combined Docker image.
 
 For local UI testing without Google sign-in, set `VITE_DISABLE_AUTH=1` in
 `web/.env.local` and start the Vite dev server on `http://127.0.0.1:5173/`.
+Set `ULTRAHACK_IMPORT_TOKEN` in the local backend and Vite process
+environments to let the loopback proxy authenticate incident reads.
 Set it to `0` and restart Vite to test sign-in again. The flag only applies
 to the Vite dev server on a loopback host. Vite preview and built releases
 require sign-in.

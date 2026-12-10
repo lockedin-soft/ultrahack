@@ -35,7 +35,7 @@ _CASE_CLOSED = re.compile(
 )
 _POWER_RESTORED = (r"(?:restored|regained power|returned to service|back in service|re[- ]?energi[sz]ed|"
                    r"remis(?:e|es)? en service|terug in dienst|(?:weer |terug )?onder spanning)")
-_STATION_OUT = r"(?:lost power|without power|spanningsloos|hors tension|sans courant)"
+_STATION_OUT = r"(?:lost power|without power|out of service|spanningsloos|hors tension|sans courant)"
 _CLOCK = re.compile(r"(?:[01]?\d|2[0-3])[:hu][0-5]\d(?::[0-5]\d)?", re.I)
 ACTION_SCOPES = ("incident_action", "crisis_action", "unassigned_action")
 _ACTION_STATUSES = {
@@ -221,14 +221,26 @@ class IncidentSources:
         areas = self.policy["workbook"]["cells"][entry.cell]
         if areas and not self._areas(asset).intersection(areas):
             return None
+        return self._description_scope(row, entry, asset, scope_text)
+
+    def _description_scope(self, row, entry: WorkbookEntry, asset: str, scope_text: str) -> WorkbookStatusScope | None:
         aliases = self.references.prompt_refs([scope_text])
         subject = max((alias for alias, matches in aliases.items() if set(matches) == {asset}),
-                      key=lambda alias: (len(alias), alias))
+                      key=lambda alias: (len(alias), alias), default=None)
         description = next((segment for segment in row["metadata"]["segments"]
                             if re.fullmatch(r"D\d+", segment["locator"].rsplit("!", 1)[-1])), None)
-        if description is None:
+        if not subject or description is None:
             return None
         return WorkbookStatusScope(asset, subject, entry.at, description["start"], description["end"])
+
+    def workbook_recovery_scopes(self, row, result: dict) -> list[WorkbookStatusScope]:
+        entry = self.workbook_entry(row)
+        if not entry or not (report := self._workbook_report(row, result, entry)):
+            return []
+        if not report.restores_supply or not self.authorize(report):
+            return []
+        return [scope for asset in report.subjects
+                if (scope := self._description_scope(row, entry, asset, entry.description))]
 
     def _subjects(self, result: dict, row, entry: WorkbookEntry | None) -> tuple[str, ...]:
         grounded = result.get("resolved_subject_id")
@@ -335,6 +347,11 @@ class IncidentSources:
         reference = result.get("occurrence_reference")
         outage_stations = self._status_assets(row["body"], cite, _STATION_OUT, kinds={"station"}) if action == "impact" else set()
         subjects = restored if action == "update" and restored else set(self._subjects(result, row, None))
+        if action == "impact" and kind == "operational_impact":
+            # A place mentioned as a direction or landmark does not establish a station outage.
+            subjects = {asset for asset in subjects if asset.startswith("circuit:")}
+            if not (subjects or outage_stations):
+                action = "unclear"
         identity = f"{row['record_id']}\0{cite['start']}\0{cite['end']}\0{action}\0{kind}\0{reference or ''}"
         return Report(
             id=sha256(identity.encode()).hexdigest(),

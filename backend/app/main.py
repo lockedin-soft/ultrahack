@@ -69,6 +69,21 @@ def _authorize_source_evidence(authorization: Annotated[str | None, Header()] = 
         raise HTTPException(401, "source evidence bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
 
+def _authorize_incident_read(authorization: Annotated[str | None, Header()] = None) -> bool:
+    token = os.environ.get("ULTRAHACK_IMPORT_TOKEN")
+    header = authorization or ""
+    if token and hmac.compare_digest(header.encode(), f"Bearer {token}".encode()):
+        return True
+    config = audit_auth_config()
+    if config:
+        if not header.startswith("Bearer ") or not header[7:]:
+            raise HTTPException(401, "workspace bearer token required", headers={"WWW-Authenticate": "Bearer"})
+        authorize_supabase_audit(config, header)
+        return False
+    _authorize_source_evidence(authorization)
+    return True
+
+
 def _authorize_import_audit(authorization: Annotated[str | None, Header()] = None) -> None:
     token = os.environ.get("ULTRAHACK_AUDIT_TOKEN")
     header = authorization or ""
@@ -308,15 +323,21 @@ def conflict_resolve(fact_key: str, conflict_id: str, body: dict[str, Any] = Bod
     return resolve_conflict(database(), fact_key, conflict_id, body)
 
 
-@app.get("/api/incidents", dependencies=[Depends(_authorize_source_evidence)])
+@app.get("/api/incidents")
 def incident_query(
     scenario_id: str,
     projection_id: str,
+    importer: Annotated[bool, Depends(_authorize_incident_read)],
+    response: Response,
     valid_at: str | None = None,
     known_at: str | None = None,
 ) -> dict[str, Any]:
     valid, known = _read_times(valid_at, known_at)
-    return read_incidents(database(), scenario_id, projection_id, valid, known)
+    result = read_incidents(database(), scenario_id, projection_id, valid, known)
+    if not importer:
+        result.pop("decisions", None)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @app.get("/api/tasks")

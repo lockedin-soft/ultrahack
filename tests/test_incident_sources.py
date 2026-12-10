@@ -70,6 +70,33 @@ def test_confirmed_capability_loss_opens_case_and_hypothetical_loss_goes_to_revi
     assert review.action == "unclear"
 
 
+def test_place_in_road_direction_does_not_open_a_station_outage():
+    source = sources()
+    report = source.report(report_row(
+        "Police report a cable on the road towards City near End.", "City", subject_id="station:city",
+    ))
+    incidents, decisions = replay(S1, [report], source.authorize)
+    assert incidents == []
+    assert decisions[0].outcome == "review"
+
+
+def test_shared_restoration_updates_station_case_without_transferring_circuit():
+    source = sources()
+    circuit = source.report(report_row("150.158 out of service.", "150.158"))
+    station = source.report(report_row("Balen-Noord spanningsloos.", "Balen-Noord", subject_id="station:north"))
+    instant = circuit.available_at
+    circuit = replace(circuit, id="circuit", actor="workbook:CCNO", reference="regional-log")
+    station = replace(station, id="station", actor="workbook:CCNO", available_at=instant + timedelta(minutes=1))
+    recovery = replace(circuit, id="recovery", action="update", restores_supply=True,
+                       subjects=("circuit:north", "station:north"), available_at=instant + timedelta(minutes=2))
+    incidents, _ = replay(S1, [circuit, station, recovery], source.authorize)
+    assert len(incidents) == 2
+    assert incidents[1].subjects == {"station:north"}
+    assert incidents[1].reports[-1].id == recovery.id
+    assert incidents[1].reports[-1].subjects == ("station:north",)
+    assert incidents[1].closure is None
+
+
 def test_recovery_updates_an_incident_and_a_transient_trip_stays_evidence():
     source = sources()
     opened = source.report(report_row("220.142 déclenché, réenclenchement échoué.", "220.142"))

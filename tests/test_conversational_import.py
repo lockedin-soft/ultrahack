@@ -909,7 +909,8 @@ def test_dashboard_figures_and_press_follow_original_source_scope_and_time(clien
                 "line": 1, "modality": "asserted", **fields}
 
     projection, submit = prepare("teams/General.json", "/messages/10", "/messages/37", "/messages/46", "/messages/60")
-    loss, installed = submit(0, [figure("offshore_lost_mw", 1.9), figure("offshore_lost_mw", 2.8)])
+    loss, installed = submit(0, [figure("offshore_lost_mw", 1.9, qualifier="not 2.8 GW"),
+                                 figure("offshore_lost_mw", 2.8)])
     assert loss.claim_id and not installed.claim_id
     prepared, activated = submit(1, [figure("load_shedding", "prepared", modality="action_taken"),
                                      figure("load_shedding", "activated")])
@@ -2343,11 +2344,12 @@ def test_numbered_circuit_trip_and_terminal_outage_keep_their_asset_scope(client
     monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "qa-import")
     profile = (DATA.parent / "ontology" / "grid-v1.yaml").read_text()
     client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
-    circuit_ids = {"220.142": "circuit:243-328", "220.143": "circuit:243-328-2", "380.141": "circuit:1234-1423"}
+    circuit_ids = {"220.142": "circuit:243-328", "220.143": "circuit:243-328-2", "380.141": "circuit:1234-1423",
+                   "380.345": "circuit:301-318", "380.346": "circuit:301-318-2"}
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
         {"id": identifier, "type": "circuit", "aliases": [alias]} for alias, identifier in circuit_ids.items()
     ] + [{"id": "station:route", "type": "station", "aliases": ["Nevele-Waarschoot"]}]}).raise_for_status()
-    locators = ("/messages/12", "/messages/18")
+    locators = ("/messages/12", "/messages/18", "/messages/28")
     records = {record.locator: record for record in _sample(S1, "teams/General.json")}
     selected = [{"locator": record.locator, "conversation": record.conversation, "body": record.body,
                  "metadata": record.metadata, "source_time": record.source_time.isoformat(),
@@ -2366,9 +2368,12 @@ def test_numbered_circuit_trip_and_terminal_outage_keep_their_asset_scope(client
 
     first, second = submit(0, [outage("220.142"), outage("220.143")])
     direct, route = submit(1, [outage("380.141"), outage("Nevele-Waarschoot")])
-    unrelated, still_in_service = submit(2, [outage("220.142"), outage("220.142", "in_service")])
-    nonterminal, = submit(3, [outage("380.141")])
-    assert all(row["claim_id"] for row in (first, second, direct, still_in_service))
+    trip, parallel = submit(2, [outage("380.345 Huy-Trois-Ponts"), outage("380.346", "in_service")], context_indexes=[])
+    unrelated, still_in_service = submit(3, [outage("220.142"), outage("220.142", "in_service")], context_indexes=[])
+    nonterminal, = submit(4, [outage("380.141")], context_indexes=[])
+    assert all(row["claim_id"] for row in (first, second, direct, still_in_service, trip, parallel))
+    assert trip["interpretation"]["resolved_subject_id"] == circuit_ids["380.345"]
+    assert parallel["interpretation"]["resolved_subject_id"] == circuit_ids["380.346"]
     for row in (route, unrelated, nonterminal):
         assert row["claim_id"] is None
         assert row["interpretation"]["projection_reason"] == "enum_value_not_supported"
@@ -2483,6 +2488,37 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert closed["id"] == opened["id"] and closed["closure"]["evidence"]["record_id"] == ids[4]
     assert closed["closed_at"] == "2027-01-19T13:04:00Z"
     assert closed["phase_markers"] == still_open["phase_markers"]
+
+
+def test_confirmed_workbook_restoration_projects_both_reported_asset_statuses(client, dataset):
+    profile = (DATA.parent / "ontology" / "grid-v3.yaml").read_text()
+    client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
+    assets = {"circuit:389-411-2", "station:389", "station:411"}
+    references = [row for row in grid_dataset._grid_records(grid_dataset._reference_inputs(DATA))
+                  if row["id"] in assets]
+    client.post("/api/reference-records", json={"config_version": "grid-v3", "records": references}).raise_for_status()
+
+    relative = "logging/Crisis_Logging_SYN-2027-S1.xlsx"
+    source = DATA / SCENARIOS[S1] / relative
+    recovered, = (record for record in _sample(S1, relative) if record.locator == "'Kempen 150.157-158'!14:14")
+    projection, _, submit = _submit_source_records(
+        client, source.name, S1, [asdict(recovered)], channel="logging", with_context=False,
+        version="grid-v3", source_digest=sha256(source.read_bytes()).hexdigest(),
+    )
+    submit(0, [{"kind": "occurrence", "name": "service_restoration", "occurrence_state": "closed",
+                "modality": "observed", "line": 1}])
+    for asset in ("circuit:389-411-2", "station:411"):
+        def at(valid_at):
+            return client.get("/api/facts", params={
+                "scenario_id": S1, "projection_id": projection, "valid_at": valid_at,
+                "known_at": datetime.now(UTC).isoformat(), "fact_key": f"{asset}.operating_status",
+            }).raise_for_status().json()
+
+        assert at("2027-01-19T17:51:59Z")["fact"] is None
+        when_reported = at("2027-01-19T17:52:00Z")
+        assert when_reported["fact"]["value"] == "in_service"
+        evidence, = when_reported["evidence"]
+        assert "Balen-Noord onder spanning" in evidence["provenance"]["citation"]["quote"]
 
 
 def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connections(client, dataset):

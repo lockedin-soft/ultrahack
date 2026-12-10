@@ -33,13 +33,13 @@ export function IncidentHeader({ incident, crisisTitle, now, onBack }: {
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {phase && <StateBadge state={phase.state} />}
             {isSolved && <Badge variant="normal" shape="square" size="tag"><CircleCheck />Solved {incident.solvedAt}</Badge>}
-            <Badge variant="outline" shape="square" size="tag">{incident.region}</Badge>
-            <span>Logging tab “{incident.tab}”</span>
+            {incident.region && <Badge variant="outline" shape="square" size="tag">{incident.region}</Badge>}
+            {incident.tab && <span>Logging tab “{incident.tab}”</span>}
           </div>
           <h1 className="mt-3 font-heading text-display tracking-tighter text-foreground">{incident.title}</h1>
-          <p className="mt-1.5 flex items-center gap-1.5 text-ui text-text-secondary">
+          {incident.location && <p className="mt-1.5 flex items-center gap-1.5 text-ui text-text-secondary">
             <MapPin aria-hidden="true" className="size-4 shrink-0 text-primary" />{incident.location}
-          </p>
+          </p>}
           <p className="mt-3 max-w-3xl text-sm text-text-tertiary">{incident.description}</p>
           <section aria-label="Situation" className="tile mt-4 max-w-5xl rounded-lg px-4 py-3"
             style={phase ? { borderLeftColor: stateTone[phase.state].colour, borderLeftWidth: 'var(--border-width-emphasis)' } : undefined}>
