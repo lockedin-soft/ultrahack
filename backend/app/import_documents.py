@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+from datetime import time
 from html.parser import HTMLParser
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -80,6 +81,18 @@ _NOTE_HEADER = re.compile(
     r"(?P<clock>(?:\d{4}-\d{2}-\d{2}\b|\d{1,2}:\d{2}\b).*?)\s+[—–-]\s+(?P<author>.+)"
 )
 _NOTE_SNAPSHOT_TITLE = re.compile(r"\b(?:snapshot|export)\b|\bcopy(?:\s*\(|$)", re.I)
+_NOTE_BODY_CLOCK = re.compile(r"(?<![\w:])([01]?\d|2[0-3])[:hu]([0-5]\d)(?::([0-5]\d))?(?![\w:])", re.I)
+
+
+def _later_note_clocks(body: str, segments: list[dict], header_end: int, header_time: time) -> list[dict]:
+    # A clock later than the export header may be a plan, another day, or
+    # an actual update. Keep the token; none of those readings fixes availability.
+    return [
+        {"locator": segment["locator"], "text": match[0]}
+        for segment in segments if segment["start"] >= header_end
+        for match in _NOTE_BODY_CLOCK.finditer(body, segment["start"], segment["end"])
+        if time(*(int(part or 0) for part in match.groups())) > header_time
+    ]
 
 
 def read_notes(path: Path, raw: bytes, local_zone: ZoneInfo) -> list[Record]:
@@ -91,11 +104,13 @@ def read_notes(path: Path, raw: bytes, local_zone: ZoneInfo) -> list[Record]:
     start = 0
     header = None
     seen_header = False
+    header_end = 0
     for number, line in enumerate(lines, 1):
         text = _no_eol(line)
         if not seen_header and text.strip() and not re.fullmatch(r"\s*\[.*\]\s*", text):
             seen_header = True
             header = _NOTE_HEADER.fullmatch(text.strip())
+            header_end = start + len(line)
         end = start + len(text)
         if end > start:
             segments.append({"locator": f"L{number}", "start": start, "end": end})
@@ -112,6 +127,10 @@ def read_notes(path: Path, raw: bytes, local_zone: ZoneInfo) -> list[Record]:
         if _NOTE_SNAPSHOT_TITLE.search(header["title"]):
             metadata["snapshot"] = path.name
             metadata["snapshot_time_text"] = clock
+            if instant is not None:
+                later = _later_note_clocks(body, segments, header_end, instant.astimezone(local_zone).time())
+                if later:
+                    metadata.update(time_uncertainty="source_event_clock_conflict", later_clocks=later)
     return [Record(_line_locator(1, number), path.stem, body, instant, clock, metadata)]
 
 

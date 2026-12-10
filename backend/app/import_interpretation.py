@@ -19,6 +19,7 @@ from .claims import _claim_value_matches, iso, loads
 VERSION = "conversational-v2"
 DOCUMENT_VERSION = "document-v1"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "forms", "press", "social", "notes"}
+MONITORING_TIME_VERSION = "monitoring-source-time-v1"
 CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
@@ -107,10 +108,15 @@ def available(record: Any) -> datetime | None:
     return None if record.metadata.get("time_uncertainty") else record.source_time
 
 
+def _monitoring_row(record: Any) -> bool:
+    return (record.channel == "social" and record.metadata.get("source_kind") == "social_post"
+            and not record.metadata.get("snapshot") and not record.metadata.get("draft"))
+
+
 def _event_time(record: Any, phrase: str | None) -> tuple[datetime | None, str]:
     source = available(record)
     if not phrase:
-        if record.channel in DOCUMENT_CHANNELS:
+        if record.channel in DOCUMENT_CHANNELS and not _monitoring_row(record):
             return None, "unknown"
         return (source, "inferred_source") if source else (None, "unknown")
     try:
@@ -151,6 +157,8 @@ def messages(current: Any, context: list, config: dict, references: References) 
         # receipts and projections remain reusable after this upgrade.
         payload["document_version"] = DOCUMENT_VERSION
         payload["current"]["locator"] = current.locator
+        if _monitoring_row(current):
+            payload["time_policy_version"] = MONITORING_TIME_VERSION
         system += DOCUMENT_PROMPT
     return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)}]

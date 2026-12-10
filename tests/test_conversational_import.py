@@ -293,6 +293,11 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
 
     for channel, filename in copied.items():
         copy(f"{channel}/{filename}")
+    snapshot = copy("notes/2020_Synoptic_post_its_export_CCP_w.txt")
+    # Same conversation, with a precise header between the conflicting clocks.
+    later_note = snapshot.parent / "followup" / snapshot.name
+    later_note.parent.mkdir()
+    later_note.write_text("Dispatch note — 2027-01-19 20:25 — QA\nChecking current status.\n")
     copy("press/1900_draft_Temp_te_Aurel_point_de_situati.docx")
     copy("press/1655_news_De_Dagelijkse_Stroom.html")
     copy("roster_crisis_contacts.csv")
@@ -300,7 +305,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
     (root / ".DS_Store").write_bytes(b"not evidence")
     (scenario / "social" / "monitor.csv").write_text(
         "timestamp,platform,account,lang,text,label\n"
-        '2027-01-19T13:20:00+01:00,LocalWire,QA,en,"220.142 restored at 13:15.",test\n'
+        "2027-01-19T13:20:00+01:00,LocalWire,QA,en,220.142 restored.,test\n"
     )
     repeat_snapshot = scenario / "eecomm" / "renamed-copy.pdf"
     copyfile(scenario / "eecomm" / copied["eecomm"], repeat_snapshot)
@@ -330,18 +335,28 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             return Decimal(0)
 
         def complete(self, messages):
-            current = json.loads(messages[1]["content"])["current"]
+            request = json.loads(messages[1]["content"])
+            current = request["current"]
             calls.append(current["record_id"])
             body = current["body"]
             candidate = None
+            if "Checking current status." in body:
+                assert request["preceding"] == []
+            if "E40 1 lane 20:40" in body:
+                assert current["source_time"] is None
+                candidate = {"kind": "occurrence", "name": "traffic_update", "modality": "asserted",
+                             "evidence": "E40 1 lane 20:40", "time_text": "20:40"}
             for name, quote in quotes.items():
                 if quote in body:
                     candidate = {"kind": "occurrence", "name": name, "modality": "asserted", "evidence": quote}
                     break
             if "220.142 tripped and reclosed 14:39" in body:
-                candidate = {**_claim("220.142 tripped and reclosed 14:39"), "time_text": "14:39"}
-            if "220.142 restored at 13:15." in body:
-                candidate = {**_claim("220.142 restored at 13:15."), "time_text": "13:15"}
+                return json.dumps([
+                    {**_claim("220.142 tripped and reclosed 14:39"), "time_text": "14:39"},
+                    _claim("220.142 tripped and reclosed 14:39"),
+                ]), Decimal(0)
+            if body == "220.142 restored.":
+                candidate = _claim(body)
             return json.dumps([candidate] if candidate else []), Decimal(0)
 
     model = Model()
@@ -361,7 +376,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
     assert partial["errors"][0]["locator"] == "page:2"
 
     candidates = _query("""
-        SELECT r.path, r.sha256, r.metadata, c.interpretation, c.claim_id
+        SELECT r.id, r.path, r.sha256, r.metadata, r.source_time, r.source_time_text, c.interpretation, c.claim_id
         FROM import_records r JOIN import_extractions e ON e.record_id = r.id
         JOIN import_candidates c ON c.extraction_id = e.id WHERE c.rejection IS NULL
     """)
@@ -373,18 +388,37 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
     assert occurrences["word_form"]["interpretation"]["citation"]["locator"].startswith("word/document.xml#tbl")
     assert occurrences["draft_press"]["metadata"]["draft"]
     assert occurrences["note"]["interpretation"]["citation"]["locator"] == "L4"
+    sms = occurrences["sms"]["interpretation"]
+    assert (sms["event_at"], sms["time_basis"]) == (None, "unknown")
     assert occurrences["html_press"]["interpretation"]["citation"]["locator"] == "paragraph:5"
+    note = occurrences["traffic_update"]
+    assert note["source_time_text"] == "2027-01-19 20:20"
+    assert note["source_time"] == datetime(2027, 1, 19, 19, 20, tzinfo=UTC)
+    assert note["metadata"]["time_uncertainty"] == "source_event_clock_conflict"
+    assert note["metadata"]["later_clocks"] == [
+        {"locator": "L5", "text": "20:40"}, {"locator": "L8", "text": "20:30"},
+    ]
+    assert note["interpretation"]["citation"]["locator"] == "L5"
+    assert note["interpretation"]["time_text"] == "20:40"
+    assert note["interpretation"]["source_available_at"] is None
+    later, = _query("SELECT id FROM import_records WHERE path = :path", path=later_note.relative_to(root).as_posix())
+    rejected = client.get(f"/api/source-evidence/{later['id']}/extraction", headers=AUTH,
+                          params={"run_id": run["run_id"], "context_ids": [note["id"]]})
+    assert rejected.status_code == 422 and "strictly earlier" in rejected.json()["detail"]
     snapshots = [row for row in candidates if row["path"].split("/")[-2] == "eecomm"]
     assert len({row["path"] for row in snapshots}) == 3
     assert all(row["sha256"] and row["interpretation"]["origin"] == {"type": "unknown"} and not row["claim_id"]
                for row in snapshots)
     assert all(row["interpretation"]["citation"]["locator"] == "page:1"
-               and row["interpretation"]["event_at"] == "2027-01-19T13:39:00Z"
                and row["interpretation"]["source_available_at"] == "2027-01-19T14:00:00Z" for row in snapshots)
+    assert {(row["interpretation"]["event_at"], row["interpretation"]["time_basis"]) for row in snapshots} == {
+        ("2027-01-19T13:39:00Z", "inferred_date"), (None, "unknown"),
+    }
     fact, = [row for row in candidates if row["claim_id"]]
-    assert fact["interpretation"]["citation"]["quote"] == "220.142 restored at 13:15."
+    assert fact["interpretation"]["citation"]["quote"] == "220.142 restored."
     assert fact["interpretation"]["citation"]["locator"] == "row:2"
-    assert fact["interpretation"]["event_at"] == "2027-01-19T12:15:00Z"
+    assert fact["interpretation"]["event_at"] == "2027-01-19T12:20:00Z"
+    assert fact["interpretation"]["time_basis"] == "inferred_source"
     assert fact["interpretation"]["source_available_at"] == "2027-01-19T12:20:00Z"
     before = len(calls)
     for path in (broken, unknown, mixed_pdf):
