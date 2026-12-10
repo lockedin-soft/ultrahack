@@ -296,6 +296,22 @@ list is not a reported fact.
 Pages default to 50 records (`limit` 1–100). Pass `next_after` as `after` for
 the next page, keeping the scope and clocks fixed; `null` marks the last page.
 
+For team and regional relevance, apply migration `0010_item_relevance`.
+Set `ULTRAHACK_DECISIONS_API_KEY` on the API server to assess newly
+registered synthetic items. The importer submits one Decisions request per
+item revision when configured. Without a key, new assessments stay pending.
+Decisions usage is separate from the OpenRouter extraction budget. Saved
+extraction replay with `--replay-responses` makes zero Decisions calls.
+
+Use `GET /api/source-evidence/{record_id}/relevance` with the import bearer
+token to read the source and its assessment history. Each completed assessment
+includes the original team levels, supporting evidence, effective room and
+regional levels, and the affected scope. Pending and failed assessments have
+`result: null`. To retry under the current policy, use
+`POST /api/source-evidence/{record_id}/relevance?input_revision={input_revision}`.
+Custom ingestion clients can use the `relevance` revision map in the
+registration response to request the same evaluation.
+
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
 to `import_extractions.id` for accepted and rejected candidates, citations,

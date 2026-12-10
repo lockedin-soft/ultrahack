@@ -291,8 +291,18 @@ def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset
                 entry["status"] = disposition or ("failed" if error else "partial" if partial else "parsed")
                 if error is None:
                     _progress(f"{relative!r}: uploaded {len(records)} record(s)")
+                relevance_revisions = {} if isinstance(model, ReplayModel) else uploaded.get("relevance", {})
                 for identifier, record, receipt in zip(identifiers, records, entry["records"], strict=True):
                     receipt["record_id"] = identifier
+                    if isinstance(relevance_revisions, dict) and (revision := relevance_revisions.get(identifier)):
+                        try:
+                            assessment = _call(api, "POST", f"/api/source-evidence/{identifier}/relevance",
+                                               params={"input_revision": revision})
+                            receipt["relevance"] = {"status": assessment["status"], "input_revision": revision,
+                                                    "policy_version": assessment["policy_version"],
+                                                    "error": assessment["error"]}
+                        except (_APIError, KeyError):
+                            receipt["relevance"] = {"status": "request_failed", "input_revision": revision}
                     if receipt["status"] == "unattempted":
                         available_at = None if record.metadata.get("time_uncertainty") else record.source_time
                         pending.append(_Record(identifier, relative, record.locator,
