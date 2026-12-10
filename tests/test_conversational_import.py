@@ -801,7 +801,7 @@ def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, d
         {"kind": "occurrence", "name": "equipment_restoration", "occurrence_state": "invented",
          "subject": "Brussels-Sud", "modality": "asserted", "line": 1, "time_text": "09u40",
          "observations": [{"name": "operating_status", "value": "in_service"}]},
-        {**base, "modality": "asserted", "evidence": "Brussels-Sud 150 kV terug onder spanning",
+        {**base, "modality": "asserted", "line": 1, "evidence": "Brussels-Sud 150 kV terug onder spanning",
          "time_text": "09u40", "context": [{"record_id": ids[0], "quote": "2e poging 09u40"}]},
         {**base, "modality": "asserted", "evidence": completed.body, "time_text": "09u40",
          "context": [{"record_id": plan.metadata["message_id"], "quote": "2e poging 09u40"}]},
@@ -841,7 +841,15 @@ def test_indexed_correction_is_evidence_and_independent_report_projects(client, 
     assert paraphrase["rejection"] == "non-property value must be a verbatim excerpt"
     assert original["interpretation"]["value"] is None
     assert original["interpretation"]["citation"]["quote"] == source[0]["body"]
-    amended, = submit(1, [{**communication, "corrects": 1, "context": [{"source": 1, "line": 1}]}])
+    link = {"source": 1, "line": 1, "record_id": ids[0], "quote": source[0]["body"]}
+    amendment = {**communication, "corrects": 1, "context": [link]}
+    amended, wrong_source, wrong_kind = submit(1, [
+        amendment,
+        {**amendment, "context": [{**link, "record_id": ids[1]}]},
+        {**amendment, "kind": "corrects"},
+    ])
+    assert wrong_source["rejection"] == "literal record ID does not match the selected preceding source"
+    assert wrong_kind["rejection"] == "unsupported kind or modality"
     assert original["claim_id"] is None and amended["claim_id"] is None
     correction = amended["interpretation"]
     assert correction["corrects_record_id"] == ids[0]
@@ -851,7 +859,12 @@ def test_indexed_correction_is_evidence_and_independent_report_projects(client, 
     _, _, submit = _submit_source_records(client, "General.json", S3, source)
     observation = {"kind": "property", "name": "operating_status", "value": "in_service",
                    "subject": "150.1529", "modality": "observed", "line": 1}
-    report, metadata_time = submit(0, [observation, {**observation, "time_text": source[0]["source_time"]}])
+    report, metadata_time, wrong_quote = submit(0, [
+        {**observation, "evidence": source[0]["body"]},
+        {**observation, "time_text": source[0]["source_time"]},
+        {**observation, "evidence": "not in the source"},
+    ])
+    assert wrong_quote["rejection"] == "evidence quote must occur exactly once in the cited record"
     assert metadata_time["rejection"] == "time_text is not grounded in cited evidence"
     assert metadata_time["claim_id"] is None
     assert report["interpretation"]["time_basis"] == "inferred_source"
@@ -860,6 +873,17 @@ def test_indexed_correction_is_evidence_and_independent_report_projects(client, 
     assert claim["source_id"] == "antoine@example.test" and claim["value"] == "in_service"
     assert claim["provenance"]["origin"]["type"] == "independent"
     assert claim["provenance"]["citation"]["quote"] == source[0]["body"]
+
+
+def test_dual_citation_rejects_unique_quote_on_another_line(client, dataset):
+    path = "General.json"
+    record = {"locator": "/messages/1", "conversation": "General", "body": "Briefing in Room A\nBriefing in Room B",
+              "metadata": {}, "source_time": "2027-01-19T13:30:00Z", "source_time_text": None}
+    _, _, submit = _submit_source_records(client, path, S1, [record])
+    rejected, = submit(0, [{"kind": "communication", "modality": "asserted", "name": "briefing_location",
+                            "line": 1, "evidence": "Briefing in Room B"}])
+    assert rejected["rejection"] == "literal quote does not match the selected source line"
+    assert rejected["claim_id"] is None
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):
@@ -987,7 +1011,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v8+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v9+grouping-v2/grouping-qa"}
     ]
 
 
