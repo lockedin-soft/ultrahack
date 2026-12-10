@@ -404,6 +404,42 @@ reports the total source records read and the number reviewed. The replay runs
 offline and accepts optional status evidence with `--saved-facts`. The output
 contains each opening report, update, review decision and explicit closure.
 
+#### S1 incident topics
+
+After importing S1 source evidence, run the topic projection against the same
+database and import projection. Use the existing pinned OpenRouter model and
+provider settings. Set the budget for this run explicitly.
+
+```sh
+python -m backend.project_incident_topics --projection <import-projection-id> \
+  --budget-usd <amount>
+```
+
+The optional `--known-at` limits the input to source evidence known by that
+time. The projection saves each grouping decision and validates its cited
+passage against the imported record. Repeat the command with the same model
+to continue after a budget stop. A result with `"complete": false` means the
+budget stopped the run before all eligible records were processed. A completed
+run skips records it already processed. The reviewed Offshore workbook row
+anchors the national generation-loss incident under the existing workbook
+authority checks.
+
+All topic reads require the same `scenario_id=SYN-2027-S1`, `projection_id`,
+`valid_at`, and `known_at` for a replay snapshot. Use a verified workspace
+access token on browser requests. The server-side import token also works for
+service calls. The backend returns excerpts with no-store caching.
+
+| Read | Response |
+| --- | --- |
+| `GET /api/incident-topic-incidents` | Incident IDs and trigger path and locator for mapping dashboard cards. |
+| `GET /api/incidents/{incident_id}/topics` | Topic rows, current cited statements, passage history and conflicts. The `projection_ready` flag distinguishes a materialized projection from one awaiting its first run. |
+| `GET /api/incidents/{incident_id}/topics/{topic_id}/sources/{source_id}` | The exact linked passage at the same replay cutoffs, with source identity and character offsets. |
+| `GET /api/incident-topic-decisions` | Grouping outcomes, including unresolved candidates, reasons and the cutoffs at which links became visible. |
+
+Use the stable topic ID for row selection. Match each summary's `source_id`
+to a passage ID in the topic history. Group history passages by
+`record_id` so one source message can display multiple cited passages.
+
 #### Occurrence grouping and report origins
 
 The import matches a grounded, unambiguous occurrence or task reference in
