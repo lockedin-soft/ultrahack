@@ -56,16 +56,37 @@ export function crisisPicture({ crisis, crisisMap, now, reportMinute, reportStat
   const resa = reported('RESA customers without power');
   const imports = reported('Imports');
 
-  const kpis: Kpi[] = [
-    { label: 'Open incidents', value: String(open.length), note: `${closed.length} solved · ${upcoming} not started`, tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
-    { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
-    // Sources give one figure per DSO and never a total, so the value is Fluvius's and RESA's is in the note.
-    { label: 'Customers without power', value: figure('Fluvius customers without power'), note: resa ? `Fluvius · RESA ${resa}` : 'Fluvius, Kempen', tone: 'text-foreground' },
-    { label: 'Offshore lost', value: figure('Offshore lost'), note: reported('Offshore restart') ?? (imports ? `imports ${imports}` : 'not reported yet'), tone: 'text-foreground' },
-    { label: 'Load shedding', value: figure('Load shedding'), note: reported('Load shedding') ? 'tranches 7 and 8' : 'no decision logged', tone: 'text-foreground' },
-    { label: 'Open conflicts', value: reportStatus === 'ready' ? String(conflicts.length) : '—', note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : 'text-foreground' },
-    { label: 'Actions still open', value: String(waiting.length), note: 'no progress logged', tone: waiting.length ? 'text-op-degraded-foreground' : 'text-foreground' },
-  ];
+  const customers = figure('Fluvius customers without power');
+  const shedding = reported('Load shedding');
+  const margin = figure('Margin at the peak');
+  const shortfall = /^shortfall (.+)$/.exec(margin)?.[1];
+  const load = reported('Evening load');
+  const alarm = 'text-op-out-foreground';
+  const degraded = 'text-op-degraded-foreground';
+  const plain = 'text-foreground';
 
-  return { open, closed, upcoming, involved, conflicts, waiting, facts, kpis, phase: phaseAt(crisis.phases, now) };
+  /** Every key figure, by id. Colour marks only abnormal values; a word always goes with it. */
+  const kpi = {
+    openIncidents: { label: 'Open incidents', value: String(open.length), note: `${closed.length} solved · ${upcoming} not started`, tone: open.length ? alarm : plain },
+    assetsOut: { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? alarm : plain },
+    // Sources give one figure per DSO and never a total, so the value is Fluvius's and RESA's is in the note.
+    customers: { label: 'Customers without power', value: customers, note: resa ? `Fluvius · RESA ${resa}` : 'Fluvius, Kempen', tone: /\d/.test(customers) ? alarm : plain },
+    offshore: { label: 'Offshore lost', value: figure('Offshore lost'), note: reported('Offshore restart') ?? (imports ? `imports ${imports}` : 'not reported yet'), tone: plain },
+    loadShedding: { label: 'Load shedding', value: shedding ?? '—', note: shedding ? 'tranches 7 and 8' : 'no decision logged', tone: shedding === 'prepared' ? degraded : plain },
+    // "shortfall 500–700 MW" is split so the figure fits the tile: the word moves to the note.
+    peakMargin: shortfall
+      ? { label: 'Peak margin', value: shortfall, note: `shortfall · ${load ?? 'load not reported'}`, tone: alarm }
+      : { label: 'Peak margin', value: margin, note: load ?? 'load not reported', tone: plain },
+    conflicts: { label: 'Open conflicts', value: reportStatus === 'ready' ? String(conflicts.length) : '—', note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : plain },
+    actions: { label: 'Actions still open', value: String(waiting.length), note: 'no progress logged', tone: waiting.length ? degraded : plain },
+    attention: {
+      label: 'Needs attention', value: reportStatus === 'ready' ? String(conflicts.length + waiting.length) : '—',
+      note: reportStatus === 'ready' ? `${conflicts.length} conflicts · ${waiting.length} actions` : `${waiting.length} actions · conflicts loading`,
+      tone: conflicts.length + waiting.length ? degraded : plain,
+    },
+  } satisfies Record<string, Kpi>;
+  /** The Dashboard's key figures, in its order. */
+  const kpis: Kpi[] = [kpi.openIncidents, kpi.assetsOut, kpi.customers, kpi.offshore, kpi.loadShedding, kpi.conflicts, kpi.actions];
+
+  return { open, closed, upcoming, involved, conflicts, waiting, facts, kpi, kpis, phase: phaseAt(crisis.phases, now) };
 }

@@ -317,6 +317,10 @@ const s = (time: Clock, state: Phase['state'], status: string, detail?: string) 
 const FLUVIUS_OUT = fig('Customers without power', ['16:26', 'counting'], ['16:43', '≈ 38,000'], ['18:00', '≈ 30,000'], ['18:30', '≈ 21,000'], ['19:04', 'all back']);
 /** RESA, Herstal: DSO liaison WhatsApp 17:09 and 18:42. */
 const RESA_OUT = fig('RESA customers without power', ['17:09', '≈ 6,500'], ['18:42', 'all back']);
+/** Adequacy at the evening peak: Teams General 16:57, logging workbook 18:15, Teams General 18:36. */
+const PEAK_MARGIN = fig('Margin at the peak', ['16:57', 'shortfall 500–700 MW'], ['18:15', 'restored'], ['18:36', '≈ 600 MW']);
+/** Teams General 13:58 and 18:36, adequacy summary e-mail 20:00. */
+const EVENING_LOAD = fig('Evening load', ['13:58', 'forecast 13.9 GW'], ['18:36', '13.4 GW at 18:30'], ['20:00', 'peak 13.6 GW at 18:15']);
 
 type Def = Omit<Incident, 'log' | 'actions' | 'conflicts' | 'people'> & { match: RegExp; tabFilter?: (text: string) => boolean };
 
@@ -668,7 +672,7 @@ const DEFS: Def[] = [
       at('19:46', 'restored', 'Peak passed without load shedding.'),
       at('20:30', 'restored', 'Tranches 7 and 8 released.'),
     ],
-    figures: [fig('Margin at the peak', ['16:57', 'shortfall 500–700 MW'], ['18:15', 'restored'], ['18:36', '≈ 600 MW']), fig('Load shedding', ['17:21', 'prepared, not active'], ['20:30', 'released'])],
+    figures: [PEAK_MARGIN, fig('Load shedding', ['17:21', 'prepared, not active'], ['20:30', 'released'])],
     site: {
       title: 'Adequacy at the evening peak', subtitle: 'Demand against supply, and the defence measures held in reserve.',
       groups: [
@@ -752,6 +756,8 @@ export const WINTER_STORM: Crisis = {
     fig('Offshore restart', ['19:21', '+450 MW restarting'], ['20:30', 'back to 1.1 GW']),
     fig('Imports', ['13:58', '1.2 GW'], ['18:15', '3.1 GW']),
     fig('Load shedding', ['17:21', 'prepared'], ['20:30', 'released']),
+    PEAK_MARGIN,
+    EVENING_LOAD,
   ],
   incidents: INCIDENTS,
   actions: actionsFor('crisis'),

@@ -11,6 +11,7 @@ import { IncidentMap } from '@/incident/IncidentMap';
 import type { IncidentMapData } from '@/incident/incident-map';
 import { LevelBadge } from '@/incident/LevelBadge';
 import { actionStatus, clockOf, seconds, waited, type Crisis } from '@/incident/model';
+import { cn } from '@/lib/utils';
 import { useReviews } from '@/incident/review-context';
 import { SOURCE_ICON } from '@/incident/TimelineLog';
 import { WallIncidentRow } from './WallIncidentRow';
@@ -19,6 +20,8 @@ import { WallTile } from './WallTile';
 
 /** How many of the newest facts the wall lists. The tile clips what does not fit. */
 const FACTS = 12;
+/** Incidents and facts logged this many seconds before the crisis clock are marked as new for the room. */
+const RECENT = 15 * 60;
 
 /** Asks the browser for full screen while the wall is open, and closes the wall when the user leaves full screen (Esc, F11). */
 function useFullscreen(open: boolean, onExit: () => void) {
@@ -88,9 +91,12 @@ function WallBoard({ crisis, crisisMap, now, playing, live, reportMinute, report
   onClose: () => void;
 }) {
   const { events, people } = useReviews();
-  const { open, involved, conflicts, waiting, facts, kpis, phase } = crisisPicture({ crisis, crisisMap, now, reportMinute, reportStatus, events, people });
+  const { open, involved, conflicts, waiting, facts, kpi, phase } = crisisPicture({ crisis, crisisMap, now, reportMinute, reportStatus, events, people });
   const latest = facts.slice(-FACTS).reverse();
   const attention = conflicts.length + waiting.length;
+  const isRecent = (at: string) => now - seconds(at) <= RECENT;
+  /* What the room acts on first: impact on customers and the system, then the grid and the crisis, then the open work. */
+  const kpis = [kpi.customers, kpi.loadShedding, kpi.peakMargin, kpi.offshore, kpi.assetsOut, kpi.openIncidents, kpi.attention];
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4 narrow:px-6 full:overflow-hidden full:px-8 full:py-6">
@@ -131,12 +137,12 @@ function WallBoard({ crisis, crisisMap, now, playing, live, reportMinute, report
         {kpis.map((kpi) => <WallStat key={kpi.label} {...kpi} />)}
       </dl>
 
-      <div className="grid gap-4 full:min-h-0 full:flex-1 full:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_minmax(0,3fr)]">
+      <div className="grid gap-4 full:min-h-0 full:flex-1 full:grid-cols-[minmax(0,5fr)_minmax(0,3fr)_minmax(0,4fr)]">
         <WallTile icon={Siren} title="Incidents" aside={<span><span className="t text-foreground">{open.length}</span> open</span>}
           className="h-[--spacing(150)] full:h-auto">
           {open.length ? (
             <ul className="divide-y divide-border">
-              {open.map((incident) => <li key={incident.id}><WallIncidentRow incident={incident} now={now} /></li>)}
+              {open.map((incident) => <li key={incident.id}><WallIncidentRow incident={incident} now={now} recent={RECENT} /></li>)}
             </ul>
           ) : <p className="px-4 py-4 text-base text-muted-foreground">No incident open at {clockOf(now)}.</p>}
         </WallTile>
@@ -147,7 +153,12 @@ function WallBoard({ crisis, crisisMap, now, playing, live, reportMinute, report
         </WallTile>
 
         <div className="grid gap-4 full:min-h-0 full:grid-rows-2">
-          <WallTile icon={ListChecks} title="Needs attention" aside={<Badge variant="count">{attention}</Badge>} className="h-[--spacing(90)] full:h-auto">
+          <WallTile icon={ListChecks} title="Needs attention" aside={(
+            <span>
+              <span className={cn('t', conflicts.length ? 'text-iq-conflict' : 'text-foreground')}>{conflicts.length}</span> conflicts ·{' '}
+              <span className={cn('t', waiting.length ? 'text-op-degraded-foreground' : 'text-foreground')}>{waiting.length}</span> actions
+            </span>
+          )} className="h-[--spacing(90)] full:h-auto">
             <ul className="divide-y divide-border">
               {conflicts.map(({ conflict, incident, reopened }) => (
                 <li key={conflict.id} className="grid gap-0.5 px-4 py-2.5">
@@ -173,15 +184,17 @@ function WallBoard({ crisis, crisisMap, now, playing, live, reportMinute, report
             </ul>
           </WallTile>
 
-          <WallTile title="Latest facts" aside={<span><span className="t text-foreground">{facts.length}</span> known</span>} className="h-[--spacing(90)] full:h-auto">
+          <WallTile title="Latest facts" aside={<span><span className="t text-foreground">{facts.filter(({ at }) => isRecent(at)).length}</span> in the last 15 min · {facts.length} known</span>} className="h-[--spacing(90)] full:h-auto">
             <ol className="divide-y divide-border">
               {latest.map((entry) => {
                 const Icon = SOURCE_ICON[entry.kind];
+                const fresh = isRecent(entry.at);
                 return (
-                  <li key={entry.id} className="grid grid-cols-[--spacing(14)_minmax(0,1fr)] gap-2 px-4 py-2.5">
-                    <time className="t text-base text-muted-foreground">{entry.at}</time>
+                  <li key={entry.id} className={cn('relative grid grid-cols-[--spacing(14)_minmax(0,1fr)] gap-2 px-4 py-2.5', fresh && 'bg-primary/10')}>
+                    {fresh && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-primary" />}
+                    <time className={cn('t text-base', fresh ? 'text-primary' : 'text-muted-foreground')}>{entry.at}</time>
                     <span className="grid gap-0.5">
-                      <span className="line-clamp-2 text-base text-text-secondary">{entry.title}</span>
+                      <span className={cn('line-clamp-2 text-base', fresh ? 'text-foreground' : 'text-text-secondary')}>{entry.title}</span>
                       <span className="flex items-center gap-1.5 truncate text-sm text-muted-foreground">
                         <Icon aria-hidden="true" className="size-4 shrink-0" />{entry.source}
                       </span>

@@ -15,7 +15,7 @@ export function WallStat({ label, value, note, tone = 'text-foreground', classNa
   return (
     <div className={cn('tile @container grid min-w-0 content-start gap-1 rounded-lg px-4 py-3', className)}>
       <dt className="truncate text-sm text-muted-foreground">{label}</dt>
-      <dd className={cn('t truncate leading-tight', isLong(value) ? 'text-display' : 'text-display @stat:text-counter', tone)} title={value}>{value}</dd>
+      <dd className={cn('t truncate leading-tight', isLong(value) ? 'text-title @stat:text-display' : 'text-display @stat:text-counter', tone)} title={value}>{value}</dd>
       {note && <dd className="truncate text-sm text-text-tertiary">{note}</dd>}
     </div>
   );
