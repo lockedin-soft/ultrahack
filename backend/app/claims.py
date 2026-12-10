@@ -18,6 +18,7 @@ from .conflicts import (
     Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, reported_evidence_by_key, source_authority,
 )
 from .import_grouping import validate_grouping
+from .press_updates import read_press_updates
 from .tasks import materialize_tasks, validate_task_rules
 
 
@@ -531,7 +532,12 @@ def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, ve
         key=lambda r: (r["observed_at"], r["recorded_at"], r["fact_version_id"]),
         default=None,
     )
-    return None if current is None else {
+    if current is None:
+        return None
+    dashboard = loads(current["provenance_json"], {}).get("dashboard_figure")
+    scope = {"scope": dashboard.get("scope"), "scope_label": dashboard.get("label"),
+             "approximate": dashboard.get("approximate") is True} if isinstance(dashboard, dict) else {}
+    return {
         "value": loads(current["value_json"]),
         "subject_id": current["resolved_subject_id"],
         "property": current["property_name"],
@@ -541,10 +547,12 @@ def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, ve
         "configuration_version": version,
         "label": current["fact_label"],
         "claim_id": current["id"],
+        **scope,
     }
 
 
-def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str) -> dict:
+def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str,
+               *, include_press: bool = False) -> dict:
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         version = _projection_config(conn, projection_id)["version"]
         scope = {"projection_id": projection_id, "scenario_id": scenario_id}
@@ -554,8 +562,9 @@ def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: d
             for key, evidence in reported_evidence_by_key(conn, params)
             if (fact := _current_fact(evidence, valid_at, known_at, version)) is not None
         ]
+        press = read_press_updates(conn, scenario_id, projection_id, valid_at, known_at) if include_press else None
     return {**scope, "config_version": version, "observation_time": iso(valid_at),
-            "knowledge_time": iso(known_at), "facts": facts}
+            "knowledge_time": iso(known_at), "facts": facts, **({"press_updates": press} if include_press else {})}
 
 
 def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str | None) -> dict[str, Any]:

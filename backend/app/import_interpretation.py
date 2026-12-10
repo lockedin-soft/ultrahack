@@ -16,10 +16,12 @@ from sqlalchemy import Connection, text
 from ..import_dataset import LOCAL_ZONE
 
 from .claims import _claim_value_matches, iso, loads
+from .dashboard_figures import FIGURE_GUIDANCE, figure_evidence, figure_hints, figure_prompt, figure_scope
 from .import_document_evidence import NAMES as DOCUMENT_EVIDENCE_NAMES
 from .import_grouping import OCCURRENCE_STATES, evidence_only_source
 from .import_pdf_spans import pdf_spans
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
+from .press_updates import PRESS_GUIDANCE, press_source, press_update
 
 VERSION = "conversational-v12"
 DOCUMENT_VERSION = "document-v6"
@@ -218,6 +220,8 @@ class References:
             record_id = row["record_id"]
             is_contact = row["record_type"] == "contact"
             attributes = loads(row["attributes_json"], {})
+            if row["record_type"] in {"crisis", "service_area"} and attributes.get("scenario_id") not in scenarios:
+                continue
             self.attributes[record_id] = attributes
             rosters = attributes.get("rosters", {}) if is_contact else {}
             for alias in {record_id, row["reference_id"], *loads(row["aliases_json"], [])}:
@@ -405,6 +409,17 @@ def messages(current: Any, context: list, config: dict, references: References,
     if not evidence_only:
         system += "".join(f"\n{guidance}" for name, guidance in ASSET_WORK_STATE_GUIDANCE.items()
                           if name in config["properties"])
+        if "crisis" in config["things"]:
+            scopes, guidance = figure_prompt(config, current.scenario, references)
+            if scopes:
+                payload["dashboard_scopes"] = scopes
+                system += guidance
+                if hints := figure_hints(current, context, config, references):
+                    payload["dashboard_candidates"] = hints
+                    system += ("\nCheck dashboard_candidates against the cited source. First emit the supported dashboard "
+                               "properties using those field names, values, subject and line selectors. Use the context "
+                               "selector when it identifies a region. Use null for time_text unless the line itself "
+                               "states a separate time for that figure.")
     if not evidence_only and context and "maintenance_status" in config["properties"]:
         replies = _maintenance_reply_hints(current.body, context, references, history)
         if replies:
@@ -435,6 +450,9 @@ def messages(current: Any, context: list, config: dict, references: References,
             if current.channel == "email":
                 system += "\nA message that circulates proposed wording is evidence of a proposal, not publication or activation.\n"
             system += "\n" + DOCUMENT_LINE_GUIDANCE
+    if press := press_source(current, config):
+        payload["press_candidate"] = {key: press[key] for key in ("kind", "status", "line")}
+        system += PRESS_GUIDANCE
     return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)}]
 
@@ -603,6 +621,8 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     name = candidate.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,199}", name):
         raise ValueError("name must identify a semantic type")
+    dashboard_figure = (kind == "property" and name in FIGURE_GUIDANCE
+                        and name in config["things"].get("crisis", {}).get("properties", ()))
     if kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE:
         workbook = None
     cite = _citation(record, candidate, "evidence")
@@ -611,6 +631,9 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     used = candidate.get("context", [])
     if not isinstance(used, list):
         raise ValueError("context must be a list of preceding citations")
+    if dashboard_figure and not used and context and "line" in candidate:
+        used = next((hint["context"] for hint in figure_hints(record, context, config, references)
+                     if hint["name"] == name and hint["line"] == candidate["line"]), [])
     citations = []
     for link in used:
         if isinstance(link, dict) and link.keys() in (
@@ -634,11 +657,13 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         return value
 
     subject_context = [workbook.subject] if workbook else []
-    subject = grounded("subject", [quote, *subject_context, *(c["quote"] for c in citations)])
+    subject = None if dashboard_figure else grounded("subject", [quote, *subject_context, *(c["quote"] for c in citations)])
     if workbook and not {"station", "circuit"}.intersection(references.aliases.get((subject or "").casefold(), {}).values()):
         subject = workbook.subject
     qualifier = grounded("qualifier", [quote])
-    phrase = grounded("time_text", [quote])
+    candidate_time = candidate.get("time_text")
+    phrase = (None if dashboard_figure and isinstance(candidate_time, str) and candidate_time not in quote
+              else grounded("time_text", [quote]))
     work_reference = grounded("work_reference", [quote])
     occurrence_reference = grounded("occurrence_reference", [quote])
     occurrence_state = candidate.get("occurrence_state")
@@ -670,10 +695,10 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     approximate_numeric_value = False
     if kind == "property":
         definition = config["properties"].get(name)
-        if not subject or definition is None or not _claim_value_matches(definition, value):
+        if (not subject and not dashboard_figure) or definition is None or not _claim_value_matches(definition, value):
             raise ValueError("property requires a supported subject and a configured typed value")
         literal_value = definition["datatype"] in {"text", "string", "datetime"}
-        if definition["datatype"] == "number":
+        if definition["datatype"] == "number" and not dashboard_figure:
             unit = definition.get("unit", "").casefold()
             powers = {"gw": 3, "mw": 0, "kw": -3}
             value_is_grounded = []
@@ -718,11 +743,20 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         or not CORRECTION.search(quote)):
         raise ValueError("correction requires an explicit marker and cited preceding evidence")
     event, basis = _event_time(record, phrase, workbook=workbook)
+    # A cropped quote must not hide a question, forecast, or relay on the same line.
+    start = record.body.rfind("\n", 0, cite["start"]) + 1
+    line = record.body if record.channel == "logging" else _citation_line(record.body, cite)
+    if "span" in cite:
+        line = quote  # PDF clause slots are only issued for evidence-only snapshots.
     matches = references.aliases.get(subject.casefold(), {}) if subject else {}
     resolved, record_type = next(iter(matches.items())) if len(matches) == 1 else (None, None)
+    if dashboard_figure:
+        resolved, record_type = figure_scope(name, record, line, citations, previous, config, references)
+        matches = {resolved: record_type} if resolved else {}
+        subject = resolved
     compatible = name in config["things"].get(record_type, {}).get("properties", [])
     source_time = workbook.at if workbook else available(record)
-    enum_property = kind == "property" and definition["datatype"] == "enum"
+    enum_property = kind == "property" and definition["datatype"] == "enum" and not dashboard_figure
     enum_supported = True
     if enum_property:
         antecedents = [(available(previous[c["record_id"]]), _citation_line(previous[c["record_id"]].body, c))
@@ -735,12 +769,6 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         else:
             enum_supported = _enum_supported(record.body, cite, resolved, name, value, config, references,
                                             antecedents, history, workbook=workbook)
-    # Check the whole source line: a cropped quote must not hide a question,
-    # forecast, or relay marker visible beside it.
-    start = record.body.rfind("\n", 0, cite["start"]) + 1
-    line = record.body if record.channel == "logging" else _citation_line(record.body, cite)
-    if "span" in cite:
-        line = quote  # PDF clause slots are only issued for evidence-only snapshots.
     assignees = references.contacts.get((record.scenario, participants.get("assignee", "").casefold()), ())
     relay = bool(RELAY.search(line)) or origin is not None
     forward = _FORWARD_REFERENCE.match(line) if origin is not None else None
@@ -760,13 +788,18 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     if event is not None and source_time is not None and event > source_time:
         groupable = False
     state_supported = enum_supported if enum_property else can_assert_fact and not _NEGATION.search(line)
-    eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
+    estimated = False
+    if dashboard_figure:
+        state_supported, value, estimated = figure_evidence(name, value, line, quote)
+    factual_modality = modality in {"observed", "asserted"} or (dashboard_figure and name == "load_shedding" and modality == "action_taken")
+    eligible = (kind == "property" and factual_modality and compatible
                 and (not workbook or resolved == workbook.asset_id)
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
                 and not evidence_only_source(record)
-                and state_supported and not proposed and not relay and not qualifier and not approximate_numeric_value
-                and (corrects is not None or not CORRECTION.search(line)))
+                and state_supported and not proposed and not relay and (not qualifier or estimated)
+                and not approximate_numeric_value and (dashboard_figure or corrects is not None or not CORRECTION.search(line)))
+    press = press_update(record, config, candidate, cite, iso(available(record))) if not relay else None
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,
             "resolved_subject_id": resolved, "resolved_subject_type": record_type,
             "candidate_ids": sorted(matches), "qualifier": qualifier,
@@ -780,5 +813,9 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
             "corrects_record_id": corrects, "time_text": phrase, "event_at": iso(event), "time_basis": basis,
             "event_date": _event_date(phrase) if event is None else None,
             "source_available_at": iso(source_time), "projectable": eligible,
+            **({"dashboard_figure": {"approximate": estimated, "scope": record_type,
+                                    "label": references.attributes[resolved].get("label") if resolved else None}}
+               if dashboard_figure else {}),
+            **({"press_update": press} if press else {}),
             **({"projection_reason": "enum_value_not_supported"} if not enum_supported else {}),
             **({"projection_reason": "approximate_numeric_value"} if approximate_numeric_value else {})}

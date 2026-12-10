@@ -79,6 +79,23 @@ flowchart TB
 - The backend builds incidents from reports at replay time. `valid_at` is the
   exercise time. `known_at` limits which reports and corrections are visible.
 
+### Screen data mapping
+
+This table follows the existing Winter storm Aurel replay screens.
+
+| Screen or panel | Where its data comes from today | What is still missing |
+| --- | --- | --- |
+| Map and Reported facts | The replay slider gets station and circuit operating status from `/api/facts` at the selected time. The same API supplies report evidence and conflicts. The map joins these facts to bundled grid geometry by asset ID. | Connect the isolation and planned maintenance labels to `isolation_status` and `maintenance_status`, which the backend can produce from `grid-v2` onward. |
+| Dashboard | The map, assets-out count, latest facts, and conflicts use `/api/facts`. Figures and press updates still come from the bundled replay. | Connect the figure cards to `grid-v3` facts for regional customer outage estimates, offshore loss, imports, and load shedding. Read the press feed through `/api/facts?include_press=true`. Both depend on a new S1 projection for the dashboard. |
+| Dashboard incident cards and Incident header | The bundled replay supplies the incident list, titles, phases, and solved times. | Connect `/api/incidents` through workspace read access. It already supplies stable IDs, affected assets, the opening report, and closures. Display titles and timestamped phases still need to be supplied. |
+| Incident map, log, and Conflict Room | `/api/facts` supplies asset status, report history, and recorded conflicts. The frontend uses bundled incident-to-asset links to decide what belongs on each incident. | Use backend incident asset IDs for the map and backend report links for the log and conflicts. |
+| Incident actions and Dashboard action count | Action rows come from the original action workbook bundled with the replay. | `/api/tasks` already returns rule-generated tasks. The action panels need incident or crisis links, owners, and status history including closure. |
+| Incident people | The bundled replay matches people in the original logs to the roster. | Link roster entries to incidents with each person's role, first involvement, and on-site status when reported. |
+| Incident site diagram | The bundled replay defines equipment, connections, and status changes based on the exercise logs. | A backend schematic with equipment IDs, connections, and timestamped equipment status. |
+| Activity | `/api/facts` supplies report history, current facts, and conflicts. The bundled replay supplies milestone labels and times. | Timestamped replay milestones with a label and detail. |
+
+See the [frontend–backend contract](docs/frontend-backend-contract.md) for payload details.
+
 ## Generic claims backend
 
 The backend stores normalized claims and immutable fact projections in the
@@ -183,6 +200,12 @@ projection exposes `isolation_status` and `maintenance_status` through
 `/api/facts` alongside `operating_status`. A stated event time takes precedence
 over the report time. A maintenance return estimate stays separate from a
 reported completion.
+
+For dashboard figures and press updates, load `data/ontology/grid-v3.yaml`
+and import the exercise sources with `--config-version grid-v3`. The figure
+facts carry their scope and whether they are approximate. Add
+`include_press=true` to the `/api/facts` list query to read the press feed at
+the same replay time. The feed carries draft status separately from sent items.
 
 Use the stable station and branch IDs (`station:<geo_node_id>`,
 `circuit:<branch_uid>`) or exact, unique aliases from the supplied data.

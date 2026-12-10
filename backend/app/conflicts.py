@@ -23,7 +23,7 @@ _FACT_EVIDENCE = text("""
 """)
 _REPORTED_EVIDENCE = text("""
     SELECT c.id, c.corrects_claim_id, c.retracted_at, c.value_json, c.resolved_subject_id,
-           c.property_name, c.observed_at, c.recorded_at, c.source_available_at,
+           c.property_name, c.observed_at, c.recorded_at, c.source_available_at, c.provenance_json,
            f.fact_key AS projected_key, f.id AS fact_version_id, f.label AS fact_label, f.valid_from
 """ + _FACT_VERSIONS_SCOPE + """
     AND f.label = 'reported'

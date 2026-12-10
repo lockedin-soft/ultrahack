@@ -7,7 +7,7 @@ Keep the Dashboard, Map, incident pages, and Activity screens. Replace their fix
 | Existing screen | Reads available today | Backend work needed |
 | --- | --- | --- |
 | Map and Reported facts | `/api/facts` lists current values by stable asset ID. The keyed read returns the report, evidence, and conflicts. The Winter storm Aurel Map already uses these reads. | Provide a replay catalog and a timestamp index for the map replay. Expose actual isolation, planned work, or restoration evidence before enabling those labels from backend data. |
-| Dashboard | The Winter storm Aurel map and assets-out count use the facts snapshot. Latest highlights and conflict counts use keyed fact detail responses. | Provide crisis metadata, incident summaries, headline figures, and incident-scoped action counts. |
+| Dashboard | The Winter storm Aurel map and assets-out count use the facts snapshot. Latest highlights and conflict counts use keyed fact detail responses. `grid-v3` exposes figure facts and the press feed through the same replay scope. | Connect the existing figure cards and External communication panel to a `grid-v3` projection. Provide crisis metadata, incident summaries, and incident-scoped action counts. |
 | Incident detail | The map, log, and fact conflicts use the reported assets linked by the existing scenario metadata. | Provide stable incident IDs and asset membership, plus phase, people, action, and schematic data for the selected incident. |
 | Activity and incident log | The replay can use claim history from the projected fact keys available at the end of replay. | The full log needs an authorized chronological feed with display text, source attribution, incident links, and a stable cursor. `/api/source-evidence` uses an importer credential and pages by record ID. |
 | Assistant, search, notifications, settings | The workspace can sign users in. | Each feature needs its own contract when it is wired. The replay reads below cover the operational screens above. |
@@ -26,10 +26,17 @@ Use the same `scenario_id`, `projection_id`, `valid_at`, and `known_at` for ever
 | Request | Response and use |
 | --- | --- |
 | `GET /api/facts?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | `{ scenario_id, projection_id, config_version, observation_time, knowledge_time, facts }`. The list requires `projection_id`. Each fact has `fact_key`, `subject_id`, `property`, `value`, `claim_id`, `observed_at`, and `known_at`. Join `subject_id` to map geometry. |
+| `GET /api/facts?scenario_id=…&projection_id=…&valid_at=…&known_at=…&include_press=true` | Adds `press_updates`, ordered newest first, from source-backed releases, press statements and recorded answers. Each item has `id`, `at`, `kind`, `status`, `lang`, `title`, `to`, `by`, and `source` with the original record ID, path and locator. Count only items with `status: sent` in the sent total. |
 | `GET /api/facts?fact_key=…&scenario_id=…&projection_id=…&valid_at=…&known_at=…` | `{ fact_key, scenario_id, projection_id, config_version, observation_time, knowledge_time, fact, evidence, conflicts }`. A missing current value is `fact: null`. Use the evidence item with the current `claim_id` for its source and citation. The `/api/facts/{fact_key}` route is equivalent in FastAPI. |
 | `GET /api/tasks?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | Rule-generated tasks with a subject, triggering claim, optional assignee role, and due time. The incident Actions panel also needs membership, an owner, status, and closure. |
 
 Treat `source_available_at` on a fact or claim as optional for compatibility with the shared S1 deployment. Imported evidence can also supply it in `provenance`. The map renders `out_of_service`, `restricted`, and `in_service` using its existing status styles. A station or circuit with no status stays neutral.
+
+`grid-v3` figure facts use `customers_without_power`, `offshore_lost_mw`,
+`imports_mw`, and `load_shedding`. They add `scope`, `scope_label`, and
+`approximate`. Read `crisis` scope for crisis-wide values. Preserve the region
+and estimate marker of `service_area` counts. A crisis-wide customer count
+requires an explicit whole-crisis report.
 
 ## Proposed workspace reads
 
