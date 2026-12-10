@@ -1,0 +1,106 @@
+@reference "../index.css";
+
+.chat-layout {
+  --chat-width: clamp(calc(var(--spacing) * 62), 30vw, calc(var(--spacing) * 96));
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) 0;
+  min-height: 100dvh;
+}
+
+.chat-layout[data-docked] {
+  grid-template-columns: minmax(0, 1fr) var(--chat-width);
+  height: 100dvh;
+  column-gap: calc(var(--spacing) * 2);
+  padding: calc(var(--spacing) * 2);
+  background: var(--background);
+}
+
+.chat-workspace {
+  display: flex;
+  flex-direction: column;
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.chat-layout[data-docked] .chat-workspace {
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+}
+
+.chat-slot {
+  position: relative;
+  grid-area: 1 / 2;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chat-panel {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--spacing) * 1.5);
+  width: var(--chat-width);
+  min-height: 0;
+  padding: calc(var(--spacing) * 2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--secondary);
+  visibility: hidden;
+  transform: translateX(100%);
+  transition: transform var(--duration-slow) var(--ease-emphasized), visibility var(--duration-slow);
+}
+
+.chat-panel[data-open] {
+  visibility: visible;
+  transform: translateX(0);
+  transition-property: transform;
+}
+
+/* ds-allow: preserve the chat's full-width takeover at its original threshold */
+@media (width < 36rem) {
+  .chat-layout[data-docked] { grid-template-columns: minmax(0, 1fr) 0; }
+  .chat-layout[data-docked] .chat-workspace { visibility: hidden; }
+  .chat-slot { grid-area: 1 / 1; pointer-events: none; }
+  .chat-panel { width: 100%; }
+  .chat-panel[data-open] { pointer-events: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-panel, .chat-panel[data-open] { transition: none; }
+}
+
+:root[data-chat-transition] .chat-workspace { view-transition-name: chat-workspace; }
+:root[data-chat-transition] .chat-panel { transition: none; }
+:root[data-chat-transition] .chat-panel[data-open] { view-transition-name: chat-panel; }
+
+:root[data-chat-transition]::view-transition-group(root),
+:root[data-chat-transition]::view-transition-old(root),
+:root[data-chat-transition]::view-transition-new(root) { animation: none; }
+:root[data-chat-transition]::view-transition-old(root) { opacity: 0; }
+
+:root[data-chat-transition]::view-transition-group(chat-workspace),
+:root[data-chat-transition]::view-transition-group(chat-panel) {
+  animation-duration: var(--duration-slower);
+  animation-timing-function: var(--ease-emphasized);
+}
+
+:root[data-chat-transition]::view-transition-image-pair(chat-workspace) { overflow: clip; }
+:root[data-chat-transition]::view-transition-old(chat-workspace),
+:root[data-chat-transition]::view-transition-new(chat-workspace) {
+  height: 100%;
+  object-fit: none;
+  object-position: left top;
+}
+
+:root[data-chat-transition]::view-transition-new(chat-panel) {
+  animation: chat-slide-in var(--duration-slower) var(--ease-emphasized) both;
+}
+:root[data-chat-transition]::view-transition-old(chat-panel) {
+  animation: chat-slide-out var(--duration-slower) var(--ease-emphasized) both;
+}
+
+@keyframes chat-slide-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes chat-slide-out { from { transform: translateX(0); } to { transform: translateX(100%); } }
