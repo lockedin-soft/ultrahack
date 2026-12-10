@@ -63,6 +63,7 @@ export type FactSnapshot = {
 
 type FactConflict = {
   id: string;
+  kind?: 'trip_time';
   observed_at: string;
   sides: [FactEvidence, FactEvidence];
   resolution: { valid_at: string; operator_id: string; reason: string } | null;

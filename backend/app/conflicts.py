@@ -3,11 +3,25 @@
 from collections import defaultdict
 from datetime import datetime
 from fractions import Fraction
-from itertools import combinations, groupby
+from itertools import chain, combinations, groupby
+import json
+import re
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import Connection, text
+
+from ..import_dataset import LOCAL_ZONE
+
+
+_OUT_OF_SERVICE = '"out_of_service"'
+_IN_SERVICE = '"in_service"'
+_TRIP_CLOCK = re.compile(
+    r"\b(?:tripped|déclenché(?:e?s)?|uitgevallen)\s+(?:at\s+|à\s+|om\s+)?"
+    r"(?P<clock>(?P<hour>[01]?\d|2[0-3])[:hu](?P<minute>[0-5]\d)(?::(?P<second>[0-5]\d))?)"
+    r"(?![\d:])",
+    re.IGNORECASE,
+)
 
 
 _FACT_VERSIONS_SCOPE = """
@@ -23,7 +37,7 @@ _FACT_EVIDENCE = text("""
 """)
 _REPORTED_EVIDENCE = text("""
     SELECT c.id, c.corrects_claim_id, c.retracted_at, c.value_json, c.resolved_subject_id,
-           c.property_name, c.observed_at, c.recorded_at, c.source_available_at, c.provenance_json,
+           c.property_name, c.observed_at, c.recorded_at, c.source_id, c.source_available_at, c.provenance_json,
            f.fact_key AS projected_key, f.id AS fact_version_id, f.label AS fact_label, f.valid_from
 """ + _FACT_VERSIONS_SCOPE + """
     AND f.label = 'reported'
@@ -85,10 +99,16 @@ class Evidence:
     def conflict_opened(self, pair: Any) -> bool:
         # A backdated correction can arrive after this pair was persisted.
         # Evaluate both sides at the opening clocks, not at arrival or read time.
-        return all(
-            self.active(self.by_id[pair[key]], pair["opened_at"], pair["opened_recorded_at"])
-            for key in ("first_id", "second_id")
-        )
+        first, second = (self.by_id[pair[key]] for key in ("first_id", "second_id"))
+        opened_at, known_at = pair["opened_at"], pair["opened_recorded_at"]
+        if not (self.active(first, opened_at, known_at) and self.active(second, opened_at, known_at)):
+            return False
+        if not is_trip_time_pair(first, second):
+            return True
+        earlier, later = sorted((first["observed_at"], second["observed_at"]))
+        return not any(row["value_json"] == _IN_SERVICE and earlier < row["observed_at"] <= later
+                       and row["valid_from"] <= opened_at and row["recorded_at"] <= known_at
+                       and self.active(row, opened_at, known_at) for row in self.rows)
 
 
 def fact_evidence(conn: Connection, params: dict) -> Evidence:
@@ -110,7 +130,57 @@ def has_open_conflict(conn: Connection, params: dict) -> bool:
     if (first := next(undecided, None)) is None:
         return False
     evidence = fact_evidence(conn, params)
-    return evidence.conflict_opened(first) or any(evidence.conflict_opened(row) for row in undecided)
+    # Rules about the current value can still act when only the trip time is disputed.
+    return any(not is_trip_time_pair(evidence.by_id[row["first_id"]], evidence.by_id[row["second_id"]])
+               and evidence.conflict_opened(row) for row in chain((first,), undecided))
+
+
+def is_trip_time_pair(first: Any, second: Any) -> bool:
+    # Ordinary stored conflicts always have unequal values. These pairs agree on state.
+    return first["property_name"] == "operating_status" and first["value_json"] == second["value_json"] == _OUT_OF_SERVICE
+
+
+def _explicit_trip_time(report: Any) -> bool:
+    if report["property_name"] != "operating_status" or report["value_json"] != _OUT_OF_SERVICE:
+        return False
+    provenance = json.loads(report["provenance_json"])
+    if not isinstance(provenance, dict):
+        return False
+    origin = provenance.get("origin")
+    if isinstance(origin, dict) and origin.get("type") in ("copy_of", "snapshot_entry"):
+        return False
+    citation = provenance.get("citation")
+    quote = citation.get("quote") if isinstance(citation, dict) else None
+    if not isinstance(quote, str):
+        return False
+    workbook = provenance.get("extraction_rule") == "confirmed-workbook-operating-state-v1"
+    local = report["observed_at"].astimezone(LOCAL_ZONE)
+    # Match the stated trip to the projected event clock. A post or workbook row
+    # timestamp on its own does not assert when the equipment tripped.
+    return any((workbook or provenance.get("time_text") == match["clock"])
+               and (local.hour, local.minute, local.second) == tuple(
+                   int(match[part] or 0) for part in ("hour", "minute", "second"))
+               for match in _TRIP_CLOCK.finditer(quote))
+
+
+def _candidate(first: Any, second: Any, projection_id: str) -> dict:
+    first_id, second_id = sorted((first["id"], second["id"]))
+    identifier = str(uuid5(NAMESPACE_URL, f"ultrahack:conflict:{projection_id}:{(first_id, second_id)!r}"))
+    return {
+        "id": identifier, "first_id": first_id, "second_id": second_id,
+        "opened_at": max(first["valid_from"], second["valid_from"]),
+        "opened_recorded_at": max(first["recorded_at"], second["recorded_at"]),
+    }
+
+
+def trip_time_candidates(evidence: Evidence, projection_id: str, new_claim_id: str | None = None):
+    rows = [row for row in evidence.rows if _explicit_trip_time(row)]
+    for first, second in combinations(rows, 2):
+        if new_claim_id is not None and new_claim_id not in (first["id"], second["id"]):
+            continue
+        if first["source_id"] == second["source_id"] or first["observed_at"] == second["observed_at"]:
+            continue
+        yield _candidate(first, second, projection_id)
 
 
 def conflict_candidates(evidence: Evidence, config: dict, projection_id: str, new_claim_id: str | None):
@@ -138,7 +208,6 @@ def conflict_candidates(evidence: Evidence, config: dict, projection_id: str, ne
             )
             policies[prop] = min(window, freshness) * 60_000_000, tolerance
         max_gap_us, tolerance = policies[prop]
-        field_time = max(first["valid_from"], second["valid_from"])
         gap = abs(second["observed_at"] - first["observed_at"])
         if gap.days * 86_400_000_000 + gap.seconds * 1_000_000 + gap.microseconds > max_gap_us:
             continue
@@ -148,10 +217,4 @@ def conflict_candidates(evidence: Evidence, config: dict, projection_id: str, ne
             agree = abs(Fraction(first["value_json"]) - Fraction(second["value_json"])) <= tolerance
         if agree:
             continue
-        record_time = max(first["recorded_at"], second["recorded_at"])
-        first_id, second_id = sorted((first["id"], second["id"]))
-        identifier = str(uuid5(NAMESPACE_URL, f"ultrahack:conflict:{projection_id}:{(first_id, second_id)!r}"))
-        yield {
-            "id": identifier, "first_id": first_id, "second_id": second_id,
-            "opened_at": field_time, "opened_recorded_at": record_time,
-        }
+        yield _candidate(first, second, projection_id)

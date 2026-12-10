@@ -22,8 +22,10 @@ function reportCount(count: number) {
   return `${count} ${count === 1 ? 'report' : 'reports'}`;
 }
 
-function FactStatus({ status }: { status?: string }) {
-  return status && <Badge variant={status === 'Disputed' ? 'conflict' : 'outline'} shape="square" size="tag">{status}</Badge>;
+function FactStatus({ status, tripTimes }: { status?: string; tripTimes?: [string, string] }) {
+  return status && <Badge variant={status === 'Disputed' ? 'conflict' : 'outline'} shape="square" size="tag">
+    {status}{tripTimes && ' · Trip time ' + tripTimes.join(' vs ')}
+  </Badge>;
 }
 
 function Report({ report, summarizes }: { report: FactReport; summarizes: boolean }) {
@@ -80,10 +82,11 @@ export function ActivityFacts({ time, facts: history, current, reportStatus, onO
   const facts = history.map((fact) => {
     const reading = currentByKey.get(fact.id);
     const raised = fact.conflicts.filter(({ openedAt }) => openedAt <= time);
-    const disputed = raised.some(({ resolvedAt }) => !resolvedAt || time < resolvedAt);
+    const open = raised.filter(({ resolvedAt }) => !resolvedAt || time < resolvedAt);
     return { ...fact, reports: fact.reports.filter(({ at }) => at <= time),
       reading: reading && { value: valueText(reading.value), reportId: reading.claim_id },
-      status: disputed ? 'Disputed' : raised.length ? 'Resolved' : undefined };
+      status: open.length ? 'Disputed' : raised.length ? 'Resolved' : undefined,
+      tripTimes: (open.length ? open : raised).find((conflict) => conflict.tripTimes)?.tripTimes };
   });
   const selected = facts.find(({ id }) => id === selectedId);
   const needle = query.trim().toLowerCase();
@@ -156,7 +159,7 @@ export function ActivityFacts({ time, facts: history, current, reportStatus, onO
               {selected.reading && <p className="text-sm text-text-secondary">{selected.reading.value}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-ui text-muted-foreground">Reports through {time}</p>
-                <FactStatus status={selected.reports.length ? selected.status : undefined} />
+                <FactStatus status={selected.reports.length ? selected.status : undefined} tripTimes={selected.tripTimes} />
               </div>
             </div>
             <Button variant="ghost" size="icon-sm" onClick={() => setSelectedId(undefined)} aria-label="Close fact details"

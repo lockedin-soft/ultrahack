@@ -41,7 +41,7 @@ export type ActivityFact = {
   title: string;
   subject: string;
   reports: FactReport[];
-  conflicts: { openedAt: string; resolvedAt?: string }[];
+  conflicts: { openedAt: string; resolvedAt?: string; tripTimes?: [string, string] }[];
 };
 
 function reportKind(report: FactEvidence): FactReport['kind'] {
@@ -65,7 +65,9 @@ export function activityFactsFromHistory(date: string, history: readonly FactDet
     const conflicts = detail.conflicts.flatMap((conflict) => {
       const openedAt = visibleClock(conflict.observed_at, date);
       if (!openedAt) return [];
-      return [{ openedAt, resolvedAt: conflict.resolution ? visibleClock(conflict.resolution.valid_at, date) : undefined }];
+      const tripTimes: [string, string] | undefined = conflict.kind === 'trip_time'
+        ? [reportTime(conflict.sides[0].observed_at), reportTime(conflict.sides[1].observed_at)] : undefined;
+      return [{ openedAt, tripTimes, resolvedAt: conflict.resolution ? visibleClock(conflict.resolution.valid_at, date) : undefined }];
     });
     return [{ id: detail.factKey, title: `${subject} · ${property}`, subject, reports, conflicts }];
   });
@@ -100,10 +102,12 @@ export function withBackendReports(
       const subject = subjects.get(pair.sides[0].subject_id);
       const toReport = (report: FactEvidence) => {
         const at = visibleClock(observedTime(report), crisis.date) ?? openedAt;
-        return { at, value: valueText(report.value), source: reportSource(report), citation: reportCitation(report, at) };
+        const value = pair.kind === 'trip_time' ? reportTime(report.observed_at) : valueText(report.value);
+        return { at, value, source: reportSource(report), citation: reportCitation(report, at) };
       };
       conflicts.push({ assetId: subject?.id, conflict: {
-        id: pair.id, subject: subjectLabel(pair.sides[0], subjects), property: pair.sides[0].property.replaceAll('_', ' '),
+        id: pair.id, subject: subjectLabel(pair.sides[0], subjects),
+        property: pair.kind === 'trip_time' ? 'Trip time' : pair.sides[0].property.replaceAll('_', ' '),
         reports: [toReport(pair.sides[0]), toReport(pair.sides[1])], openedAt, backend: true,
         resolvedAt: pair.resolution ? visibleClock(pair.resolution.valid_at, crisis.date) : undefined,
         resolution: pair.resolution?.reason,
