@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
+import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { Dashboard } from '@/dashboard/Dashboard';
 import { CrisisClock, useCrisisClock, type ClockSpeed } from '@/incident/CrisisClock';
 import { IncidentScreen } from '@/incident/IncidentScreen';
@@ -9,6 +10,7 @@ import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
 import { clock, minutes, type GridData } from '@/map/grid-adapter';
+import { ActivityReplay } from './activity-placeholder';
 import { Wordmark } from './icons';
 import { PLACEHOLDER as P } from './placeholder-data';
 import { WINTER_STORM as CRISIS } from './winter-storm/crisis';
@@ -112,7 +114,8 @@ export function App() {
   }
 
   const [count, setCount] = useState(P.notifications.count);
-  const [assistantOpen, setAssistantOpen] = useState(false);
+  const assistant = useChatDock();
+  const assistantTrigger = useRef<HTMLButtonElement>(null);
   const current = P.screens.find(({ id }) => id === screen) ?? P.screens[0];
   const openOnMap = () => {
     const next = scenarios.find(({ id }) => id === CRISIS.scenarioId);
@@ -123,7 +126,9 @@ export function App() {
   const nav = { screens: P.screens, current: screen, onSelect: (id: string) => { setPlaying(false); setScreen(id); }, label: P.screensLabel };
 
   return (
-    <div className="relative flex min-h-full flex-col bg-card text-foreground">
+    <ChatDock id={P.assistant.panelId} open={assistant.open} onClose={assistant.close} triggerRef={assistantTrigger}
+      labels={P.assistant.chat.labels} suggestions={P.assistant.chat.suggestions} onAsk={P.assistant.chat.onAsk}
+      workspaceClassName="relative bg-card text-foreground">
       <AppBar
         floating={floating}
         status={<LiveStatus live {...P.live} />}
@@ -139,14 +144,14 @@ export function App() {
           <>
             {screen === 'dashboard' && <LiveStatus live={crisisPlaying && crisisSpeed === 1} {...P.live} />}
             <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setPlaying(false); setScreen('activity'); }} />
-            <AssistantButton label={P.assistant.label} controls={P.assistant.panelId} expanded={assistantOpen}
-              onToggle={() => setAssistantOpen((open) => !open)} />
+            <AssistantButton ref={assistantTrigger} label={P.assistant.label} controls={P.assistant.panelId} expanded={assistant.open}
+              onToggle={assistant.toggle} />
             <UserMenu name={P.user.name} triggerLabel={P.user.triggerLabel} menuLabel={P.user.menuLabel}
               items={P.user.items.map((item) => ({ ...item, onSelect: () => console.info('user menu', item.id) }))} />
           </>
         )}
       />
-      <main className={floating ? 'flex h-dvh flex-col' : 'min-h-0 flex-1'} aria-label={current.label}>
+      <main className={floating ? 'flex h-dvh flex-col group-data-docked/chat:h-full' : 'min-h-0 flex-1 group-data-docked/chat:overflow-auto'} aria-label={current.label}>
         {screen === 'map' && (
           <>
             <div className="min-h-0 flex-1">
@@ -166,6 +171,7 @@ export function App() {
             </div>
           </>
         )}
+        {screen === 'activity' && <ActivityReplay />}
         {screen === 'dashboard' && !incident && (
           <Dashboard crisis={CRISIS} maps={crisisMaps} crisisMap={crisisMaps.all} now={now} clock={crisisClock} onOpen={openIncident} onOpenMap={openOnMap} />
         )}
@@ -175,6 +181,6 @@ export function App() {
             onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} />
         )}
       </main>
-    </div>
+    </ChatDock>
   );
 }

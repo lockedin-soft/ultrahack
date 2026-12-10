@@ -4,6 +4,7 @@
 @import "@fontsource-variable/inter/wght.css";
 @import "@fontsource-variable/inter/wght-italic.css";
 @import "@fontsource/chakra-petch/400.css";
+@import "@fontsource-variable/outfit/wght.css";
 
 /*
   Design system tokens. The app is dark only (control-room style).
@@ -21,6 +22,10 @@
 @theme static {
     --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
     --font-heading: 'Chakra Petch', var(--font-sans);
+    /* Display: a geometric sans for card screens that follow the card design (the incident dashboard).
+       Put font-display-scope on the screen root: body text, headings and .t figures inside then use it. It has tabular figures (tnum).
+       font-display alone sets the family on one element. */
+    --font-display: 'Outfit Variable', var(--font-sans);
     /* No monospace font: IDs, times and counts use .t (tabular figures). Tailwind's font-mono is removed. */
     --font-mono: initial;
 
@@ -327,6 +332,15 @@
     background-color: var(--tile);
     border: 1px solid var(--border);
   }
+}
+
+/* A screen in the display font. Inside it, font-sans, font-heading and .t read --font-display,
+   so DS components (CardTitle, EmptyTitle, AlertTitle, headings) follow without overrides.
+   --font-display is resolved on :root, so pointing --font-sans at it here does not loop. */
+@utility font-display-scope {
+  --font-sans: var(--font-display);
+  --font-heading: var(--font-display);
+  font-family: var(--font-display);
 }
 
 /* Data readout: times, readings and counts. Semibold sans with tabular figures so columns line up. */

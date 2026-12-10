@@ -21,7 +21,7 @@ from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, dumps, iso, submit_claim, utc_now
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
-from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS, DOCUMENT_VALUE_GUIDANCE, VALUE_GUIDANCE,
+from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS,
                                     VERSION, CORRECTION, RELAY, References, available, candidate_parts,
                                     email_proposal_lines, interpret, messages)
 from .import_pdf_spans import pdf_spans
@@ -349,13 +349,12 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                 "Select the printed integer line_id. Preserve reports, events, work, communications and reference evidence. "
                 "Preparation or a proposal is planned; do not treat preparedness as activation or publication. "
                 "Ignore headers and export status as events. For explicit source links use only offered indexed selectors."
+                " Use null for value unless a literal excerpt is needed; copy it exactly from the selected evidence."
             )
             if pending:
                 prompt[0]["content"] += " The awaited resource is planned work_update, not delivery."
         else:
-            prompt[0]["content"] = (prompt[0]["content"]
-                                    .replace(VALUE_GUIDANCE, DOCUMENT_VALUE_GUIDANCE)
-                                    .replace("Return only a JSON array ([] if none).", ""))
+            prompt[0]["content"] = prompt[0]["content"].replace("Return only a JSON array ([] if none).", "")
             prompt[0]["content"] += (
                 "\nCall the tool once. Use null for unsupported optional fields. "
                 "An asset alias is not an event reference. Mark scheduled actions as planned. "

@@ -5,7 +5,7 @@ from .import_document_evidence import MODALITIES, schema
 MODEL = "openai/gpt-5.4-mini"
 FULL_MODEL = "openai/gpt-5.4"
 PROVIDER = "azure"
-PROFILE = "forced-evidence-v6"
+PROFILE = "forced-evidence-v7"
 TOOL = "propose_evidence"
 DOCUMENT_TOOL = "propose_document_evidence"
 
@@ -32,7 +32,7 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
-    flat = {key: fields[key] for key in item["required"]}
+    flat = {key: fields[key] for key in (*item["required"], "value")}
     required = item["required"]
     if pending_resource:
         flat.update(kind={"enum": ["work"]}, modality={"enum": ["planned"]}, name={"enum": ["work_update"]})
@@ -48,7 +48,7 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
                 if ids:
                     clause = {key: value for key, value in flat.items() if key != "line"}
                     clause.update(span={"type": "string", "enum": list(ids)}, modality=mode)
-                    variants.append({**document, "properties": clause, "required": sorted(clause)})
+                    variants.append({**document, "properties": clause, "required": sorted(clause.keys() - {"value"})})
         variants += [{**form, "properties": {**form["properties"], "context": fields["context"], link: fields[link]},
                       "required": sorted([*form["required"], "context", link])}
                      for form in variants for link in links]
@@ -72,7 +72,7 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
         common = {key: field for key, field in fields.items() if key not in held_back}
         if proposal_lines:
             common["line"] = {"type": "integer", "enum": list(other_lines)}
-        property_fields = {key: field for key, field in common.items() if key != "value_span"}
+        property_fields = dict(common)
         property_fields.update(kind={"enum": ["property"]}, name=names, value=value)
         work_state = ("offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled")
         occurrence_state = ("open", "active", "closed", "reopened")
@@ -90,7 +90,7 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
         if proposal_lines:
             variants.insert(0, {**document, "properties": {"line": {"type": "integer", "enum": list(proposal_lines)},
                 "kind": {"enum": ["communication"]}, "modality": {"enum": ["planned"]},
-                "name": {"enum": ["proposed_communication"]}}})
+                "name": {"enum": ["proposed_communication"]}, "value": fields["value"]}})
     parameters["properties"]["candidates"]["items"] = variants[0] if len(variants) == 1 else {"anyOf": variants}
     _strict_parameters(parameters)
     return {"type": "function", "function": {"name": DOCUMENT_TOOL if evidence_only else TOOL, "strict": True,
@@ -100,9 +100,9 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
 def remove_omitted_slots(candidate, evidence_only):
     if not isinstance(candidate, dict):
         return candidate
-    optional = {"value_span", "context", "corrects", "origin"}
+    optional = {"value", "context", "corrects", "origin"}
     if not evidence_only:
-        optional.update({"subject", "qualifier", "time_text", "value", "participants", "observations",
+        optional.update({"subject", "qualifier", "time_text", "participants", "observations",
                          "work_reference", "work_state", "occurrence_reference", "occurrence_state"})
     if candidate.get("kind") == "property":
         optional.difference_update({"subject", "value"})

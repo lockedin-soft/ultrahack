@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ultrahack · Import audit</title>
+  <style nonce="__CSP_NONCE__">
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101515; color: #eef4f1; }
+    body { margin: 0; }
+    main { max-width: 46rem; margin: 0 auto; padding: 3rem 1.25rem 1.25rem; }
+    h1 { margin: .35rem 0 1.5rem; font-size: 1.6rem; font-weight: 650; }
+    header { border-bottom: 1px solid #495653; margin-bottom: 1.5rem; }
+    header p { margin: 0; color: #a4d6c6; font: .9rem ui-monospace, monospace; }
+    form { display: grid; gap: .65rem; max-width: 32rem; margin: 0 0 1.25rem; }
+    [hidden] { display: none; }
+    label { color: #c1ccc8; font-size: .9rem; }
+    input, select, button { font: inherit; padding: .6rem .75rem; border: 1px solid #65726d; border-radius: .25rem; }
+    input, select { background: #19201e; color: inherit; }
+    button { justify-self: start; background: #253630; color: #eef4f1; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    :focus-visible { outline: 2px solid #a4d6c6; outline-offset: 3px; }
+    #status { min-height: 1.5rem; }
+    pre { overflow: auto; max-height: 48vh; background: #19201e; border: 1px solid #495653; padding: .75rem; }
+  </style>
+</head>
+<body>
+<main data-origin="__SUPABASE_ORIGIN__" data-key="__SUPABASE_KEY__">
+  <header><p>Ultrahack</p><h1>Import audit</h1></header>
+  <form id="login">
+    <button>Sign in with Google</button>
+  </form>
+  <form id="audit" hidden>
+    <label for="run">Import run ID</label>
+    <input id="run" pattern="[0-9A-Fa-f-]{36}" required>
+    <label for="scenario">Scenario</label>
+    <input id="scenario" value="SYN-2027-S1">
+    <label for="outcome">Outcome</label>
+    <select id="outcome">
+      <option value="all_rejected">All proposals rejected</option>
+      <option value="empty_response">Empty responses</option>
+    </select>
+    <button>Read audit records</button>
+  </form>
+  <button id="copy" type="button" hidden>Copy access token</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <pre id="result" hidden></pre>
+</main>
+<script nonce="__CSP_NONCE__">
+const main = document.querySelector("main")
+const byId = (id) => document.getElementById(id)
+const statusText = byId("status")
+const login = byId("login")
+const audit = byId("audit")
+const result = byId("result")
+const copy = byId("copy")
+const page = new URL(location.href)
+const code = page.searchParams.get("code")
+const signInError = page.searchParams.has("error")
+const verifierKey = "ultrahack.audit.pkce"
+let accessToken = null
+let cursor = null
+let lastQuery = ""
+byId("run").value = page.searchParams.get("run_id") || ""
+for (const key of ["code", "error", "error_code", "error_description"]) page.searchParams.delete(key)
+if (code || signInError) {
+  history.replaceState(null, "", page)
+  finishSignIn()
+}
+
+async function finishSignIn() {
+  const verifier = sessionStorage.getItem(verifierKey)
+  sessionStorage.removeItem(verifierKey)
+  if (signInError || !verifier || !code) {
+    statusText.textContent = "Google sign-in expired or was cancelled. Try again."
+    return
+  }
+  statusText.textContent = "Completing Google sign-in…"
+  try {
+    const response = await fetch(main.dataset.origin + "/auth/v1/token?grant_type=pkce", {
+      method: "POST",
+      headers: { "apikey": main.dataset.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+    })
+    if (!response.ok) throw new Error("Supabase could not verify the Google sign-in.")
+    const session = await response.json()
+    if (!session.access_token) throw new Error("Supabase returned no access token.")
+    accessToken = session.access_token
+    login.hidden = true
+    audit.hidden = copy.hidden = false
+    statusText.textContent = "Signed in. Choose an import run."
+  } catch (error) {
+    statusText.textContent = error.message
+  }
+}
+
+function bind(form, handler) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault()
+    const button = form.querySelector("button")
+    button.disabled = true
+    try {
+      await handler()
+    } catch (error) {
+      statusText.textContent = error.message
+    } finally {
+      button.disabled = false
+    }
+  })
+}
+
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+}
+
+bind(login, async () => {
+  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)))
+  const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
+  sessionStorage.setItem(verifierKey, verifier)
+  const authorize = new URL("/auth/v1/authorize", main.dataset.origin)
+  authorize.search = new URLSearchParams({
+    provider: "google",
+    redirect_to: page.origin + page.pathname,
+    code_challenge: base64Url(new Uint8Array(challenge)),
+    code_challenge_method: "s256"
+  })
+  location.assign(authorize)
+})
+
+bind(audit, async () => {
+  const run = byId("run").value.trim()
+  const query = new URLSearchParams({ outcome: byId("outcome").value })
+  if (byId("scenario").value.trim()) query.set("scenario_id", byId("scenario").value.trim())
+  const queryKey = run + "?" + query
+  if (queryKey !== lastQuery) cursor = null
+  if (cursor) query.set("after", cursor)
+  const endpoint = new URL("api/import-runs/" + encodeURIComponent(run) + "/records", page)
+  endpoint.search = query
+  const response = await fetch(endpoint, { headers: { "Authorization": "Bearer " + accessToken } })
+  if (response.status === 401) {
+    accessToken = null
+    login.hidden = false
+    audit.hidden = copy.hidden = result.hidden = true
+    throw new Error("Your session expired. Sign in again.")
+  }
+  if (response.status === 403) throw new Error("Sign in with a confirmed account.")
+  if (response.status === 404) throw new Error("Import run not found.")
+  if (!response.ok) throw new Error("The audit request failed. Try again.")
+  const data = await response.json()
+  cursor = data.next_after
+  lastQuery = queryKey
+  result.textContent = JSON.stringify(data, null, 2)
+  result.hidden = false
+  statusText.textContent = data.records.length + " records" + (cursor ? ". More records available." : ".")
+  audit.querySelector("button").textContent = cursor ? "Read next page" : "Read audit records"
+})
+
+audit.addEventListener("input", () => {
+  cursor = null
+  audit.querySelector("button").textContent = "Read audit records"
+})
+copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(accessToken)
+    statusText.textContent = "Access token copied."
+  } catch {
+    statusText.textContent = "Clipboard access is unavailable."
+  }
+})
+</script>
+</body>
+</html>

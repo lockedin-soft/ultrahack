@@ -1,0 +1,11 @@
+.timeline-view-slider [data-slot="slider-track"] {
+  opacity: 0;
+}
+
+.timeline-view-slider [data-slot="slider-thumb"] {
+  width: calc(var(--spacing) * 0.5);
+  height: calc(var(--spacing) * 15);
+  border: 0;
+  touch-action: none;
+  cursor: ew-resize;
+}

@@ -3,12 +3,14 @@ from __future__ import annotations
 import hmac
 import os
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
+from secrets import token_urlsafe
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import create_engine, text
@@ -34,6 +36,7 @@ from .import_evidence import (
     submit_extraction,
 )
 from .import_interpretation import CONTEXT_LIMIT
+from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
 EXPECTED_MIGRATION_REVISION = "0008_import_tool_arguments"
@@ -64,10 +67,36 @@ def _authorize_source_evidence(authorization: Annotated[str | None, Header()] = 
 
 def _authorize_import_audit(authorization: Annotated[str | None, Header()] = None) -> None:
     token = os.environ.get("ULTRAHACK_AUDIT_TOKEN")
-    if not token:
+    header = authorization or ""
+    if token and hmac.compare_digest(header.encode(), f"Bearer {token}".encode()):
+        return
+    config = audit_auth_config()
+    if not token and not config:
         raise HTTPException(503, "import audit API is disabled")
-    if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
-        raise HTTPException(401, "audit bearer token required", headers={"WWW-Authenticate": "Bearer"})
+    if config and header.startswith("Bearer ") and header[7:]:
+        authorize_supabase_audit(config, header)
+        return
+    raise HTTPException(401, "audit bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+@app.get("/audit-login", response_class=HTMLResponse)
+def audit_login() -> HTMLResponse:
+    config = audit_auth_config()
+    if config is None:
+        raise HTTPException(503, "team audit login is disabled")
+    nonce = token_urlsafe(24)
+    html = Path(__file__).with_name("audit_login.html").read_text(encoding="utf-8")
+    html = (html.replace("__SUPABASE_ORIGIN__", escape(config.origin, quote=True))
+            .replace("__SUPABASE_KEY__", escape(config.publishable_key, quote=True))
+            .replace("__CSP_NONCE__", nonce))
+    return HTMLResponse(html, headers={
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": (
+            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+            f"connect-src 'self' {config.origin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        ),
+    })
 
 
 @app.get("/api/import-runs/{run_id}/records", dependencies=[Depends(_authorize_import_audit)])

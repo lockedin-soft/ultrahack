@@ -71,3 +71,23 @@ curl -fsSG "$AUDIT_API_BASE/api/import-runs/333e6e96-d722-46af-8c30-d07b377d1a71
 - Use `limit` to set the page size (default 10, maximum 50). Pass
   `next_after` from the response as `after` to fetch the next page. A null
   cursor means the page is the last one.
+
+### Sign in with Google
+
+1. Create a Google OAuth client of type **Web application**. Add
+   `https://<project-ref>.supabase.co/auth/v1/callback` as its authorized
+   redirect URL. Add `https://ultrahack.lockedin.software` as an allowed origin.
+2. In Supabase Auth, enable Google with that client ID and secret. Add
+   `https://ultrahack.lockedin.software/env/audit/login` to **Redirect URLs**.
+3. In Google Auth Platform, set the audience to **External** and publish the
+   app. In Supabase Auth, enable **Allow new users to sign up**.
+4. Set `ULTRAHACK_SUPABASE_URL` and `ULTRAHACK_SUPABASE_PUBLISHABLE_KEY` to
+   the hosted project URL and its publishable key.
+
+Open `/env/audit/login` and sign in with Google. The browser uses a PKCE
+code exchange and sends the resulting bearer access token to the audit
+endpoint. FastAPI checks the token with Supabase Auth and grants read
+access to confirmed users. Service clients can still use
+`ULTRAHACK_AUDIT_TOKEN`.
+
+[Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
