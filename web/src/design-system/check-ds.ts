@@ -68,8 +68,8 @@ const rules: Rule[] = [
     test: (l) => /#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?\b(?![\w-])/.test(l.replace(/&#\d+;|href="#[^"]*"|'#\/[^']*'|"#\/[^"]*"|`#\/[^`]*`/g, '')) },
   { id: 'rgb-literal', hint: 'use color-mix(in srgb, var(--token) N%, transparent) or a shadow/scrim token',
     test: (l) => /\brgba?\(\s*\d/.test(l) },
-  { id: 'font-family', hint: 'use font-sans or font-heading, or the matching CSS variable',
-    test: (l) => /\bInter\b|Chakra Petch|Audiowide|Space Grotesk|Hanken Grotesk|IBM Plex Mono|system-ui|sans-serif|monospace/.test(l) },
+  { id: 'font-family', hint: 'use font-sans, font-heading or font-display, or the matching CSS variable',
+    test: (l) => /\bInter\b|Chakra Petch|\bOutfit\b|Audiowide|Space Grotesk|Hanken Grotesk|IBM Plex Mono|system-ui|sans-serif|monospace/.test(l) },
   { id: 'font-size', hint: 'use var(--text-3xs … --text-display) or text-3xs … text-display',
     test: (l) => /font(?:-size)?\s*:[^;'"]*\b\d+(?:\.\d+)?px/.test(l) || /fontSize\s*:\s*['"]?\d/.test(l) || /text-\[\d/.test(l)
       || /text-\[length:(?!inherit\])/.test(l) || /\bfontSize=\{?['"]?\d/.test(l) },
