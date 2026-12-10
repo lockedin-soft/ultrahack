@@ -390,6 +390,8 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             for name, quote in quotes.items():
                 if quote in body:
                     candidate = {"kind": "occurrence", "name": name, "modality": "asserted", "evidence": quote}
+                    if name == "workbook_log":
+                        candidate["value_span"] = [7, 16]  # Positions in the accented cited cell text.
                     break
             if "220.142 tripped and reclosed 14:39" in body:
                 return json.dumps([
@@ -426,6 +428,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
     workbook_row = occurrences["workbook_log"]
     assert workbook_row["interpretation"]["citation"]["locator"].endswith("!D11")
     assert workbook_row["metadata"]["row_hidden"]
+    assert workbook_row["interpretation"]["value"] == "à chaleur"
     assert occurrences["word_form"]["interpretation"]["citation"]["locator"].startswith("word/document.xml#tbl")
     assert occurrences["draft_press"]["metadata"]["draft"]
     assert occurrences["note"]["interpretation"]["citation"]["locator"] == "L4"
@@ -888,6 +891,22 @@ def test_dual_citation_rejects_unique_quote_on_another_line(client, dataset):
                             "line": 1, "evidence": "Briefing in Room B"}])
     assert rejected["rejection"] == "literal quote does not match the selected source line"
     assert rejected["claim_id"] is None
+
+
+def test_value_selector_cannot_expand_evidence_or_replace_a_typed_property(client, dataset):
+    record = {"locator": "/messages/1", "conversation": "Operations", "body": "220.142 restored.\nFurther detail.",
+              "metadata": {}, "source_time": "2027-01-19T13:30:00Z", "source_time_text": None}
+    _, _, submit = _submit_source_records(client, "General.json", S1, [record])
+    report = {"kind": "communication", "modality": "asserted", "name": "restoration_report", "line": 1}
+    outside, boolean, both, typed = submit(0, [
+        {**report, "value_span": [0, len(record["body"])]},
+        {**report, "value_span": [False, 1]},
+        {**report, "value_span": [0, 7], "value": "220.142"},
+        {**_claim("220.142 restored."), "value_span": [0, 7]},
+    ])
+    assert outside["rejection"] == boolean["rejection"] == "value_span must be a nonempty range within the cited evidence"
+    assert both["rejection"] == typed["rejection"] == "value_span is only for non-property candidates without value"
+    assert all(r["claim_id"] is None for r in (outside, boolean, both, typed))
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):
