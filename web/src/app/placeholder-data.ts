@@ -81,6 +81,7 @@ export const PLACEHOLDER = {
     { id: 'map', label: 'Map' },
     { id: 'activity', label: 'Activity' },
     { id: 'settings', label: 'Settings' },
+    { id: 'wall', label: 'Wall mode', href: '#/wall' },
   ] satisfies Screen[],
   search: { placeholder: 'Search...', label: 'Search everything' },
   notifications: { label: 'Notifications', count: 3 },

@@ -3,6 +3,7 @@ import type { WorkspaceAccount } from '@/auth/AuthGate';
 import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
 import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
+import { WALL_HASH, WallDisplay } from '@/cop/WallDisplay';
 import { Dashboard } from '@/dashboard/Dashboard';
 import { applyResolutions } from '@/incident/conflict-review';
 import { ConflictRoom } from '@/incident/ConflictRoom';
@@ -43,9 +44,11 @@ const replayDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'sh
 
 export function App({ account }: { account: WorkspaceAccount | null }) {
   const [screen, setScreenState] = useState(P.screens[0].id);
+  const [wall, setWall] = useState(() => window.location.hash === WALL_HASH);
   const [incidentId, setIncidentId] = useState(incidentFromHash);
   useEffect(() => {
     const onHash = () => {
+      setWall(window.location.hash === WALL_HASH);
       const id = incidentFromHash();
       setIncidentId(id);
       if (id) setScreenState('dashboard');
@@ -145,6 +148,8 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     setScreen('map');
   };
   const nav = { screens: P.screens, current: screen, onSelect: (id: string) => { setPlaying(false); setScreen(id); }, label: P.screensLabel };
+
+  if (wall) return <WallDisplay crisis={crisis} now={now} playing={crisisPlaying} grid={__BELGIUM_MAP_DATA__} />;
 
   return (
     <ReviewContext.Provider value={reviews}>
