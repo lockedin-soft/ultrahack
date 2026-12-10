@@ -67,7 +67,7 @@ def scenario(client, monkeypatch):
             locator_record.update(source_time_text=original.source_time_text, metadata=original.metadata)
         payload = {
             "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [S1],
-            "config_version": "grid-v1", "model_version": "fixture",
+            "config_version": "grid-v1", "model_version": record.get("model_version", "fixture"),
             "scenario_id": S1, "path": path, "channel": record["path"].split("/")[0], "error": None, "sha256": digest,
             "records": [locator_record],
         }
@@ -87,8 +87,9 @@ def scenario(client, monkeypatch):
             conn.execute(text("UPDATE import_records SET imported_at = :known WHERE id = :id"),
                          {"known": known, "id": record_id})
             extraction = conn.execute(text("""
-                UPDATE import_extractions SET imported_at = :known WHERE record_id = :id RETURNING id
-            """), {"known": known, "id": record_id}).scalar_one_or_none()
+                UPDATE import_extractions SET imported_at = :known
+                WHERE run_id = :run AND record_id = :id RETURNING id
+            """), {"known": known, "run": run, "id": record_id}).scalar_one_or_none()
             if "incident" in record:
                 interpretation = report(body, record["incident"], instant, "Alder Point")
                 quote = record.get("incident_quote", body)
@@ -715,6 +716,76 @@ def test_backfill_model_context_respects_both_replay_cutoffs(scenario):
     _seed_message(scenario, 4, "13:10", backfill, known="15:00")
     result = project_topics(main.database(), S1, projection_id, model, Decimal(1), at("15:00", 20))
     assert result["processed"] == 1 and model.calls[-1]["record"]["text"] == backfill
+
+
+def test_related_backfill_matches_one_pass_at_replay_cutoffs(client, scenario):
+    opening = "Case A: Alder Point relay failed."
+    placement = "Order P-612 placed."
+    delivery = "Delivery confirmed."
+    unrelated = "Order P-699 placed."
+
+    def run(backfill):
+        model_version = "backfill-import" if backfill else "one-pass-import"
+
+        def seed(index, observed, known, body, **fields):
+            return _seed_message(
+                scenario, index, observed, body, known=known, model_version=model_version, **fields,
+            )
+
+        def respond(request):
+            quote = request["record"]["text"]
+            if quote == delivery:
+                incident, = request["incidents"]
+                order = next((topic for topic in incident["topics"] if topic["title"] == "P-612"), None)
+                if order is None:
+                    return [{"quote": delivery, "reason": "No order in the candidate history"}]
+                return [{**_relay_proposal(request, title="P-612"), "topic_id": order["id"]}]
+            title = {opening: "Relay", placement: "P-612", unrelated: "P-699"}[quote]
+            return [{**_relay_proposal(request, title=title), "topic_id": None}]
+
+        projection_id, _ = seed(0, "13:00", "14:00", opening, incident="case-a")
+        seed(3, "13:06", "17:00", unrelated)
+        model = RecordedModel(respond)
+        if backfill:
+            project_topics(main.database(), S1, projection_id, model, Decimal(1), at("17:00", 20))
+            assert [call["record"]["text"] for call in model.calls] == [opening, unrelated]
+        seed(1, "13:02", "15:00", placement)
+        seed(2, "13:10", "15:05", delivery)
+        project_topics(main.database(), S1, projection_id, model, Decimal(1), at("21:00", 20))
+        prompt = next(call for call in model.calls if call["record"]["text"] == delivery)
+        scope, route = _incident_route(client, projection_id)
+        snapshots = {}
+        for valid, known in (("15:00", "14:59"), ("15:00", "15:00"), ("13:09", "15:05"),
+                             ("15:00", "15:05"), ("15:00", "21:00")):
+            data = _at_cutoffs(client, route, scope, valid=valid, known=known).raise_for_status().json()
+            assert data["projection_ready"] is True
+            snapshots[(valid, known)] = data["topics"]
+        return prompt, snapshots
+
+    one_pass_prompt, one_pass = run(backfill=False)
+    backfill_prompt, backfilled = run(backfill=True)
+    for prompt in (one_pass_prompt, backfill_prompt):
+        incident, = prompt["incidents"]
+        order = next((topic for topic in incident["topics"] if topic["title"] == "P-612"), None)
+        assert order is not None and order["summary"] == placement
+        assert "source_history" in order["retrieved_by"]
+        assert "P-699" not in json.dumps(prompt)
+    assert backfill_prompt == one_pass_prompt
+    assert backfilled == one_pass
+    assert {topic["title"] for topic in backfilled[("15:00", "14:59")]} == {"Relay"}
+    for cutoff, quotes in {
+        ("15:00", "15:00"): [placement],
+        ("13:09", "15:05"): [placement],
+        ("15:00", "15:05"): [placement, delivery],
+        ("15:00", "21:00"): [placement, delivery],
+    }.items():
+        order = next(topic for topic in backfilled[cutoff] if topic["title"] == "P-612")
+        assert [item["quote"] for item in order["evidence"]] == quotes
+        assert [item["association_known_at"] for item in order["evidence"]] == [
+            at(instant, 20).isoformat().replace("+00:00", "Z") for instant in ("15:00", "15:05")[:len(quotes)]
+        ]
+    assert {topic["title"] for topic in backfilled[("15:00", "15:05")]} == {"P-612", "Relay"}
+    assert {topic["title"] for topic in backfilled[("15:00", "21:00")]} == {"P-612", "P-699", "Relay"}
 
 
 def test_disputed_linked_claim_keeps_unresolved_peer_out_of_evidence(client, scenario):

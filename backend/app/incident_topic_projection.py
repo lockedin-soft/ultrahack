@@ -1,5 +1,6 @@
 """Build and persist incident topic decisions from imported S1 evidence."""
 
+from bisect import insort
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -163,8 +164,7 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
     saved = topic_events(conn, scope, cutoff=False)
     if any(row["version"] != version for row in saved):
         raise ValueError("Topic model or prompt version differs from the saved projection")
-    history = [(row["valid_at"], row["known_at"], row["decisions"]) for row in saved]
-    last_known = saved[-1]["known_at"] if saved else None
+    history = [(row["known_at"], row["valid_at"], row["record_id"], row["decisions"]) for row in saved]
     reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], known_at)
     openings = _reviewed_openings(sources, reviewed)
     processed = 0
@@ -172,18 +172,18 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
         valid_at = _source_time(row, sources)
         if valid_at is None:
             continue
-        recorded = row["available_known_at"]
-        if last_known is not None and recorded < last_known:
-            recorded = last_known + timedelta(microseconds=1)
+        # A backfill can be processed after a later report. Its association is
+        # known from its own receipt and the context eligible at that time.
+        learned_at = row["available_known_at"]
         record = TopicRecord(row["id"], scope["scenario_id"], row["path"], row["locator"],
                              row["channel"], row["conversation"], row["body"], valid_at, row["metadata"])
-        association_valid_at = _reviewed_opening_cutoff(record.body, valid_at, openings, row["available_known_at"])
+        association_valid_at = _reviewed_opening_cutoff(record.body, valid_at, openings, learned_at)
         incidents, reports, _ = incident_snapshot(conn, sources, scope["projection_id"],
-                                                  association_valid_at, row["available_known_at"],
+                                                  association_valid_at, learned_at,
                                                   reviewed_rows=reviewed)
         prior = [
-            item for visible_at, learned_at, entries in history
-            if visible_at <= association_valid_at and learned_at <= row["available_known_at"]
+            item for prior_known_at, visible_at, _, entries in history
+            if visible_at <= association_valid_at and prior_known_at <= learned_at
             for item in entries
         ]
         discovery = Discovery(record, sources.references, incidents, reports, prior)
@@ -198,13 +198,12 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
                 return processed, False
         if decisions:
             ids = sorted({item["source"]["record_id"] for item in decisions})
-            claims = cited_claims(conn, {**scope, "valid_at": valid_at, "known_at": row["available_known_at"]}, ids)
+            claims = cited_claims(conn, {**scope, "valid_at": valid_at, "known_at": learned_at}, ids)
             for item in decisions:
                 item["claim_ids"] = sorted(claim["id"] for claim in passage_claims(item["source"], claims))
-        conn.execute(_INSERT, {**scope, "record_id": record.id, "valid_at": association_valid_at, "known_at": recorded,
+        conn.execute(_INSERT, {**scope, "record_id": record.id, "valid_at": association_valid_at, "known_at": learned_at,
                                "version": version, "decisions": dumps(decisions)})
-        history.append((association_valid_at, recorded, decisions))
-        last_known = recorded
+        insort(history, (learned_at, association_valid_at, record.id, decisions), key=lambda event: event[:3])
         processed += 1
     return processed, True
 
