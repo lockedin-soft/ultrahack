@@ -188,6 +188,9 @@ In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
 to `import_extractions.id` for accepted and rejected candidates, citations,
 modality, and optional projected `claim_id`. Absent attachments are not corroboration.
+Literal extracted values retain their own `value_citation` within the supporting
+line or clause. Missing or repeated excerpts within that selection are rejected;
+finding an exact quote does not override subject, time, or modality checks.
 
 `import_runs` groups source and extraction receipts by the client run ID; new
 rows are not server jobs. `import_run_sources` holds per-file dispositions,

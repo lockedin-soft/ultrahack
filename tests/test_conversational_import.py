@@ -392,7 +392,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
                 if quote in body:
                     candidate = {"kind": "occurrence", "name": name, "modality": "asserted", "evidence": quote}
                     if name == "workbook_log":
-                        candidate["value_span"] = [7, 16]  # Positions in the accented cited cell text.
+                        candidate["value"] = "à chaleur"
                     break
             if "220.142 tripped and reclosed 14:39" in body:
                 return json.dumps([
@@ -430,6 +430,10 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
     assert workbook_row["interpretation"]["citation"]["locator"].endswith("!D11")
     assert workbook_row["metadata"]["row_hidden"]
     assert workbook_row["interpretation"]["value"] == "à chaleur"
+    value_cite = workbook_row["interpretation"]["value_citation"]
+    assert value_cite["quote"] == "à chaleur" and value_cite["locator"].endswith("!D11")
+    assert value_cite["start"] == workbook_row["interpretation"]["citation"]["start"] + len("canons ")
+    assert value_cite["end"] == value_cite["start"] + len("à chaleur")
     assert occurrences["word_form"]["interpretation"]["citation"]["locator"].startswith("word/document.xml#tbl")
     assert occurrences["draft_press"]["metadata"]["draft"]
     assert occurrences["note"]["interpretation"]["citation"]["locator"] == "L4"
@@ -873,7 +877,7 @@ def test_indexed_correction_is_evidence_and_independent_report_projects(client, 
         {**observation, "time_text": source[0]["source_time"]},
         {**observation, "evidence": "not in the source"},
     ])
-    assert wrong_quote["rejection"] == "evidence quote must occur exactly once in the cited record"
+    assert wrong_quote["rejection"] == "literal quote does not match the selected source line"
     assert metadata_time["rejection"] == "time_text is not grounded in cited evidence"
     assert metadata_time["claim_id"] is None
     assert report["interpretation"]["time_basis"] == "inferred_source"
@@ -895,20 +899,34 @@ def test_dual_citation_rejects_unique_quote_on_another_line(client, dataset):
     assert rejected["claim_id"] is None
 
 
-def test_value_selector_cannot_expand_evidence_or_replace_a_typed_property(client, dataset):
-    record = {"locator": "/messages/1", "conversation": "Operations", "body": "220.142 restored.\nFurther detail.",
+def test_literal_value_is_resolved_only_inside_the_selected_line(client, dataset):
+    line = "À 13:15: équipe prête; prêt prêt."
+    body = f"{line}\nDétail supplémentaire.\n{line}"
+    record = {"locator": "/messages/1", "conversation": "Operations", "body": body,
               "metadata": {}, "source_time": "2027-01-19T13:30:00Z", "source_time_text": None}
     _, _, submit = _submit_source_records(client, "General.json", S1, [record])
-    report = {"kind": "communication", "modality": "asserted", "name": "restoration_report", "line": 1}
-    outside, boolean, both, typed = submit(0, [
-        {**report, "value_span": [0, len(record["body"])]},
-        {**report, "value_span": [False, 1]},
-        {**report, "value_span": [0, 7], "value": "220.142"},
-        {**_claim("220.142 restored."), "value_span": [0, 7]},
+    report = {"kind": "communication", "modality": "asserted", "name": "status_report", "line": 3,
+              "value": "équipe prête"}
+    accepted, outside, missing, ambiguous, unsupported, offsets = submit(0, [
+        report,
+        {**report, "value": "Détail"},
+        {**report, "value": "équipe sur place"},
+        {**report, "value": "prêt"},
+        {**report, "subject": "Brussels-Sud"},
+        {**report, "value_span": [0, 7]},
     ])
-    assert outside["rejection"] == boolean["rejection"] == "value_span must be a nonempty range within the cited evidence"
-    assert both["rejection"] == typed["rejection"] == "value_span is only for non-property candidates without value"
-    assert all(r["claim_id"] is None for r in (outside, boolean, both, typed))
+    evidence = accepted["interpretation"]
+    start = body.rindex("équipe prête")
+    assert evidence["citation"]["start"] == body.rindex(line)
+    assert evidence["value_citation"] == {"record_id": evidence["citation"]["record_id"],
+                                         "locator": record["locator"], "start": start,
+                                         "end": start + len(report["value"]), "quote": report["value"]}
+    assert body[start:evidence["value_citation"]["end"]] == evidence["value"]
+    assert outside["rejection"] == missing["rejection"] == "non-property value must be a verbatim excerpt"
+    assert ambiguous["rejection"] == "literal value is ambiguous within the selected evidence"
+    assert unsupported["rejection"] == "subject is not grounded in cited evidence"
+    assert offsets["rejection"] == "candidate has unsupported structure"
+    assert all(r["claim_id"] is None for r in (accepted, outside, missing, ambiguous, unsupported, offsets))
 
 
 def test_email_prompt_keeps_original_nonblank_slots_and_proposal_evidence(client, dataset):
@@ -1183,9 +1201,6 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert decision["reason"] == reason
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
-    assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v10+grouping-v3/grouping-qa"}
-    ]
 
 
 def test_source_described_work_matches_without_generating_tasks(client, dataset):

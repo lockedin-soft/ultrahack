@@ -4,7 +4,7 @@ KINDS = ("communication", "occurrence", "relation", "work")
 MODALITIES = ("observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied")
 NAMES = ("source_report", "proposed_communication", "work_update", "occurrence_report", "source_correction", "source_reference")
 _REQUIRED = {"kind", "modality", "name", "line"}
-_OPTIONAL = {"value_span", "context", "corrects", "origin"}
+_OPTIONAL = {"value", "context", "corrects", "origin"}
 
 
 def schema() -> dict:
@@ -13,8 +13,7 @@ def schema() -> dict:
 
     index = {"type": "integer", "minimum": 1}
     fields = {"kind": {"enum": list(KINDS)}, "modality": {"enum": list(MODALITIES)}, "name": {"enum": list(NAMES)},
-              "line": index, "value_span": {"type": "array", "items": {"type": "integer", "minimum": 0},
-                                             "minItems": 2, "maxItems": 2},
+              "line": index, "value": {"type": "string", "description": "Literal excerpt unique within the selected evidence."},
               "context": {"type": "array", "items": closed({"source": index, "line": index}, {"source", "line"})},
               "corrects": index, "origin": index}
     return closed({"candidates": {"type": "array", "items": closed(fields, _REQUIRED)}}, {"candidates"})
