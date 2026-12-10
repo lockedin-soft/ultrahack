@@ -39,7 +39,7 @@ export const PreviewTile = forwardRef<HTMLElement, {
             <DialogTrigger asChild>
               <Button size="icon-sm" variant="ghost" aria-label={`Expand ${title}`}><Maximize2 /></Button>
             </DialogTrigger>
-            <DialogContent className="flex h-[min(88dvh,--spacing(220))] flex-col gap-0 overflow-hidden p-0 narrow:max-w-[min(92vw,--spacing(300))]">
+            <DialogContent className="font-display-scope flex h-[min(88dvh,--spacing(220))] flex-col gap-0 overflow-hidden p-0 narrow:max-w-[min(92vw,--spacing(300))]">
               <DialogHeader className="flex-row items-center gap-2 border-b bg-strip px-4 py-3 pr-12">
                 <Icon aria-hidden="true" className="size-4 text-primary" />
                 <DialogTitle className="font-heading text-lg">{title}</DialogTitle>

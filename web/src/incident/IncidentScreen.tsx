@@ -44,7 +44,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
     : 'No grid assets: whole crisis shown';
 
   return (
-    <article aria-labelledby="incident-title" className="flex min-h-full flex-col bg-background">
+    <article aria-labelledby="incident-title" className="font-display-scope flex min-h-full flex-col bg-background">
       <IncidentHeader incident={incident} crisisTitle={crisis.title} now={now} onBack={onBack} />
 
       <Tabs defaultValue="overview" className="flex-1 gap-0">
