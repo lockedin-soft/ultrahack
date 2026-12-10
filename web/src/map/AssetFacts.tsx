@@ -42,7 +42,6 @@ function formatValue(value: FactValue) {
 
 function StationReports({ snapshot, subjectRef }: { snapshot: FactSnapshot; subjectRef: string }) {
   const [result, setResult] = useState<{ snapshot: FactSnapshot; reports: FactEvidence[] | null }>();
-  const [attempt, setAttempt] = useState(0);
   const reports = result?.snapshot === snapshot ? result.reports : undefined;
 
   useEffect(() => {
@@ -53,15 +52,10 @@ function StationReports({ snapshot, subjectRef }: { snapshot: FactSnapshot; subj
       if (!controller.signal.aborted) setResult({ snapshot, reports: null });
     });
     return () => controller.abort();
-  }, [snapshot, subjectRef, attempt]);
+  }, [snapshot, subjectRef]);
 
   if (reports === undefined) return <p role="status" className="text-muted-foreground">Loading reported facts…</p>;
-  if (reports === null) return (
-    <div role="status" className="flex flex-wrap items-center gap-2 text-muted-foreground">
-      Reported facts are unavailable.
-      <Button variant="outline" size="xs" onClick={() => { setResult(undefined); setAttempt((value) => value + 1); }}>Retry</Button>
-    </div>
-  );
+  if (reports === null) return <p role="status" className="text-muted-foreground">Reported facts are unavailable.</p>;
   return <ReportList reports={reports} />;
 }
 

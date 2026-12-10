@@ -1,9 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { AssetFacts } from './AssetFacts';
 import { InteractiveMap } from './InteractiveMap';
-import { bounds, clock, incidentLines, legend, situationAt, stateLook, views, type GridData } from './grid-adapter';
+import { bounds, incidentLines, legend, situationAt, stateLook, views, type GridData } from './grid-adapter';
 import type { MapLegendEntry } from './map-view';
 import { reportedStatuses, type ReportedAsset } from './reported-assets';
 import type { useWinterStormFacts } from './use-winter-storm-facts';
@@ -57,21 +56,9 @@ export function BelgiumGridMap({ scenario, minute, backend, selectedId, selected
   const fixtureState = !usesBackend && station ? fixtureSituation.get(station.id) : undefined;
   const reportedState = station && backend?.assets.get(station.id);
   const stationState = fixtureState ?? reportedState;
-  const mapStatus = backend && (backend.failed || backend.snapshot?.minute !== minute);
-
   return (
     <InteractiveMap bounds={bounds} views={views} tilesUrl={tilesUrl} fallbackBasemap={fallbackBasemap}
       labels={labels} lines={lines} areas={[]} legend={usesBackend ? reportedLegend : legend}
-      tools={mapStatus && (
-        <div className="flex items-center gap-2 rounded-md border bg-card px-2 py-1 text-xs text-muted-foreground">
-          {backend.failed ? (
-            <>
-              <span role="status">Map reports are unavailable.</span>
-              <Button variant="outline" size="xs" onClick={backend.retry}>Retry</Button>
-            </>
-          ) : backend.snapshot ? <span>Reports at {clock(backend.snapshot.minute)}</span> : <span role="status">Loading map reports…</span>}
-        </div>
-      )}
       markers={stations.map((item) => {
         const state = situation.get(item.id)?.state;
         return { ...item, status: state ? stateLook[state].status : item.status, icon: state && stateLook[state].glyph,

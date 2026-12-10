@@ -6,7 +6,6 @@ type ReplayResult = { minute: number; snapshot: FactSnapshot | null };
 export function useWinterStormFacts(date: string | undefined, minute: number, playing: boolean) {
   const latestMinute = useRef(minute);
   const [result, setResult] = useState<ReplayResult>();
-  const [attempt, setAttempt] = useState(0);
   const seekMinute = playing ? undefined : minute;
 
   useEffect(() => { latestMinute.current = minute; }, [minute]);
@@ -35,13 +34,9 @@ export function useWinterStormFacts(date: string | undefined, minute: number, pl
 
     timer = setTimeout(read, playing ? 0 : 100);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [date, seekMinute, playing, attempt]);
+  }, [date, seekMinute, playing]);
 
   const displayed = date && result && (result.minute === minute || (playing && result.minute < minute))
     ? result : undefined;
-  function retry() {
-    setResult(undefined);
-    setAttempt((value) => value + 1);
-  }
-  return { snapshot: displayed?.snapshot ?? undefined, failed: displayed?.snapshot === null, retry };
+  return { snapshot: displayed?.snapshot ?? undefined, failed: displayed?.snapshot === null };
 }
