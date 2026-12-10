@@ -19,6 +19,7 @@ from sqlalchemy import Connection, Engine, text
 
 from ..import_dataset import DATASET_ID, SCENARIOS
 from .claims import _config, dumps, iso, submit_claim, utc_now
+from .import_grouping import POLICY_VERSION, apply_grouping, validate_origin_metadata
 from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, interpret, messages
 from .import_sources import Record
 
@@ -46,6 +47,7 @@ class SourceRecord(BaseModel):
             raise ValueError("invalid source attribution metadata")
         if not isinstance(value.get("unavailable", []), list):
             raise ValueError("unavailable payloads must be a list")
+        validate_origin_metadata(value)
         return value
 
 
@@ -105,6 +107,7 @@ class InputRecord:
     scenario: str
     channel: str
     record: Record
+    dataset: str
 
     @property
     def body(self) -> str:
@@ -166,7 +169,7 @@ def register_evidence(engine: Engine, body: SourceEvidence) -> dict:
         raise HTTPException(422, str(exc)) from exc
 
     params = {"id": str(body.run_id), "dataset": body.dataset_id, "scenarios": dumps(scenarios),
-              "version": body.config_version, "extractor": f"{VERSION}/{body.model_version}"}
+              "version": body.config_version, "extractor": f"{VERSION}+{POLICY_VERSION}/{body.model_version}"}
     with engine.begin() as conn:
         config = _config(conn, body.config_version)
         if config.get("task_rules"):
@@ -272,7 +275,7 @@ def _inputs(conn: Connection, run_id: UUID, record_id: str, context_ids: list[st
     """), {"run": str(run_id), "ids": ids}).mappings()
     records = {r["id"]: InputRecord(r["id"], r["path"], r["scenario_id"], r["channel"], Record(
         r["locator"], r["conversation"], r["body"], r["source_time"], r["source_time_text"], r["metadata"]
-    )) for r in rows}
+    ), r["dataset_id"]) for r in rows}
     if record_id not in records:
         raise HTTPException(404, "source record not registered for this run")
     current = records[record_id]
@@ -384,6 +387,9 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
                "context": dumps(body.context_ids), "bound": body.max_charge_usd, "cost": cost, "error": error,
                "output": dumps(output) if status == "failed" and output is not None else None})
         if status == "accepted":
+            # Serialize matching and appending history across concurrent client runs.
+            conn.execute(text("SELECT projection_id FROM import_projections WHERE projection_id = :id FOR NO KEY UPDATE"),
+                         {"id": run["projection_id"]})
             rejected = _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, run["projection_id"])
             if rejected:
                 status, error = "rejected_candidates", f"{rejected} candidate(s) rejected"
@@ -406,6 +412,7 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
         try:
             _validate_text(candidate)
             result = interpret(candidate, record, context, config, refs)
+            apply_grouping(conn, projection, record, result, config, result.pop("relay"))
             if result["projectable"]:
                 identity = dumps((result["name"], result["resolved_subject_id"], result["value"], result["event_at"]))
                 if identity not in projected:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -474,3 +475,274 @@ def test_openrouter_preflight_rejects_unknown_fee_and_pins_request(monkeypatch):
     assert route["max_tokens"] == 100
     assert route["provider"] == {"only": [provider], "allow_fallbacks": False, "require_parameters": True,
                                   "max_price": {"prompt": "2.000000", "completion": "3.000000", "request": "0.001"}}
+
+
+class _DocumentImport:
+    """Submit normalized passages using the same two protected writes as the CLI."""
+
+    def __init__(self, client, version):
+        self.client = client
+        self.run_id = str(uuid4())
+        self.version = version
+
+    def add(self, label, clock, body, *, scenario=S1, metadata=None):
+        payload = {
+            "run_id": self.run_id, "dataset_id": DATASET_ID, "scenario_ids": [S1, S2],
+            "config_version": self.version, "model_version": "grouping-qa", "scenario_id": scenario,
+            "path": f"{SCENARIOS[scenario]}/documents/{label}.pdf", "channel": "documents",
+            "sha256": sha256(body.encode()).hexdigest(), "error": None,
+            "records": [{"locator": "page:2/paragraph:3", "conversation": label, "body": body,
+                         "source_time": clock, "source_time_text": clock, "metadata": metadata or {}}],
+        }
+        response = self.client.post("/api/source-evidence", headers=AUTH, json=payload).raise_for_status().json()
+        return response["record_ids"][0]
+
+    def extract(self, record, body, **fields):
+        response = self.client.get(f"/api/source-evidence/{record}/extraction", headers=AUTH,
+                                   params={"run_id": self.run_id}).raise_for_status().json()
+        if response["status"] == "pending":
+            payload = {"run_id": self.run_id, "record_id": record, "context_ids": [],
+                       "interpretation_key": response["interpretation_key"],
+                       "output": json.dumps([{"modality": "asserted", "evidence": body, **fields}]),
+                       "error": None, "max_charge_usd": "0", "charged_usd": "0"}
+            response = self.client.post("/api/claims", headers=AUTH,
+                                        json={"source_extraction": payload}).raise_for_status().json()
+        assert response["status"] == "accepted", response
+        row, = _query("""
+            SELECT c.interpretation, c.claim_id FROM import_candidates c
+            JOIN import_extractions e ON e.id = c.extraction_id JOIN import_runs u ON u.id = e.run_id
+            WHERE e.record_id = :record AND u.config_version = :version
+        """, record=record, version=self.version)
+        return row["interpretation"], row["claim_id"]
+
+    def report(self, label, clock, body, *, scenario=S1, metadata=None, **fields):
+        record = self.add(label, clock, body, scenario=scenario, metadata=metadata)
+        result, _ = self.extract(record, body, **fields)
+        return result
+
+
+_GROUPING_RULE = """
+occurrence_grouping:
+  equipment_failure:
+    asset_types: [circuit]
+    window_seconds: 60
+    eligible_states: [open, active, reopened]
+"""
+
+
+def _grouping_config(client, *, name="grid-grouping-v1", policy=_GROUPING_RULE):
+    profile = (DATA.parent / "ontology" / "grid-v1.yaml").read_text().replace("version: grid-v1", f"version: {name}", 1)
+    return client.post("/api/configurations", json={"yaml": profile + "\n" + policy})
+
+
+@pytest.mark.parametrize("policy", [
+    _GROUPING_RULE.replace("60", "0"),
+    _GROUPING_RULE.replace("open, active, reopened", "closed"),
+    _GROUPING_RULE.replace("[circuit]", "[undefined]"),
+    _GROUPING_RULE.replace("window_seconds:", "unsupported:"),
+])
+def test_invalid_equipment_policy_rejected(client, policy):
+    assert _grouping_config(client, policy=policy).status_code == 422
+
+
+def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client, dataset):
+    _grouping_config(client).raise_for_status()
+    client.post("/api/reference-records", json={"config_version": "grid-grouping-v1", "records": [
+        {"id": "circuit:test", "type": "circuit", "aliases": ["220.142"]},
+        {"id": "circuit:other", "type": "circuit", "aliases": ["220.143"]},
+    ]}).raise_for_status()
+    sources = _DocumentImport(client, "grid-grouping-v1")
+
+    def report(label, clock, body, *, subject="220.142", name="equipment_failure", **fields):
+        return sources.report(label, f"2027-01-19T13:{clock}Z" if clock else None, body,
+                              kind="occurrence", name=name, subject=subject, **fields)["grouping"]
+
+    opened = report("opened", "00:00", "Line 220.142 failed; incident EQ-1 opened.",
+                    occurrence_reference="EQ-1", occurrence_state="open")
+    boundary = report("boundary", "01:00", "Line 220.142 failure is active.", occurrence_state="active")
+    assert boundary["group_id"] == opened["group_id"]
+    assert boundary["reason"] == "equipment_window" and boundary["policy_version"] == "grouping-v1"
+    assert boundary["target"]["prior_state"] == "open"
+    assert boundary["target"]["anchor"]["event_at"] == "2027-01-19T13:00:00Z"
+    cross = report("across", "01:01", "Line 220.142 incident EQ-1 closed.", scenario=S2,
+                   occurrence_reference="EQ-1", occurrence_state="closed")
+    wrong = report("wrong", "01:01", "Line 220.143 incident EQ-1 closed.", subject="220.143",
+                   occurrence_reference="EQ-1", occurrence_state="closed")
+    assert [g["status"] for g in (cross, wrong)] == ["unresolved", "unresolved"]
+    closed = report("closure", "01:02", "Line 220.142 incident EQ-1 closed.",
+                    occurrence_reference="EQ-1", occurrence_state="closed")
+    assert (closed["reason"], closed["group_id"], closed["terminal"]) == ("explicit_reference", opened["group_id"], True)
+    reopened = report("reopened", "01:03", "Line 220.142 incident EQ-1 reopened.",
+                      occurrence_reference="EQ-1", occurrence_state="reopened")
+    assert reopened["previous_episode"]["group_id"] == opened["group_id"]
+    assert reopened["group_id"] != opened["group_id"]
+    update = report("update", "01:04", "Line 220.142 failure remains open.")
+    assert update["group_id"] == reopened["group_id"]
+    outside = report("outside", "02:04", "Line 220.142 failure still active.")
+    assert outside["group_id"] not in (opened["group_id"], reopened["group_id"])
+    undated = report("undated", None, "Line 220.142 failure reported.")
+    assert undated["status"] == "anchor" and undated["evidence"]["event_at"] is None
+
+    broad = report("regional", "03:00", "Regional outage reported at 220.142.", name="regional_outage")
+    broad_again = report("regional-again", "03:01", "Regional outage reported at 220.142.", name="regional_outage")
+    assert broad_again["group_id"] != broad["group_id"]
+
+    one = report("one", "04:00", "220.143 fails; EQ-2 opened.", subject="220.143",
+                 occurrence_reference="EQ-2", occurrence_state="open")
+    two = report("two", "04:00", "220.143 failure logged as EQ-2.", subject="220.143",
+                 occurrence_reference="EQ-2", occurrence_state="open")
+    assert one["group_id"] != two["group_id"]
+    explicit = report("two-explicit", "04:01", "220.143 EQ-2 closed.", subject="220.143",
+                      occurrence_reference="EQ-2", occurrence_state="closed")
+    inferred = report("two-inferred", "04:02", "220.143 failure reported again.", subject="220.143")
+    for decision, reason in [(explicit, "ambiguous_reference"), (inferred, "ambiguous_inference")]:
+        assert decision["reason"] == reason
+        assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
+        assert "group_id" not in decision
+    assert _query("SELECT extractor_version FROM import_runs") == [
+        {"extractor_version": "conversational-v3+grouping-v1/grouping-qa"}
+    ]
+
+
+def test_source_described_work_matches_without_generating_tasks(client, dataset):
+    sources = _DocumentImport(client, "grid-v1")
+
+    def work(label, minute, body, *, subject="220.142", assignee=True, **fields):
+        return sources.report(label, f"2027-01-19T13:{minute:02}:00Z", body, kind="work", name="inspect",
+                              subject=subject, participants={"assignee": "Amélie Masson"} if assignee else {},
+                              **fields)
+
+    first = work("assignment1", 0, "Assign Amélie Masson to inspect 220.142 (JOB-1).",
+                 work_reference="JOB-1", work_state="assigned")["grouping"]
+    assert first["status"] == "anchor"
+    bare = work("bare-completion", 1, "Amélie Masson says done.", subject=None, work_state="completed")
+    assert bare["work_target"] is None and bare["grouping"]["reason"] == "no_eligible_target"
+
+    second = work("assignment2", 2, "Assign Amélie Masson to another inspection of 220.142 (JOB-2).",
+                  work_reference="JOB-2", work_state="assigned")["grouping"]
+    ambiguous = work("ambiguous-work", 3, "Amélie Masson completed inspection of 220.142.", work_state="completed")
+    assert ambiguous["grouping"]["reason"] == "ambiguous_inference" and ambiguous["work_target"] is None
+    assert {row["group_id"] for row in ambiguous["grouping"]["candidates"]} == {first["group_id"], second["group_id"]}
+    confirmed = work("confirmed", 4, "JOB-2 completed.", subject=None, assignee=False,
+                     work_reference="JOB-2", work_state="completed")
+    assert confirmed["work_target"]["group_id"] == second["group_id"]
+    assert confirmed["grouping"]["terminal"]
+    remaining = work("remaining", 5, "Amélie Masson completed inspection of 220.142.", work_state="completed")
+    assert remaining["work_target"]["group_id"] == first["group_id"]
+    assert remaining["grouping"]["reason"] == "work_assignment" and remaining["grouping"]["terminal"]
+    late = work("late", 6, "Amélie Masson completed inspection of 220.142.", work_state="completed")
+    assert late["work_target"] is None
+    assert not _query("SELECT id FROM ontology_tasks")
+
+
+def test_normalized_documents_keep_repeat_unknown_and_independent_reports(client, dataset):
+    sources = _DocumentImport(client, "grid-v1")
+    body = "220.142 in service."
+    claim = _claim(body)
+    snapshot = {"report_origin": {"type": "snapshot_entry", "series": "publisher:operations-log",
+                                  "entry": "device-6", "revision": "measurement-48", "evidence": "table row ID and revision"}}
+    independent = {"report_origin": {"type": "independent", "evidence": "signed field witness observation"}}
+    first = sources.add("first-export", "2027-01-19T12:00:00Z", body, metadata=snapshot)
+    repeat = sources.add("second-export", "2027-01-19T12:15:00Z", body, metadata=snapshot)
+    witness = sources.add("signed-log", "2027-01-19T12:30:00Z", body, metadata=independent)
+    unknown = sources.add("unsigned-log", "2027-01-19T12:45:00Z", body)
+    foreign = sources.add("foreign-export", "2027-01-19T12:16:00Z", body, scenario=S2, metadata=snapshot)
+    cross = sources.add("foreign-copy", "2027-01-19T13:00:00Z", body, scenario=S2, metadata={
+        "report_origin": {"type": "copy_of", "record_id": first, "evidence": "explicit attachment reference"},
+    })
+    copy = sources.add("explicit-copy", "2027-01-19T13:01:00Z", body, metadata={
+        "report_origin": {"type": "copy_of", "record_id": first, "evidence": "explicit attachment reference"},
+    })
+    conflict_body = "220.142 remains in service."
+    conflict = sources.add("conflicting-revision", "2027-01-19T13:02:00Z", conflict_body, metadata=snapshot)
+    for identifier, expected_type, reason, projects in [
+        (first, "unknown", "first_seen_snapshot_entry", True),
+        (repeat, "repeats", "stable_snapshot_entry_revision", False),
+        (witness, "independent", "source_attested_report", True),
+        (unknown, "unknown", "no_origin_evidence", True),
+        (foreign, "unknown", "first_seen_snapshot_entry", True),
+        (cross, "unknown", "invalid_origin_reference", False),
+        (copy, "copy_of", "explicit_origin_reference", False),
+        (conflict, "unknown", "ambiguous_snapshot_origin", False),
+    ]:
+        fields = _claim(conflict_body) if identifier == conflict else claim
+        result, claim_id = sources.extract(identifier, fields["evidence"], **{k: v for k, v in fields.items() if k != "evidence"})
+        origin = result["origin"]
+        assert (origin["type"], origin["reason"], bool(claim_id)) == (expected_type, reason, projects)
+        assert origin["policy_version"] == "grouping-v1"
+        if identifier in (repeat, copy):
+            assert origin["record_id"] == first and origin["locator"] == "page:2/paragraph:3"
+    assert len(_query("SELECT id FROM import_records WHERE id = ANY(:ids)",
+                      ids=[first, repeat, witness, unknown, foreign, cross, copy, conflict])) == 8
+    assert len(_query("SELECT id FROM fact_versions")) == 4
+    repeat_run = _DocumentImport(client, "grid-v1")
+    assert repeat_run.add("second-export", "2027-01-19T12:15:00Z", body, metadata=snapshot) == repeat
+    assert repeat_run.extract(repeat, body, kind="property", name="operating_status", value="in_service",
+                              subject="220.142")[1] is None
+    assert len(_query("SELECT id FROM fact_versions")) == 4
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_conversational_forward_preserves_report_without_second_observation(client, dataset, ambiguous):
+    original = "220.142 in service."
+    messages = [f"19/01/2027, 13:00 - Amélie Masson: {original}\n"]
+    if ambiguous:
+        messages.append(f"19/01/2027, 13:01 - Sam Lee: {original}\n")
+    messages.append(f"19/01/2027, 13:02 - Sam Lee: Forwarded: {original}\n")
+    dataset.write_text("".join(messages))
+
+    class Model:
+        version = "lineage-qa"
+
+        def estimate(self, messages):
+            return Decimal(0)
+
+        def complete(self, messages):
+            request = json.loads(messages[1]["content"])
+            body = request["current"]["body"]
+            claim = _claim(body)
+            claim["modality"] = "observed"
+            if body.startswith("Forwarded:"):
+                earlier = request["preceding"][0]
+                claim.update(origin=earlier["record_id"], context=[{"record_id": earlier["record_id"], "quote": original}])
+            return json.dumps([claim]), Decimal(0)
+
+    _run(client, Model(), dataset.parents[2])
+    first, *others, forwarded = _query("""
+        SELECT e.record_id, c.interpretation->'origin' AS origin, c.claim_id
+        FROM import_candidates c JOIN import_extractions e ON e.id = c.extraction_id
+        JOIN import_records r ON r.id = e.record_id ORDER BY r.source_time
+    """)
+    assert first["origin"]["type"] == "independent" and first["claim_id"]
+    if ambiguous:
+        assert forwarded["origin"]["reason"] == "ambiguous_origin_reference"
+        assert set(forwarded["origin"]["candidate_record_ids"]) == {first["record_id"], others[0]["record_id"]}
+    else:
+        assert forwarded["origin"]["record_id"] == first["record_id"]
+        assert forwarded["origin"]["target_citation"]["quote"] == original
+    assert forwarded["claim_id"] is None
+
+
+def test_equipment_policy_is_opt_in_and_does_not_rewrite_old_decisions(client, dataset):
+    profile = _GROUPING_RULE.replace("[open, active, reopened]", "[active]")
+    _grouping_config(client, policy=profile).raise_for_status()
+    client.post("/api/reference-records", json={"config_version": "grid-grouping-v1", "records": [
+        {"id": "circuit:test", "type": "circuit", "aliases": ["220.142"]},
+    ]}).raise_for_status()
+
+    def report_batch(sources):
+        body = "Equipment failure reported on 220.142."
+        return [
+            sources.report(f"versioned-{step}", f"2027-01-19T13:00:0{step}Z", body,
+                           kind="occurrence", name="equipment_failure", subject="220.142",
+                           occurrence_state=state)["grouping"]
+            for step, state in enumerate(("open", "active", "active"))
+        ]
+
+    original = report_batch(_DocumentImport(client, "grid-v1"))
+    assert len({decision["group_id"] for decision in original}) == 3
+    with_policy = report_batch(_DocumentImport(client, "grid-grouping-v1"))
+    assert with_policy[0]["group_id"] != with_policy[1]["group_id"]  # open is ineligible
+    assert with_policy[2]["group_id"] == with_policy[1]["group_id"]
+    assert with_policy[2]["target"]["prior_state"] == "active"
+    assert report_batch(_DocumentImport(client, "grid-v1")) == original
