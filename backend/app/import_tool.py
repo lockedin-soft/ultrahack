@@ -1,11 +1,12 @@
 """Versioned proposal tool. Its arguments are data, never commands."""
 
-from .import_document_evidence import KINDS, MODALITIES, schema
+from .import_document_evidence import MODALITIES, schema
 
 MODEL = "openai/gpt-5.4-mini"
 PROVIDER = "azure"
-PROFILE = "forced-evidence-v3"
+PROFILE = "forced-evidence-v4"
 TOOL = "propose_evidence"
+DOCUMENT_TOOL = "propose_document_evidence"
 
 
 def _strict_parameters(node: dict) -> None:
@@ -25,11 +26,21 @@ def _strict_parameters(node: dict) -> None:
         _strict_parameters(variant)
 
 
-def definition(properties: dict, evidence_only: bool) -> dict:
+def definition(properties: dict, evidence_only: bool, *, pending_resource=False, proposal_lines=(),
+               other_lines=(), links=(), occurrence_refs=()) -> dict:
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
-    if not evidence_only:
+    flat = {key: fields[key] for key in item["required"]}
+    required = item["required"]
+    if pending_resource:
+        flat.update(kind={"enum": ["work"]}, modality={"enum": ["planned"]}, name={"enum": ["work_update"]})
+    document = {**item, "properties": flat}
+    variants = [document]
+    if evidence_only:
+        variants.extend({**document, "properties": {**flat, "context": fields["context"], link: fields[link]},
+                         "required": sorted([*required, "context", link])} for link in links)
+    else:
         names = {"type": "string", "enum": sorted(properties)}
         value = {"type": ["string", "number", "boolean"]}
         fields.update({
@@ -46,24 +57,31 @@ def definition(properties: dict, evidence_only: bool) -> dict:
                                   "additionalProperties": False}
         held_back = {"observations", "participants"}
         common = {key: field for key, field in fields.items() if key not in held_back}
+        if proposal_lines:
+            common["line"] = {"type": "integer", "enum": list(other_lines)}
         property_fields = {key: field for key, field in common.items() if key != "value_span"}
         property_fields.update(kind={"enum": ["property"]}, name=names, value=value)
         work_state = ("offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled")
         occurrence_state = ("open", "active", "closed", "reopened")
-        required = item["required"]
-        parameters["properties"]["candidates"]["items"] = {"anyOf": [
+        event_fields = {**common, "kind": {"enum": ["occurrence"]}, "observations": fields["observations"],
+                        "occurrence_state": {"enum": list(occurrence_state)}}
+        if occurrence_refs:
+            event_fields["occurrence_reference"] = {"enum": list(occurrence_refs)}
+        variants = [
             {**item, "properties": {**common, "kind": {"enum": ["communication", "relation"]}}},
             {**item, "properties": {**common, "kind": {"enum": ["work"]}, "participants": fields["participants"],
-                                   "work_state": {"enum": list(work_state)},
-                                   "work_reference": {"type": "string"}}},
-            {**item, "properties": {**common, "kind": {"enum": ["occurrence"]}, "observations": fields["observations"],
-                                   "occurrence_state": {"enum": list(occurrence_state)},
-                                   "occurrence_reference": {"type": "string"}}},
+                                   "work_state": {"enum": list(work_state)}, "work_reference": {"type": "string"}}},
+            {**item, "properties": event_fields},
             {**item, "properties": property_fields, "required": sorted([*required, "subject", "value"])},
-        ]}
+        ]
+        if proposal_lines:
+            variants.insert(0, {**document, "properties": {"line": {"type": "integer", "enum": list(proposal_lines)},
+                "kind": {"enum": ["communication"]}, "modality": {"enum": ["planned"]},
+                "name": {"enum": ["proposed_communication"]}}})
+    parameters["properties"]["candidates"]["items"] = variants[0] if len(variants) == 1 else {"anyOf": variants}
     _strict_parameters(parameters)
-    return {"type": "function", "function": {"name": TOOL, "strict": True, "parameters": parameters,
-            "description": "Propose evidence from exact line IDs. Use null for unsupported optional fields."}}
+    return {"type": "function", "function": {"name": DOCUMENT_TOOL if evidence_only else TOOL, "strict": True,
+            "parameters": parameters, "description": "Propose evidence from exact source line IDs."}}
 
 
 def remove_omitted_slots(candidate, evidence_only):

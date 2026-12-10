@@ -12,7 +12,7 @@ from functools import cached_property
 from http.client import HTTPException, HTTPSConnection
 from typing import Any
 
-from .import_tool import MODEL, PROFILE, PROVIDER, TOOL
+from .import_tool import DOCUMENT_TOOL, MODEL, PROFILE, PROVIDER, TOOL
 
 
 _SLUG = r"[a-z0-9][a-z0-9._-]*"
@@ -248,6 +248,9 @@ class OpenRouter:
 
     def complete(self, messages: list[dict[str, str]], *, tool: dict | None = None) -> tuple[str, Decimal]:
         self.estimate(messages, tool=tool)
+        name = tool["function"]["name"] if tool is not None else None
+        if tool is not None and name not in (TOOL, DOCUMENT_TOOL):
+            raise ValueError("Unrecognized import proposal tool.")
         payload = {
             "model": self._model,
             "messages": messages,
@@ -264,7 +267,7 @@ class OpenRouter:
         if tool is not None:
             del payload["max_tokens"]
             payload.update(max_completion_tokens=self._output_tokens, reasoning={"effort": "none"},
-                           tools=[tool], tool_choice={"type": "function", "function": {"name": TOOL}})
+                           tools=[tool], tool_choice={"type": "function", "function": {"name": name}})
             payload["provider"].update(zdr=True, data_collection="deny")
         result = _request(self._api_key, "chat/completions", _REQUEST_ERROR, payload)
         usage = result.get("usage")
@@ -290,7 +293,7 @@ class OpenRouter:
                 raise CompletionError(cost)
             call = calls[0]
             function = call.get("function")
-            if (call.get("type") != "function" or not isinstance(function, dict) or function.get("name") != TOOL
+            if (call.get("type") != "function" or not isinstance(function, dict) or function.get("name") != name
                     or not isinstance(arguments := function.get("arguments"), str)):
                 raise CompletionError(cost)
             return arguments, cost  # Never parse and re-encode native arguments before the strict backend decoder.

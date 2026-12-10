@@ -37,3 +37,18 @@ def pending_resource_evidence(record) -> list[dict]:
         if segment["locator"] not in formulas
         and _PENDING_RESOURCE.fullmatch((cell := record.body[segment["start"]:segment["end"]]).strip())
     ]
+
+
+def pending_resource_row(record) -> bool:
+    """Narrow only rows whose remaining authored cells are structural labels."""
+    if not is_workbook_row(record) or record.metadata.get("formulas"):
+        return False
+    status = False
+    for cell in record.metadata.get("segments", ()):
+        text = record.body[cell["start"]:cell["end"]].strip()
+        if _PENDING_RESOURCE.fullmatch(text):
+            status = True
+        elif (text != record.record.source_time_text and text.casefold() != "info"
+              and not re.fullmatch(r"[A-Z]{2,5}-[A-Za-z]{2,12}", text)):
+            return False
+    return status

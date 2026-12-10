@@ -111,6 +111,18 @@ def _is_email_proposal(record, start: int, line: str) -> bool:
     return False
 
 
+def email_proposal_lines(record) -> tuple[int, ...]:
+    if record.channel != "email":
+        return ()
+    result = []
+    start = 0
+    for number, line in enumerate(record.body.split("\n"), 1):
+        if _LANGUAGE_PARAGRAPH.match(line.lstrip()) and _is_email_proposal(record, start, line):
+            result.append(number)
+        start += len(line) + 1
+    return tuple(result)
+
+
 class References:
     def __init__(self, conn: Connection, version: str, scenarios: list[str]):
         rows = conn.execute(text("""
