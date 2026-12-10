@@ -55,14 +55,48 @@ For live imports, use a `known_at` at or after ingestion. Pin the
 `projection_id` from the import summary when comparing runs or building a
 reproducible UI view.
 
-### What gets stored
+### Examples from the winter storm (S1)
 
-Suppose an email says “we plan to restore the circuit at 19:45” and a later
-message reports “the circuit is back in service.” The email can be kept as
-planned work. The later message can become an `operating_status` claim if the
-asset, time and cited text pass validation. A fact read then returns the
-reported status with a link back to its claim and source. If the extraction
-cites text that does not exist in the source, the API records a rejection.
+**A proposed announcement stays as evidence.** The importer reads the
+[proposed public appeal email](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1727_EXERCISE_Proposed_public_call_to_reduce_.eml)
+as a text record at locator `mime:1`. The S1 run kept three planned candidates
+from that record. The draft stays traceable to the email, and it creates no
+fact that the appeal was sent.
+
+**A report can become a fact.** The S1 import has an operating status for
+circuit `243-328`. On the shared import environment, read it at 19:46 UTC in
+exercise time using the projection from [LOCK-34](https://multica.lockedin.software/lockedin-software/issues/LOCK-34).
+
+```sh
+API_BASE=http://ultrahack-import.ultrahack-import.svc.cluster.local # From Firebat
+curl -fsSG "$API_BASE/api/facts" \
+  --data-urlencode 'fact_key=circuit:243-328.operating_status' \
+  --data-urlencode 'scenario_id=SYN-2027-S1' \
+  --data-urlencode 'projection_id=cdc6824a-649e-40da-82fa-1d512f20d54e' \
+  --data-urlencode 'valid_at=2027-01-19T19:46:00Z' |
+  jq '{fact_key, fact: (.fact | {value, label, observed_at})}'
+```
+
+```json
+{
+  "fact_key": "circuit:243-328.operating_status",
+  "fact": {
+    "value": "in_service",
+    "label": "reported",
+    "observed_at": "2027-01-19T18:52:00Z"
+  }
+}
+```
+
+The query asks for the state at **19:46** and returns a report observed at
+**18:52**. The full response includes the claim and supporting evidence.
+If you set `known_at` before the import, that projection has no recorded
+report to return.
+
+**A bad citation is rejected.** For example, when a proposal points at
+character 53 of a 52-character line, the validator cannot locate the value.
+The attempt stays inspectable with a rejection reason and creates no claim.
+Other valid proposals from the same record can still contribute evidence.
 
 ## Try it locally
 
@@ -101,8 +135,10 @@ curl -fsSG http://127.0.0.1:8080/api/facts \
   --data-urlencode 'known_at=2027-01-19T23:59:59Z'
 ```
 
-Use a claim’s `projection_id` from the submission response if the database
-also has another projection for this scenario.
+The prepared S1 claim links `station:328.incident_event = icing` to an
+[email about frozen disconnectors](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml).
+Use the claim’s `projection_id` from the submission response if your
+database also has another projection for S1.
 
 ### Import the source files
 
