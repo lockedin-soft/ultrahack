@@ -5,7 +5,7 @@ from .import_document_evidence import MODALITIES, schema
 MODEL = "openai/gpt-5.4-mini"
 FULL_MODEL = "openai/gpt-5.4"
 PROVIDER = "azure"
-PROFILE = "forced-evidence-v5"
+PROFILE = "forced-evidence-v6"
 TOOL = "propose_evidence"
 DOCUMENT_TOOL = "propose_document_evidence"
 

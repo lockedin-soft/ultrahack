@@ -223,6 +223,13 @@ def test_native_pdf_wrap_keeps_preparation_and_publication_separate(client, data
         "unknown PDF clause selector", "unsupported document evidence fields", "explicit non-activated preparation is planned evidence",
     ]
 
+    _, submit_without_plan = _native_record(client, S1, "eecomm", "separate-replay.pdf", page)
+    receipt, (rejected, supplemented) = submit_without_plan({**proposal, "modality": "asserted"})
+    assert receipt["status"] == "rejected_candidates" and rejected["rejection"] == false_fact["rejection"]
+    assert supplemented["interpretation"]["extraction_rule"] == "explicit-pdf-preparation-v1"
+    assert supplemented["interpretation"]["citation"]["quote"] == plan["text"]
+    assert supplemented["interpretation"]["modality"] == "planned" and supplemented["claim_id"] is None
+
     # A separate NCCN source really reports activation; its assertion is not ground truth or part of the PDF plan.
     email_name = "1805_EXERCISE_NCCN_situation_update_18_00_ele.eml"
     email, = _sample(S1, f"email/{email_name}")

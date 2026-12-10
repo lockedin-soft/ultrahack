@@ -334,6 +334,7 @@ def _tool_run(run) -> bool:
 def _request(conn: Connection, run, record: InputRecord, context: list[InputRecord]):
     config = _config(conn, run["config_version"])
     refs = References(conn, run["config_version"], [record.scenario])
+    attribution = refs.author(record)
     prompt = messages(record, context, config, refs)
     tool = None
     pending = False
@@ -364,7 +365,11 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                 " Qualifier is only a verbatim uncertainty or condition, not a way or means of restoration. "
                 "Report an observed restoration as an occurrence and its explicit state separately. "
                 "Use null for occurrence_state unless the source explicitly states the lifecycle of the occurrence."
+                " For a resolved operator's own direct report of current equipment state, use observed; "
+                "use asserted for an assertion that does not report a direct observation. Do not mark copies, "
+                "summaries of someone else's report, or uncertain statements as direct observations."
             )
+            prompt[0]["content"] += f" Sender attribution status: {attribution['status']}."
             if proposals:
                 prompt[0]["content"] += ("\nUse only planned proposed_communication for the marked draft wording lines. "
                                          "Evaluate the other lines independently for actual observations.")
@@ -395,7 +400,7 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                                occurrence_refs=occurrence_refs, line_ids=line_ids,
                                spans=tuple(key for key, clause in clauses.items() if not clause.preparation),
                                preparations=tuple(key for key, clause in clauses.items() if clause.preparation))
-    key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(refs.author(record)))
+    key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(attribution))
     return config, refs, prompt, key, tool, pending, proposals
 
 
@@ -523,10 +528,24 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
                        pending: bool, proposals: tuple[int, ...]) -> int:
     rejected = 0
     projected = {}
-    parts = ((candidate, shaped, part) for candidate in candidates
-             for shaped in ((remove_omitted_slots(candidate, document_contract) if native_tool else candidate),)
-             for part in ((shaped,) if document_contract else candidate_parts(shaped)))
-    for ordinal, (candidate, shaped, part) in enumerate(parts):
+    preparations = tuple(key for key, span in pdf_spans(record).items() if span.preparation) if (
+        native_tool and document_contract
+    ) else ()
+    retained_preparations = set()
+
+    def proposals_with_provenance():
+        for candidate in candidates:
+            shaped = remove_omitted_slots(candidate, document_contract) if native_tool else candidate
+            for part in ((shaped,) if document_contract else candidate_parts(shaped)):
+                yield candidate, shaped, part, fallback_rule
+        # A literal source phrase is sufficient for this evidence-only interpretation.
+        # Keep all proposals and rejections; add only an omitted plan.
+        for selector in preparations:
+            if selector not in retained_preparations:
+                candidate = {"span": selector, "kind": "work", "modality": "planned", "name": "work_update"}
+                yield candidate, candidate, candidate, "explicit-pdf-preparation-v1"
+
+    for ordinal, (candidate, shaped, part, rule) in enumerate(proposals_with_provenance()):
         reason = result = claim_id = None
         encoded = dumps(candidate)
         try:
@@ -542,9 +561,11 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
                 if (part["kind"], part["modality"], part["name"]) != ("communication", "planned", "proposed_communication"):
                     raise ValueError("draft wording requires planned communication evidence")
             result = interpret(part, record, context, config, refs)
-            if fallback_rule:
-                result["extraction_rule"] = fallback_rule
+            if rule:
+                result["extraction_rule"] = rule
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
+            if preparations and result["modality"] == "planned":
+                retained_preparations.add(result["citation"].get("span"))
             if result["projectable"]:
                 identity = dumps((result["name"], result["resolved_subject_id"], result["value"], result["event_at"]))
                 if identity not in projected:
