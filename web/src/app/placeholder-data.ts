@@ -32,7 +32,7 @@ async function mockChatAnswer(question: string, signal: AbortSignal): Promise<Ch
   });
 
   if (/\bc[ -]?trap\b/i.test(question)) {
-    return { file: { name: 'C-trap-report.pdf', description: 'Mock PDF' } };
+    return { file: { name: 'C-trap-report.pdf' } };
   }
   if (/hand[ -]?over/i.test(question)) {
     return {

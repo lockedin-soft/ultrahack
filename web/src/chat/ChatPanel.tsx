@@ -20,7 +20,7 @@ type TextAnswer = {
   | { report: { title: string; context: string; sections: readonly (CitedText & { title: string })[] } }
 );
 
-export type ChatAnswer = TextAnswer | { file: { name: string; description: string } };
+export type ChatAnswer = TextAnswer | { file: { name: string } };
 
 export type ChatPanelProps = {
   id: string;
@@ -158,10 +158,7 @@ function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels
             <Bubble variant="outline" className="max-w-full">
               <BubbleContent role="status" className="flex items-center gap-2.5">
                 <FileTextIcon aria-hidden="true" className="size-5 shrink-0 text-primary" />
-                <div className="min-w-0">
-                  <p className="text-ui font-medium wrap-anywhere">{answer.file.name}</p>
-                  <p className="text-xs text-muted-foreground">{answer.file.description}</p>
-                </div>
+                <p className="min-w-0 text-ui font-medium wrap-anywhere">{answer.file.name}</p>
               </BubbleContent>
             </Bubble>
           ) : <TextReply answer={answer} sourcesLabel={labels.sources} />)}
