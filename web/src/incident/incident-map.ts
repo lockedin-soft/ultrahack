@@ -13,6 +13,7 @@ export type IncidentMapStation = { id: string; label: string; point: Point; stat
 export type IncidentMapData = {
   lines: readonly IncidentMapLine[];
   stations: readonly IncidentMapStation[];
+  boundaries?: readonly (readonly Point[])[];
   /** The grid at 220 kV and above, not involved. */
   background: readonly (readonly Point[])[];
   /** The area that holds every involved asset: [minX, minY, maxX, maxY]. */
@@ -20,7 +21,7 @@ export type IncidentMapData = {
 };
 
 /* A plane in which 1 unit is about 1 km at Belgian latitudes. y grows to the south, as on screen. */
-const project = ([lon, lat]: readonly [number, number]): Point => [
+export const projectGridPoint = ([lon, lat]: readonly [number, number]): Point => [
   Math.round((lon - 2.5) * 70.4 * 10) / 10,
   Math.round((51.55 - lat) * 111.2 * 10) / 10,
 ];
@@ -54,11 +55,11 @@ export function incidentMapData(grid: GridData, scenarioId: string, minute: numb
     if (!wanted(name)) continue;
     const line = connections.get(id);
     if (line) {
-      lines.push({ id, label: name.split(' ')[0], points: line.coordinates.map(project), state, note: change.note, disputed: change.disputed });
+      lines.push({ id, label: name.split(' ')[0], points: line.coordinates.map(projectGridPoint), state, note: change.note, disputed: change.disputed });
       continue;
     }
     const station = stationsById.get(id);
-    if (station) stations.push({ id, label: station.label.replace(/ \d+ kV$/, ''), point: project(station.position), state, note: change.note });
+    if (station) stations.push({ id, label: station.label.replace(/ \d+ kV$/, ''), point: projectGridPoint(station.position), state, note: change.note });
   }
   lines.sort((a, b) => ORDER[a.state] - ORDER[b.state]);
 
@@ -72,7 +73,7 @@ export function incidentMapData(grid: GridData, scenarioId: string, minute: numb
   const involved = new Set([...lines.map(({ id }) => id), ...stations.map(({ id }) => id)]);
   const background = grid.connections
     .filter(({ id, voltage }) => voltage >= 220 && !involved.has(id))
-    .map(({ coordinates }) => coordinates.map(project));
+    .map(({ coordinates }) => coordinates.map(projectGridPoint));
 
   // Stations at both ends of an involved line are labelled too, so a line never floats without a name.
   const named = new Set(stations.map(({ label }) => label));
@@ -80,7 +81,7 @@ export function incidentMapData(grid: GridData, scenarioId: string, minute: numb
     for (const end of [line.points[0], line.points.at(-1)]) {
       if (!end) continue;
       const near = grid.stations.find(({ position }) => {
-        const [x, y] = project(position);
+        const [x, y] = projectGridPoint(position);
         return Math.abs(x - end[0]) < 1.5 && Math.abs(y - end[1]) < 1.5;
       });
       const label = near?.label.replace(/ \d+ kV$/, '');

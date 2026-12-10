@@ -16,6 +16,7 @@ import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
 import { clock, minutes, type GridData } from '@/map/grid-adapter';
+import { WallMode } from '@/wall/WallMode';
 import { ActivityReplay } from './activity-placeholder';
 import { Wordmark } from './icons';
 import { PLACEHOLDER as P } from './placeholder-data';
@@ -167,6 +168,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
               <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setPlaying(false); setScreen('activity'); }} />
               <AssistantButton ref={assistantTrigger} label={P.assistant.label} controls={P.assistant.panelId} expanded={assistant.open}
                 onToggle={assistant.toggle} />
+              <WallMode now={now} playing={crisisPlaying} speed={crisisSpeed} />
               {account && (
               <UserMenu name={account.name} triggerLabel={P.user.triggerLabel} menuLabel={P.user.menuLabel}
                 header={(

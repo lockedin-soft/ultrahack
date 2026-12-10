@@ -492,3 +492,15 @@ pmtiles extract https://build.protomaps.com/20261208.pmtiles web/public/tiles/ul
 
 The extract is Git-ignored. The app prefers a readable local extract. If
 the extract is unavailable, the bundled basemap and map overlays still render.
+
+### Wall mode
+
+Use **Open wall mode** next to chat to show the crisis’s common operating
+picture. The display follows the existing crisis clock and fills the window
+when the browser declines fullscreen. Set a replay time or speed on the
+dashboard before opening the display. Exit or press Esc to return to the
+same screen.
+
+The demo reads the synthetic Storm Aurel exercise. The wall source lives
+in `web/src/wall/mock-source.ts`, with timestamped evidence and dataset
+references in `web/src/wall/fixtures/syn-2027-s1.ts`.

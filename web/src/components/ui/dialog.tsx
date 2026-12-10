@@ -48,16 +48,19 @@ function DialogOverlay({
   )
 }
 
+const centered = "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
+
 const dialogContentVariants = cva(
-  "fixed top-1/2 left-1/2 z-(--z-overlay) grid -translate-x-1/2 -translate-y-1/2 text-sm text-popover-foreground outline-none",
+  "fixed z-(--z-overlay) grid text-sm text-popover-foreground outline-none",
   {
     variants: {
       variant: {
         default:
-          "w-full max-w-[calc(100%-(--spacing(8)))] gap-4 rounded-xl bg-popover p-4 ring-1 ring-foreground/10 narrow:max-w-sm",
+          cn(centered, "w-full max-w-[calc(100%-(--spacing(8)))] gap-4 rounded-xl bg-popover p-4 ring-1 ring-foreground/10 narrow:max-w-sm"),
         // No frame: the content draws its own surface (for example a command palette or a media viewer).
         // No radius, fill, padding, ring or shadow. The width fits the content.
-        bare: "w-auto max-w-fit bg-transparent p-0",
+        bare: cn(centered, "w-auto max-w-fit bg-transparent p-0"),
+        fullscreen: "inset-0 block animate-none overflow-y-auto bg-background text-foreground",
       },
     },
     defaultVariants: {

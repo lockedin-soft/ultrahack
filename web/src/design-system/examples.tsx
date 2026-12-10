@@ -401,7 +401,21 @@ export const examples: DocEntry[] = [
     slug: 'dialog',
     title: 'Dialog',
     description: 'A window overlaid on the page. The content behind it is inert.',
-    sections: [{
+    sections: [
+      {
+        title: 'Fullscreen',
+        description: 'A window-filling surface for a shared display. Browser fullscreen is managed by the caller.',
+        preview: <Dialog>
+          <DialogTrigger asChild><Button variant="outline">Open fullscreen dialog</Button></DialogTrigger>
+          <DialogContent variant="fullscreen" showCloseButton={false} aria-describedby={undefined}>
+            <DialogHeader className="flex-row items-center justify-between p-4">
+              <DialogTitle>Fullscreen dialog</DialogTitle>
+              <DialogClose asChild><Button variant="outline">Exit</Button></DialogClose>
+            </DialogHeader>
+          </DialogContent>
+        </Dialog>,
+        code: '<DialogContent variant="fullscreen" showCloseButton={false}>…</DialogContent>',
+      },{
       preview: (
         <Dialog>
           <DialogTrigger asChild><Button variant="outline">Open dialog</Button></DialogTrigger>
