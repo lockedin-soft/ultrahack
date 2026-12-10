@@ -1,4 +1,4 @@
-# Exercise source authorities. These grants apply to incident decisions only.
+# Exercise source authorities for incident decisions and scoped workbook observations.
 SYN-2027-S1:
   global_roles:
     - Crisis Manager

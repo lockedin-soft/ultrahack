@@ -177,6 +177,13 @@ count. Run once per configuration version. To register a revised profile,
 pass `--profile path/to/profile.yaml` with a new `version`. Existing
 references and fact history are retained.
 
+For isolation and maintenance facts, load `data/ontology/grid-v2.yaml` with
+`--profile` and run the importer with `--config-version grid-v2`. The new
+projection exposes `isolation_status` and `maintenance_status` through
+`/api/facts` alongside `operating_status`. A stated event time takes precedence
+over the report time. A maintenance return estimate stays separate from a
+reported completion.
+
 Use the stable station and branch IDs (`station:<geo_node_id>`,
 `circuit:<branch_uid>`) or exact, unique aliases from the supplied data.
 For example, `Bastogne 220 kV` identifies one node; `Bastogne` is ambiguous

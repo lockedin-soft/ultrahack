@@ -1,0 +1,71 @@
+# Synthetic exercise parameters only; these are not operational rules.
+version: grid-v2
+things:
+  station:
+    properties: [incident_event, operating_status, interrupted_load_mw, isolation_status, maintenance_status]
+  circuit:
+    properties: [incident_event, operating_status, interrupted_load_mw, isolation_status, maintenance_status]
+  contact:
+    properties: [contact_availability]
+  organisation:
+    properties: []
+relations:
+  from_station_id: {from: circuit, to: station}
+  to_station_id: {from: circuit, to: station}
+  organisation_id: {from: contact, to: organisation}
+roles:
+  crisis_manager: {label: Crisis Manager}
+  transmission_lead: {label: CCP lead (Transmission)}
+  infrastructure_lead: {label: CCI lead (Infrastructure)}
+  national_dispatch_shift_lead: {label: NCC shift lead (national dispatching)}
+  regional_crisis_lead: {label: Regional crisis cell lead North}
+properties:
+  incident_event:
+    datatype: enum
+    values: [icing, transformer_fire, service_interruption]
+  operating_status:
+    datatype: enum
+    values: [in_service, restricted, out_of_service]
+  isolation_status:
+    datatype: enum
+    values: [isolated, earthed_at_both_ends, isolation_released]
+  maintenance_status:
+    datatype: enum
+    values: [in_maintenance, maintenance_ended]
+  interrupted_load_mw:
+    datatype: number
+    unit: MW
+  contact_availability:
+    datatype: enum
+    values: [available, unavailable]
+policies:
+  conflict_window_minutes: 15
+  freshness_minutes:
+    incident_event: 60
+    isolation_status: 30
+    maintenance_status: 30
+    contact_availability: 30
+  tolerances: {}
+  # Synthetic authority ranks apply to operating_status and the other properties.
+  authority:
+    unmapped_rank: 0
+    role_ranks:
+      crisis_manager: 30
+      transmission_lead: 20
+      infrastructure_lead: 20
+      national_dispatch_shift_lead: 20
+      regional_crisis_lead: 10
+    source_roles:
+      hilde.vanroose@elia.example: crisis_manager
+      thomas.lemaire@elia.example: transmission_lead
+      koenraad.verbist@elia.example: infrastructure_lead
+      michiel.de.smet@elia.example: national_dispatch_shift_lead
+      kristof.aerts@elia.example: regional_crisis_lead
+  property_overrides:
+    operating_status:
+      conflict_window_minutes: 15
+      freshness_minutes: 30
+    interrupted_load_mw:
+      conflict_window_minutes: 15
+      freshness_minutes: 5
+      tolerance: 10

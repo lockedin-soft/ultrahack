@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -58,6 +59,19 @@ _REFERENTIAL_STATE = re.compile(
     r"\s*(?:it\s+is|it['’]s|(?:het|die|deze)\s+is|(?:il|elle)\s+est)"
     r"(?:\s+(?:back|now|again|terug|weer|nu|désormais|de\s+nouveau))*\s+", re.I,
 )
+_PLANNED_MAINTENANCE_STATE = re.compile(r"\b(?:out(?: of service)?|open) for planned maintenance\b", re.I)
+_PENDING_WORK_STATE = re.compile(
+    r"\b(?:expected|requested|pending|scheduled|cannot|must|should|prévu\w*|demandé\w*|verwacht|gevraagd)\b",
+    re.I,
+)
+_MAINTENANCE_QUESTION = re.compile(
+    r"\b(?:which|what)\s+(?:of the\s+)?(?:assets?|circuits?|elements?|equipment|lines?|stations?)\s+"
+    r"(?:already\s+)?in maintenance\s+(?:can|could)\s+(?:come back|return)\b", re.I,
+)
+_MAINTENANCE_RETURN_ESTIMATE = re.compile(
+    r"(?P<assets>.+?)\s+can\s+(?:come back|return(?: to service)?)\s+(?:by|before|at)\s+"
+    r"(?:[01]?\d|2[0-3])[:hu][0-5]\d", re.I,
+)
 # Source expressions for the existing property vocabulary.
 _ENUM_SOURCE_ALIASES = {
     "operating_status": {
@@ -67,6 +81,19 @@ _ENUM_SOURCE_ALIASES = {
         "restricted": ("beperkt", "limité", "limitée"),
     },
     "incident_event": {"icing": ("sectionneur gelé", "sectionneurs gelés")},
+    "isolation_status": {
+        "isolated": ("electrically isolated", "consigné", "consignée", "geïsoleerd"),
+        "earthed_at_both_ends": ("earthed both ends", "grounded at both ends", "geaard aan beide kanten",
+                                "mise à la terre aux deux extrémités"),
+        "isolation_released": ("isolation lifted", "déconsigné", "déconsignée", "isolatie opgeheven"),
+    },
+    "maintenance_status": {
+        "in_maintenance": ("out for maintenance", "open for maintenance", "out for planned maintenance",
+                           "open for planned maintenance", "out of service for planned maintenance",
+                           "hors service pour maintenance", "buiten dienst voor onderhoud", "in onderhoud"),
+        "maintenance_ended": ("maintenance complete", "maintenance completed", "fin de maintenance",
+                               "onderhoud afgerond"),
+    },
 }
 _NUMBERED_CIRCUIT = r"[0-9]{3}\.[0-9]{3}"
 _CIRCUIT_TRIP_LIST = re.compile(
@@ -124,6 +151,29 @@ Omit value unless needed; then copy a contiguous excerpt unique within the selec
 For an explicit correction or copy, cite context [{"source":1,"line":7}] and use corrects or origin with
 that source number. Equal text and a later export do not establish lineage. Omit unused fields.
 """ + DOCUMENT_LINE_GUIDANCE
+
+ASSET_WORK_STATE_GUIDANCE = {
+    "isolation_status": "For isolation_status, use isolated for confirmed electrical isolation or lockout "
+        "(e.g. French consigné). Use earthed_at_both_ends only when the report explicitly confirms grounding at both ends. "
+        "Use isolation_released for explicit removal of isolation. A trip or requested isolation gives no isolation status. "
+        "Put an explicit clock such as 'since 15:10' in time_text as '15:10' and leave qualifier null for a confirmed state.",
+    "maintenance_status": "Use in_maintenance for assets already out for maintenance and maintenance_ended for confirmed completion. "
+        "An immediate answer that names assets in response to a cited question about which assets in maintenance can return "
+        "reports their current maintenance status. Emit a kind=property, name=maintenance_status, value=in_maintenance "
+        "candidate for each named asset and cite the preceding question in context. For example, 'Which circuits in maintenance "
+        "can return?' followed by 'North Circuit and Coast Circuit can return by 17:00' gives two in_maintenance candidates, "
+        "one for North Circuit and one for Coast Circuit. Use the report time, with time_text and qualifier null. "
+        "An estimated return or postponed work gives no maintenance_ended fact.",
+}
+
+
+@dataclass(frozen=True)
+class WorkbookStatusScope:
+    asset_id: str
+    subject: str
+    at: datetime
+    start: int
+    end: int
 
 _PROPOSED_WORDING = re.compile(r"proposed (?:text|wording)(?:\s*\([^\n()]*\))?\s*:", re.I)
 _LANGUAGE_PARAGRAPH = re.compile(r"(?:EN|FR|NL|DE):\s+", re.I)
@@ -303,9 +353,11 @@ def _monitoring_row(record: Any) -> bool:
             and not record.metadata.get("snapshot") and not record.metadata.get("draft"))
 
 
-def _event_time(record: Any, phrase: str | None) -> tuple[datetime | None, str]:
-    source = available(record)
+def _event_time(record: Any, phrase: str | None, *, workbook: WorkbookStatusScope | None = None) -> tuple[datetime | None, str]:
+    source = workbook.at if workbook else available(record)
     if not phrase:
+        if workbook:
+            return workbook.at, "workbook_row"
         if record.channel in DOCUMENT_CHANNELS and not _monitoring_row(record):
             return None, "unknown"
         return (source, "inferred_source") if source else (None, "unknown")
@@ -334,7 +386,8 @@ def _event_date(phrase: str | None) -> str | None:
     return None
 
 
-def messages(current: Any, context: list, config: dict, references: References) -> list[dict[str, str]]:
+def messages(current: Any, context: list, config: dict, references: References,
+             workbook: WorkbookStatusScope | None = None, *, history=()) -> list[dict[str, str]]:
     evidence_only = evidence_only_source(current)
     document = evidence_only or current.channel in DOCUMENT_CHANNELS
 
@@ -349,6 +402,23 @@ def messages(current: Any, context: list, config: dict, references: References) 
                "properties": {} if evidence_only else config["properties"],
                "references": references.prompt_refs([current.body, *(r.body for r in context)])}
     system = PROMPT
+    if not evidence_only:
+        system += "".join(f"\n{guidance}" for name, guidance in ASSET_WORK_STATE_GUIDANCE.items()
+                          if name in config["properties"])
+    if not evidence_only and context and "maintenance_status" in config["properties"]:
+        replies = _maintenance_reply_hints(current.body, context, references, history)
+        if replies:
+            payload["maintenance_reply"] = replies
+            system += ("\nCheck the maintenance_reply line and question selectors. If they establish current maintenance, "
+                       "emit one maintenance_status property with value in_maintenance for each listed subject. "
+                       "Use its line and context selectors, with time_text and qualifier null.")
+    if workbook:
+        payload["current"]["workbook_asset_scope"] = {"subject": workbook.subject, "row_time": iso(workbook.at)}
+        payload["references"].update(references.prompt_refs([workbook.subject]))
+        system += ("\nFor isolation_status and maintenance_status in a verified workbook row, use the literal subject "
+                   "in workbook_asset_scope. It names the equipment in the sheet heading or row. Cite the authored "
+                   "description. Leave time_text null for the row time, or give an earlier event clock explicitly stated "
+                   "in the description.")
     if document:
         # Version document interpretation separately so conversational receipts remain reusable.
         payload["document_version"] = DOCUMENT_VERSION
@@ -360,7 +430,7 @@ def messages(current: Any, context: list, config: dict, references: References) 
             payload["evidence_only"] = True
             system = DOCUMENT_EVIDENCE_PROMPT
         else:
-            system = (PROMPT.replace("current.body", "current.lines")
+            system = (system.replace("current.body", "current.lines")
                       .replace("in current.lines (split on newline)", "from current.lines")) + DOCUMENT_PROMPT
             if current.channel == "email":
                 system += "\nA message that circulates proposed wording is evidence of a proposal, not publication or activation.\n"
@@ -374,7 +444,7 @@ def _nonfactual(text: str) -> bool:
     return bool(NONFACTUAL.search(text) or _INDIRECT_QUESTION.search(text))
 
 
-def _assertion_clauses(body: str, citation: dict):
+def _assertion_clauses(body: str, citation: dict, *, maintenance_status: bool = False):
     start = 0
     for boundary in _STATEMENT_END.finditer(body):
         if start >= citation["end"]:
@@ -385,7 +455,8 @@ def _assertion_clauses(body: str, citation: dict):
             continue
         statement = body[offset:end]
         # A question governs its whole statement, including clauses across a soft line break.
-        if "?" in boundary[0] or _nonfactual(statement) or _SCHEDULED_ACTION.search(statement):
+        factual_wording = _PLANNED_MAINTENANCE_STATE.sub("out for maintenance", statement) if maintenance_status else statement
+        if "?" in boundary[0] or _nonfactual(factual_wording) or _SCHEDULED_ACTION.search(statement):
             continue
         clause_start = 0
         for delimiter in _CLAUSE_END.finditer(statement):
@@ -408,10 +479,65 @@ def _numbered_circuit_outages(clause: str, references: References) -> set[str]:
     return circuits
 
 
+def _maintenance_reply_assets(clause: str, references: References) -> set[str]:
+    reply = _MAINTENANCE_RETURN_ESTIMATE.fullmatch(clause)
+    if reply is None:
+        return set()
+    assets = set()
+    for alias in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", reply["assets"], flags=re.I):
+        matches = references.aliases.get(alias.casefold(), {})
+        if len(matches) != 1 or next(iter(matches.values())) not in {"station", "circuit"}:
+            return set()
+        assets.update(matches)
+    return assets
+
+
+def _reports_maintenance_in_reply(body: str, cite: dict, subject: str | None, references: References,
+                                  antecedents: list, history: list) -> bool:
+    latest = max((item["source_time"] for item in history), default=None)
+    if not any(when == latest and _MAINTENANCE_QUESTION.search(line) for when, line in antecedents):
+        return False
+    for offset, clause in _assertion_clauses(body, cite):
+        first = offset + len(clause) - len(clause.lstrip())
+        last = offset + len(clause.rstrip())
+        if cite["start"] <= first and last <= cite["end"] and subject in _maintenance_reply_assets(clause.strip(), references):
+            return True
+    return False
+
+
+def _maintenance_reply_hints(body: str, context: list, references: References, history) -> list[dict]:
+    source, preceding = max(enumerate(context, 1), key=lambda item: available(item[1]))
+    questions = [(line, text) for line, text in enumerate(preceding.body.split("\n"), 1)
+                 if _MAINTENANCE_QUESTION.search(text)]
+    if len(questions) != 1:
+        return []
+    question_line, question = questions[0]
+    hints = []
+    for line, text in enumerate(body.split("\n"), 1):
+        subjects = {}
+        for alias, matches in sorted(references.prompt_refs([text]).items()):
+            if len(matches) == 1:
+                asset = next(iter(matches))
+                if _reports_maintenance_in_reply(text, {"start": 0, "end": len(text)}, asset, references,
+                                                 [(available(preceding), question)], history):
+                    subjects.setdefault(asset, alias)
+        if subjects:
+            hints.append({"line": line, "context": [{"source": source, "line": question_line}],
+                          "subjects": sorted(subjects.values())})
+    return hints
+
+
 def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str, value: Any,
-                    config: dict, references: References, antecedents: list, history: list) -> bool:
+                    config: dict, references: References, antecedents: list, history: list,
+                    *, workbook: WorkbookStatusScope | None = None) -> bool:
     if subject_id is None:
         return False
+    if workbook:
+        body = body[workbook.start:workbook.end]
+        citation = {"start": max(citation["start"] - workbook.start, 0),
+                    "end": min(citation["end"], workbook.end) - workbook.start}
+        if citation["start"] >= citation["end"]:
+            return False
 
     def phrases(option):
         literal = str(option)
@@ -436,9 +562,12 @@ def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str
         anchor = max(when for when, ids in cited_subjects if subject_id in ids)
         intervening = [item["body"] for item in history if item["source_time"] >= anchor]
         can_use_antecedent = subjects(intervening) <= {subject_id}
+    maintenance_status = name == "maintenance_status"
     supported = False
-    for offset, clause in _assertion_clauses(body, citation):
+    for offset, clause in _assertion_clauses(body, citation, maintenance_status=maintenance_status):
         if _ENUM_NEGATION.search(clause):
+            continue
+        if name in ASSET_WORK_STATE_GUIDANCE and _PENDING_WORK_STATE.search(clause):
             continue
         if name == "operating_status" and subject_id in _numbered_circuit_outages(clause.strip(), references):
             if value != "out_of_service":
@@ -450,7 +579,7 @@ def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str
         # A nearby site in a different statement cannot supply the subject.
         # Use the whole clause so a cropped quote cannot hide a competing asset.
         local_subjects = subjects([clause])
-        named = local_subjects == {subject_id}
+        named = local_subjects == {subject_id} or (not local_subjects and workbook and workbook.asset_id == subject_id)
         if not named and (local_subjects or not can_use_antecedent):
             continue
         for option, pattern in patterns:
@@ -464,12 +593,18 @@ def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str
     return supported
 
 
-def interpret(candidate: Any, record: Any, context: list, history: list, config: dict, references: References) -> dict:
+def interpret(candidate: Any, record: Any, context: list, history: list, config: dict, references: References,
+              workbook: WorkbookStatusScope | None = None) -> dict:
     if not isinstance(candidate, dict) or candidate.keys() - FIELDS:
         raise ValueError("candidate has unsupported structure")
     kind, modality = candidate.get("kind"), candidate.get("modality")
     if not isinstance(kind, str) or kind not in KINDS or not isinstance(modality, str) or modality not in MODALITIES:
         raise ValueError("unsupported kind or modality")
+    name = candidate.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,199}", name):
+        raise ValueError("name must identify a semantic type")
+    if kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE:
+        workbook = None
     cite = _citation(record, candidate, "evidence")
     quote = cite["quote"]
     previous = {r.id: r for r in context}
@@ -498,7 +633,10 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
             raise ValueError(f"{field} is not grounded in cited evidence")
         return value
 
-    subject = grounded("subject", [quote, *(c["quote"] for c in citations)])
+    subject_context = [workbook.subject] if workbook else []
+    subject = grounded("subject", [quote, *subject_context, *(c["quote"] for c in citations)])
+    if workbook and not {"station", "circuit"}.intersection(references.aliases.get((subject or "").casefold(), {}).values()):
+        subject = workbook.subject
     qualifier = grounded("qualifier", [quote])
     phrase = grounded("time_text", [quote])
     work_reference = grounded("work_reference", [quote])
@@ -523,9 +661,10 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         or not isinstance(party, str) or not party.strip() or party.casefold() not in quote.casefold()
         for role, party in participants.items()):
         raise ValueError("participants must be grounded verbatim in current evidence")
-    name = candidate.get("name")
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,199}", name):
-        raise ValueError("name must identify a semantic type")
+    if name in ASSET_WORK_STATE_GUIDANCE and qualifier and phrase and re.fullmatch(
+        r"(?:(?:since|as of|sinds|depuis)\s+)?" + re.escape(phrase), qualifier, re.I,
+    ):
+        qualifier = None
     value = candidate.get("value")
     literal_value = False
     approximate_numeric_value = False
@@ -578,11 +717,24 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     if corrects is not None and (not isinstance(corrects, str) or corrects not in linked
         or not CORRECTION.search(quote)):
         raise ValueError("correction requires an explicit marker and cited preceding evidence")
-    event, basis = _event_time(record, phrase)
+    event, basis = _event_time(record, phrase, workbook=workbook)
     matches = references.aliases.get(subject.casefold(), {}) if subject else {}
     resolved, record_type = next(iter(matches.items())) if len(matches) == 1 else (None, None)
     compatible = name in config["things"].get(record_type, {}).get("properties", [])
-    source_time = available(record)
+    source_time = workbook.at if workbook else available(record)
+    enum_property = kind == "property" and definition["datatype"] == "enum"
+    enum_supported = True
+    if enum_property:
+        antecedents = [(available(previous[c["record_id"]]), _citation_line(previous[c["record_id"]].body, c))
+                       for c in citations]
+        if name == "maintenance_status" and value == "in_maintenance" and _reports_maintenance_in_reply(
+            record.body, cite, resolved, references, antecedents, history,
+        ):
+            # The estimate concerns return to service. The reply reports maintenance as of its own timestamp.
+            event, basis, phrase = source_time, "inferred_source", None
+        else:
+            enum_supported = _enum_supported(record.body, cite, resolved, name, value, config, references,
+                                            antecedents, history, workbook=workbook)
     # Check the whole source line: a cropped quote must not hide a question,
     # forecast, or relay marker visible beside it.
     start = record.body.rfind("\n", 0, cite["start"]) + 1
@@ -607,15 +759,9 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
                       or planned_work and not nonfactual))
     if event is not None and source_time is not None and event > source_time:
         groupable = False
-    enum_property = kind == "property" and definition["datatype"] == "enum"
-    enum_supported = True
-    if enum_property:
-        antecedents = [(available(previous[c["record_id"]]), _citation_line(previous[c["record_id"]].body, c))
-                       for c in citations]
-        enum_supported = _enum_supported(record.body, cite, resolved, name, value, config, references,
-                                        antecedents, history)
     state_supported = enum_supported if enum_property else can_assert_fact and not _NEGATION.search(line)
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
+                and (not workbook or resolved == workbook.asset_id)
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
                 and not evidence_only_source(record)
