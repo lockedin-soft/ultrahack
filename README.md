@@ -203,8 +203,9 @@ Inferred matches require the same resolved affected asset, an eligible
 episode and a known event time within the inclusive window from its opening.
 Closed episodes are never reopened in place. Without a task reference, work
 reports require a unique match on work kind, resolved asset and assignee
-against evidence of an actual assignment. An unresolved completion has no
-effect. Source-described assignments and completions are import evidence,
+against the latest supported assignment. An unresolved or conflicting
+reassignment prevents inference from an older assignment. An unresolved
+completion has no effect. Source-described assignments and completions are import evidence,
 not new entries in the generated tasks API.
 
 Normalized source readers can supply `metadata.report_origin` with source

@@ -635,6 +635,49 @@ def test_source_described_work_matches_without_generating_tasks(client, dataset)
     assert not _query("SELECT id FROM ontology_tasks")
 
 
+@pytest.mark.parametrize("reassignment", ["resolved", "unknown", "conflicting"])
+def test_unreferenced_work_completion_uses_latest_assignment(client, dataset, reassignment):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "contact:sam@example.test", "type": "contact", "aliases": ["Sam Lee"], "rosters": {S1: {}}},
+    ]}).raise_for_status()
+    sources = _DocumentImport(client, "grid-v1")
+
+    def report(label, minute, body, state, *, assignee=None, reference=None):
+        record = sources.add(label, f"2027-01-19T13:{minute:02}:00Z", body)
+        result, _ = sources.extract(record, body, kind="work", name="inspect", subject="220.142",
+                                    participants={"assignee": assignee} if assignee else {},
+                                    work_reference=reference, work_state=state)
+        return record, result
+
+    _, initial = report("assignment", 0, "Assign Amélie Masson to inspect 220.142 (JOB-1).",
+                        "assigned", assignee="Amélie Masson", reference="JOB-1")
+    group_id = initial["grouping"]["group_id"]
+    new_owner = "Unregistered Crew" if reassignment == "unknown" else "Sam Lee"
+    assignment_id, update = report("reassignment", 1, f"Reassign JOB-1 inspection of 220.142 to {new_owner}.",
+                                   "assigned", assignee=new_owner, reference="JOB-1")
+    assert update["work_target"]["group_id"] == group_id
+    if reassignment == "conflicting":
+        report("conflicting-reassignment", 1, "Reassign JOB-1 inspection of 220.142 to Amélie Masson.",
+               "assigned", assignee="Amélie Masson", reference="JOB-1")
+    _, stale = report("stale-completion", 2, "Amélie Masson completed inspection of 220.142.",
+                      "completed", assignee="Amélie Masson")
+    assert stale["work_target"] is None
+
+    # A progress update changes the lifecycle, not the assignment.
+    progress_id, progress = report("progress", 3, "JOB-1 inspection of 220.142 started.",
+                                   "started", reference="JOB-1")
+    assert progress["work_target"]["group_id"] == group_id
+    _, current = report("current-completion", 4, "Sam Lee completed inspection of 220.142.",
+                        "completed", assignee="Sam Lee")
+    if reassignment == "resolved":
+        target = current["work_target"]
+        assert target["group_id"] == group_id and current["grouping"]["terminal"]
+        assert [row["record_id"] for row in target["assignment_evidence"]] == [assignment_id]
+        assert [row["record_id"] for row in target["state_evidence"]] == [progress_id]
+    else:
+        assert current["work_target"] is None
+
+
 def test_normalized_documents_keep_repeat_unknown_and_independent_reports(client, dataset):
     sources = _DocumentImport(client, "grid-v1")
     body = "220.142 in service."

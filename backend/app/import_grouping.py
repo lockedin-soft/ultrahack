@@ -128,7 +128,12 @@ def _target(row):
     return {key: row[key] for key in ("extraction_id", "ordinal", "record_id", "event_at")}
 
 
-def _episodes(rows, event):
+def _latest_reports(reports):
+    clock, latest = reports[-1]
+    return [row for at, row in reports if (at, row["source_time"]) == (clock, latest["source_time"])]
+
+
+def _episodes(rows, event, work):
     by_id = {}
     for row in rows:
         if not row["event_at"] or (clock := datetime.fromisoformat(row["event_at"])) > event:
@@ -144,10 +149,13 @@ def _episodes(rows, event):
         # Terminal episodes never become eligible again. Reopening starts a new group.
         terminal = [(clock, row) for clock, row in history if row["grouping"].get("terminal")]
         state_rows = terminal or [(clock, row) for clock, row in history if row["grouping"].get("state")]
-        latest, report = state_rows[-1]
-        states = [row for clock, row in state_rows if (clock, row["source_time"]) == (latest, report["source_time"])]
+        states = _latest_reports(state_rows)
         values = {row["grouping"]["state"] for row in states}
-        yield identifier, anchor, states, next(iter(values)) if len(values) == 1 else None, bool(terminal)
+        # Progress reports do not replace assignment evidence. An unresolved
+        # reassignment does replace it, preventing a fallback to the old owner.
+        assignments = [(clock, row) for clock, row in history if row["grouping"]["state"] == "assigned"] if work else []
+        latest_assignments = _latest_reports(assignments) if assignments else []
+        yield identifier, anchor, states, next(iter(values)) if len(values) == 1 else None, bool(terminal), latest_assignments
 
 
 def _group(conn, scope, result, config, blocked):
@@ -193,10 +201,10 @@ def _group(conn, scope, result, config, blocked):
                          " AND root.interpretation->>'resolved_subject_id' = :subject)")
         rows = conn.execute(text(_HISTORY + " AND " + condition), {**scope, "kind": kind, "name": name,
                             "subject": subject, "reference": reference}).mappings()
-        episodes = list(_episodes(rows, event))
+        episodes = list(_episodes(rows, event, work))
 
     eligible = []
-    for identifier, root, states, current, ended in episodes:
+    for identifier, root, states, current, ended, assignments in episodes:
         root_group = root["grouping"]
         root_evidence = root_group["evidence"]
         if (not work or not reference) and root_evidence["kind"] != name:
@@ -207,14 +215,17 @@ def _group(conn, scope, result, config, blocked):
         if reference:
             if ended != (not work and state == "reopened"):
                 continue
-        elif ended or (work and (opens_work or root_group["state"] != "assigned"
-                                 or root_evidence["assignee_id"] != assignee)):
+        elif ended or (work and (opens_work or
+                                 {row["grouping"]["evidence"]["assignee_id"] for row in assignments} != {assignee})):
             continue
         elif not work and (state == "reopened" or current not in rule["eligible_states"] or
                            (event - datetime.fromisoformat(root["event_at"])).total_seconds() > rule["window_seconds"]):
             continue
-        eligible.append({"group_id": identifier, "anchor": _target(root), "prior_state": current,
-                         "state_evidence": [_target(row) for row in states], "reference": root_group["reference"]})
+        match = {"group_id": identifier, "anchor": _target(root), "prior_state": current,
+                 "state_evidence": [_target(row) for row in states], "reference": root_group["reference"]}
+        if work and not reference:
+            match["assignment_evidence"] = [_target(row) for row in assignments]
+        eligible.append(match)
 
     eligible.sort(key=lambda match: match["group_id"])
     if len(eligible) > 1:
@@ -233,7 +244,7 @@ def _group(conn, scope, result, config, blocked):
     if reference and (episodes or not (opens_work or state in {"open", "reopened"})):
         # A new explicitly named opening can reuse a closed episode's label, but
         # neither an update nor a contradictory subject can silently adopt it.
-        if not work and state == "open" and episodes and all(episode[-1] for episode in episodes):
+        if not work and state == "open" and episodes and all(ended for _, _, _, _, ended, _ in episodes):
             return anchor("new_episode_after_closure")
         return decision("unresolved", "reference_not_eligible", candidates=ineligible)
     return anchor("source_described_work" if work else "separate_episode")
