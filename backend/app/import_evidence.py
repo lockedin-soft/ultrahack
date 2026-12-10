@@ -20,9 +20,10 @@ from sqlalchemy import Connection, Engine, text
 from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, dumps, iso, submit_claim, utc_now
 from .import_grouping import POLICY_VERSION, apply_grouping, validate_origin_metadata
-from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, interpret, messages
+from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, candidate_parts, interpret, messages
 from .import_sources import Record
 
+_JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 USD = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 
@@ -395,8 +396,9 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
         candidates = None
         if status == "accepted":
             try:
-                candidates = json.loads(output, parse_constant=_reject_constant, parse_float=_parse_number,
-                                        object_pairs_hook=_parse_object)
+                fence = _JSON_FENCE.fullmatch(output)
+                candidates = json.loads(fence[1] if fence else output, parse_constant=_reject_constant,
+                                        parse_float=_parse_number, object_pairs_hook=_parse_object)
                 if not isinstance(candidates, list):
                     raise ValueError("extraction must return a JSON array")
             except (ValueError, RecursionError) as exc:
@@ -430,12 +432,13 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
 def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection) -> int:
     rejected = 0
     projected = {}
-    for ordinal, candidate in enumerate(candidates):
+    parts = ((candidate, part) for candidate in candidates for part in candidate_parts(candidate))
+    for ordinal, (candidate, part) in enumerate(parts):
         reason = result = claim_id = None
         encoded = dumps(candidate)
         try:
             _validate_text(candidate)
-            result = interpret(candidate, record, context, config, refs)
+            result = interpret(part, record, context, config, refs)
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
             if result["projectable"]:
                 identity = dumps((result["name"], result["resolved_subject_id"], result["value"], result["event_at"]))
