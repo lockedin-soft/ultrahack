@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AppBar, AppBarLogo, AssistantButton, ContextSwitcher, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
+import { Wordmark } from './icons';
 import { PLACEHOLDER as P } from './placeholder-data';
 
 /**
@@ -20,8 +21,8 @@ export function App() {
       <AppBar
         floating={floating}
         logo={(
-          <AppBarLogo href={P.homeHref} label={P.productName}>
-            <span className="font-heading text-wordmark font-normal tracking-tight">{P.productName}</span>
+          <AppBarLogo href={P.homeHref}>
+            <Wordmark />
           </AppBarLogo>
         )}
         switcher={(

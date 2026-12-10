@@ -7,7 +7,6 @@ import { CircleDotIcon, HistoryIcon, RadioIcon } from 'lucide-react';
 import type { ContextOption, Screen } from '@/navigation';
 
 export const PLACEHOLDER = {
-  productName: 'Ultrahack',
   homeHref: '#/',
 
   screensLabel: 'Screens',
