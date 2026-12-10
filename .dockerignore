@@ -3,7 +3,10 @@
 node_modules
 web/node_modules
 web/dist
-data
+data/**
+!data/1_dataset_for_teams/
+!data/1_dataset_for_teams/grid/
+!data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json
 *.tsbuildinfo
 .env
 .env.*

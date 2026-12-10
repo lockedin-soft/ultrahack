@@ -4,6 +4,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY web/package.json web/package.json
 RUN npm ci
+COPY data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json
 COPY web web
 RUN npm run typecheck --workspace web && npm run build --workspace web
 

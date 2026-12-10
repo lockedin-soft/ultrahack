@@ -327,8 +327,8 @@ GHCR releases, and automatic deployment through Argo CD.
 Tailwind CSS theme, local fonts and shared UI components. The `@/` import alias
 resolves to `web/src/`.
 
-The app has no product screens yet. The home page and `#/design-system` show
-the design system reference: tokens, components and a live example of each.
+The home page opens the Map tab. The `#/design-system` route shows the design
+tokens, components and live examples.
 
 ```sh
 cd web
@@ -342,3 +342,14 @@ npm run build
 The design system lives in `web/src/`: tokens and theme in `index.css`,
 components in `components/ui/`, the `cn` config and spacing helpers in `lib/`,
 and the docs page and lint in `design-system/`. See `AGENTS.md` for the rules.
+
+To enable the Belgium basemap, install the `pmtiles` CLI and run these commands
+from the repository root. Serve the resulting file with HTTP range support.
+
+```sh
+mkdir -p web/public/tiles
+pmtiles extract https://build.protomaps.com/20261208.pmtiles web/public/tiles/ultrahack.pmtiles --bbox=2.5,49.45,6.45,51.55 --maxzoom=10
+```
+
+The extract is Git-ignored. When it is absent, the map uses the water colour
+as its background while still drawing the overlays.

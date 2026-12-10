@@ -12,6 +12,7 @@ export const PLACEHOLDER = {
 
   screensLabel: 'Screens',
   screens: [
+    { id: 'map', label: 'Map' },
     { id: 'overview', label: 'Overview' },
     { id: 'activity', label: 'Activity' },
     { id: 'settings', label: 'Settings' },
