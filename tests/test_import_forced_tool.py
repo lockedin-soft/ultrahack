@@ -89,7 +89,7 @@ def test_full_azure_reserves_maximum_of_advertised_tiers_without_repricing_usage
 
 @pytest.mark.parametrize(("arguments", "status", "reason"), [
     (' {"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1,'
-     '"value_span":null,"context":null,"corrects":null,"origin":null}]} ', "accepted", None),
+     '"value":"still awaited","context":null,"corrects":null,"origin":null}]} ', "accepted", None),
     ('{"candidates": [{"line":1,"line":2}]}', "failed", "duplicate JSON object key"),
     ('{"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1,"evidence":"Tools still awaited"}]}',
      "rejected_candidates", "tool evidence requires indexed selectors"),
@@ -121,6 +121,9 @@ def test_forced_arguments_are_retained_and_checked_before_projection(client, dat
     else:
         evidence = r["interpretation"]
         assert evidence["citation"]["quote"] == "Tools still awaited"
+        assert evidence["value"] == evidence["value_citation"]["quote"] == "still awaited"
+        assert evidence["value_citation"]["start"] == len("Tools ")
+        assert evidence["value_citation"]["end"] == len("Tools still awaited")
         assert evidence["modality"] == "planned" and not evidence["projectable"]
         assert evidence.get("grouping", {}).get("status") != "anchor"
 
@@ -207,7 +210,8 @@ def test_native_pdf_wrap_keeps_preparation_and_publication_separate(client, data
     plan, = [c for c in current["clauses"] if "PREPARED (not\nactivated)" in c["text"]]
     publication, = [c for c in current["clauses"] if c["text"].startswith("call to reduce consumption published")]
     assert "published" not in plan["text"] and "not" not in publication["text"]
-    proposal = {"kind": "work", "name": "work_update", "modality": "planned", "span": plan["span"]}
+    excerpt = "PREPARED (not\nactivated)"
+    proposal = {"kind": "work", "name": "work_update", "modality": "planned", "span": plan["span"], "value": excerpt}
     _, (planned, published, invalid, mixed, false_fact) = submit(
         proposal, {"kind": "communication", "name": "source_report", "modality": "action_taken", "span": publication["span"]},
         {**proposal, "span": "p0"}, {**proposal, "line": 8}, {**proposal, "modality": "observed"},
@@ -219,6 +223,9 @@ def test_native_pdf_wrap_keeps_preparation_and_publication_separate(client, data
         assert cite["locator"] == "page:1" and row["claim_id"] is None
         assert evidence.get("grouping", {}).get("status") != "anchor" and evidence["origin"]["type"] != "independent"
     assert planned["interpretation"]["citation"]["last_line"] == planned["interpretation"]["citation"]["first_line"] + 1
+    value_cite = planned["interpretation"]["value_citation"]
+    assert value_cite["quote"] == page.body[value_cite["start"]:value_cite["end"]] == excerpt
+    assert value_cite["locator"] == "page:1"
     assert [r["rejection"] for r in (invalid, mixed, false_fact)] == [
         "unknown PDF clause selector", "unsupported document evidence fields", "explicit non-activated preparation is planned evidence",
     ]
