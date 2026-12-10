@@ -36,14 +36,25 @@ flowchart TD
    the value a query returns while preserving the original report.
    [Claim projection](backend/app/claims.py)
 
+## Pick an environment
+
+| Use | API base | Access |
+| --- | --- | --- |
+| Read the shared S1 fixture | `https://ultrahack.lockedin.software/env/s1` | Read-only token |
+| Test imports or write claims | `https://ultrahack.lockedin.software/env/sandbox` | Sandbox token and a separate PostgreSQL database |
+
+Get the token for your environment through the team’s password manager. The
+sandbox already has the `grid-v1` profile and reference data.
+
 ## Read one real S1 fact
 
-Run this from Firebat against the shared S1 import. It asks for the status
+Set `ULTRAHACK_S1_TOKEN` to the read-only token. This query asks for the status
 of circuit `243-328` at **19:46 UTC** on the exercise timeline.
 
 ```sh
-API_BASE=http://ultrahack-import.ultrahack-import.svc.cluster.local
-curl -fsSG "$API_BASE/api/facts" \
+API_BASE=https://ultrahack.lockedin.software/env/s1
+printf 'header = "Authorization: Bearer %s"\n' "$ULTRAHACK_S1_TOKEN" |
+  curl --config - -fsSG "$API_BASE/api/facts" \
   --data-urlencode 'fact_key=circuit:243-328.operating_status' \
   --data-urlencode 'scenario_id=SYN-2027-S1' \
   --data-urlencode 'projection_id=cdc6824a-649e-40da-82fa-1d512f20d54e' \
@@ -129,6 +140,10 @@ the claim and fact APIs without parsing files or calling OpenRouter.
    submission. [Prepared claim](data/ontology/scenario-claims.json) · [Source email](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml)
 
 ## Import the source files with a model
+
+**Use the shared sandbox to skip local setup.** Set `ULTRAHACK_IMPORT_TOKEN`
+to the sandbox token, configure the model variables in step 2, and use
+`--api-url https://ultrahack.lockedin.software/env/sandbox` in step 3.
 
 1. **Start the token-protected API.** Load the grid first using the local
    replay's loader command. Export `ULTRAHACK_IMPORT_TOKEN` in the server
