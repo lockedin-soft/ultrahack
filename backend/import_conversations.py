@@ -193,18 +193,25 @@ def _live_attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal,
     return ExtractionAttempt(output, error, bound, charge)
 
 
-def _assess_relevance(api: _API, identifier: str, receipt: dict) -> Decimal | None:
+def _request_relevance(api: _API, identifier: str, receipt: dict, *, allow_evaluation: bool) -> Decimal | None:
+    path = f"/api/source-evidence/{identifier}/relevance"
+    revision = receipt["input_revision"]
     try:
-        assessment = _call(api, "POST", f"/api/source-evidence/{identifier}/relevance",
-                           params={"input_revision": receipt["input_revision"]})
-        if assessment.get("status") not in ("pending", "failed", "completed"):
-            raise _APIError("relevance request returned an invalid status")
+        if allow_evaluation:
+            assessment = _call(api, "POST", path, params={"input_revision": revision})
+        else:
+            assessment = _call(api, "GET", f"{path}/{revision}")
+        if (assessment.get("input_revision") != revision
+                or assessment.get("status") not in ("pending", "failed", "completed")):
+            raise _APIError("relevance request returned an invalid assessment status")
     except _APIError:
         receipt["status"] = "request_failed"
         return None
 
     receipt.update(status=assessment["status"], policy_version=assessment.get("policy_version"),
                    error=assessment.get("error"))
+    if not allow_evaluation:
+        return _ZERO
     reported = assessment.get("charged_usd")
     try:
         charge = Decimal(reported) if isinstance(reported, str) else None
@@ -396,10 +403,14 @@ def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset
 
         if stop is None:
             for identifier, receipt in pending_relevance:
-                if _add_usd(_add_usd(spent, unconfirmed), MAX_DECISIONS_CHARGE_USD) > budget:
-                    stop = "budget_stop"
-                    break
-                charge = _assess_relevance(api, identifier, receipt)
+                can_evaluate = _add_usd(_add_usd(spent, unconfirmed), MAX_DECISIONS_CHARGE_USD) <= budget
+                charge = _request_relevance(api, identifier, receipt, allow_evaluation=can_evaluate)
+                if not can_evaluate:
+                    if receipt["status"] == "completed":
+                        receipt.update(max_charge_usd="0", charged_usd="0")
+                    else:
+                        stop = "budget_stop"
+                    continue
                 receipt.update(max_charge_usd=str(MAX_DECISIONS_CHARGE_USD),
                                charged_usd=str(charge) if charge is not None else None)
                 if charge is None:

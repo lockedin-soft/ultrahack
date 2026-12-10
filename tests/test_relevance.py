@@ -251,6 +251,11 @@ def test_pending_concurrent_retry_and_new_policy(client, relevance_env, monkeypa
     [pending] = item["assessments"]
     assert pending["status"] == "pending" and pending["result"] is None
     params = {"input_revision": pending["input_revision"]}
+    status_path = f"{path}/{pending['input_revision']}"
+    assert client.get(status_path).status_code == 401
+    assert client.get(f"{path}/{'a' * 64}", headers=AUTH).status_code == 404
+    assert api(client, "GET", status_path) == {key: pending[key] for key in
+                                              ("input_revision", "policy_version", "status", "error")}
     assert registration["relevance"][identifier] == pending["input_revision"]
     monkeypatch.delenv("ULTRAHACK_DECISIONS_API_KEY")
     assert api(client, "POST", path, params=params) == {**pending, "charged_usd": "0"}
@@ -454,3 +459,66 @@ def test_extraction_and_decisions_share_run_budget(
     for entry in file["records"][decisions:]:
         [assessment] = api(client, "GET", route(entry["record_id"]))["assessments"]
         assert assessment["status"] == "pending"
+
+
+@pytest.mark.parametrize("second_run", ["cached", "mixed", "new_policy"])
+def test_cached_relevance_reimport_with_budget_below_reservation(
+    client, relevance_env, tmp_path, monkeypatch, second_run,
+):
+    folder = tmp_path / SCENARIOS[S1] / "teams"
+    folder.mkdir(parents=True)
+    digests = {}
+    relevance_methods = []
+
+    def request(method, path, **kwargs):
+        if "/relevance" in path:
+            relevance_methods.append(method)
+        return api(client, method, path, **kwargs)
+
+    def add_item(name, index):
+        path = folder / name
+        data = json.dumps({"messages": [{"id": str(index), "body": {"content": CASES[index][0]}}]}).encode()
+        path.write_bytes(data)
+        digests[path.relative_to(tmp_path).as_posix()] = sha256(data).hexdigest()
+
+    def run(budget):
+        return import_conversations.run_import(
+            request, EmptyExtractor(), tmp_path, DATASET_ID, [S1], "grid-v1",
+            manifest=CorpusManifest("cached-budget", "cached-budget", digests), budget=Decimal(budget),
+        )
+
+    add_item("01-cached.json", 5)
+    first = run("1")
+    assert first["status"] == "complete"
+    [file] = first["files"]
+    [record] = file["records"]
+    identifier = record["record_id"]
+    assert record["relevance"]["status"] == "completed"
+
+    if second_run == "mixed":
+        add_item("00-pending.json", 0)
+    if second_run == "new_policy":
+        monkeypatch.setattr(relevance_store, "POLICY_VERSION", "next-policy")
+    relevance_methods.clear()
+    retry = run("0.01")
+    assert relevance_methods == ["GET"] * len(digests)
+    assert len(relevance_env.calls) == 1
+    assert Decimal(retry["spent_usd"]) == Decimal(retry["unconfirmed_usd"]) == 0
+    assert retry["status"] == ("complete" if second_run == "cached" else "incomplete")
+    assert retry["error"] == (None if second_run == "cached" else "budget_stop")
+
+    for file in retry["files"]:
+        [record] = file["records"]
+        receipt = record["relevance"]
+        stored = api(client, "GET", route(record["record_id"]))["assessments"]
+        policy = "next-policy" if second_run == "new_policy" else relevance.POLICY_VERSION
+        [current] = [row for row in stored if
+                     (row["input_revision"], row["policy_version"]) == (receipt["input_revision"], policy)]
+        assert receipt["status"] == current["status"]
+        assert receipt["policy_version"] == current["policy_version"]
+        if record["record_id"] == identifier:
+            assert record["status"] == "reused"
+        if current["status"] == "completed":
+            assert Decimal(receipt["charged_usd"]) == 0
+        else:
+            assert current["status"] == "pending"

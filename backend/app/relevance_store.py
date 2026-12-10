@@ -112,6 +112,15 @@ def read(engine: Engine, identifier: str) -> dict:
     return {"item": item, "assessments": [_view(row) for row in assessments]}
 
 
+def read_status(engine: Engine, identifier: str, input_revision: str) -> dict:
+    params = {"record_id": identifier, "input_revision": input_revision, "policy_version": POLICY_VERSION}
+    with engine.connect() as conn:
+        row = conn.execute(text(_ATTEMPT), params).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "relevance input revision not registered for this policy")
+    return {key: row[key] for key in ("input_revision", "policy_version", "status", "error")}
+
+
 def assess(engine: Engine, identifier: str, input_revision: str) -> dict:
     params = {"record_id": identifier, "input_revision": input_revision, "policy_version": POLICY_VERSION}
     with engine.begin() as conn:

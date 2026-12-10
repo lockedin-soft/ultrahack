@@ -137,6 +137,13 @@ def source_relevance_get(record_id: RecordID, response: Response) -> dict:
     return relevance_store.read(database(), record_id)
 
 
+@app.get("/api/source-evidence/{record_id}/relevance/{input_revision}",
+         dependencies=[Depends(_authorize_source_evidence)])
+def source_relevance_status(record_id: RecordID, input_revision: RecordID, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    return relevance_store.read_status(database(), record_id, input_revision)
+
+
 @app.post("/api/source-evidence/{record_id}/relevance", dependencies=[Depends(_authorize_source_evidence)])
 def source_relevance_assess(record_id: RecordID, input_revision: RecordID) -> dict:
     return relevance_store.assess(database(), record_id, input_revision)
