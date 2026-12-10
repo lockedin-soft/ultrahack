@@ -794,6 +794,7 @@ def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, d
          "source_time": r.source_time.isoformat(), "source_time_text": r.source_time_text}
         for r in (plan, completed)
     ])
+    registered_at = _query("SELECT MAX(imported_at) AS time FROM import_records WHERE id = ANY(:ids)", ids=ids)[0]["time"]
 
     def fact(valid):
         return client.get("/api/facts/station:brussels.operating_status", params={
@@ -826,6 +827,42 @@ def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, d
     assert report["interpretation"]["time_basis"] == "inferred_date"
     assert fact("2027-02-11T08:40:59Z") is None
     assert fact("2027-02-11T08:41:00Z")["value"] == "in_service"
+
+
+    scope = {"scenario_id": S2, "projection_id": projection, "valid_at": "2027-02-11T08:41:00Z",
+             "known_at": datetime.now(UTC).isoformat()}
+
+    def browse(**overrides):
+        return client.get("/api/source-evidence", headers=AUTH,
+                          params={**scope, **overrides}).raise_for_status().json()
+
+    def listed(**overrides):
+        return client.get("/api/facts", params={**scope, **overrides}).raise_for_status().json()["facts"]
+
+    assert client.get("/api/source-evidence", params=scope).status_code == 401
+    before_report = "2027-02-11T08:40:59Z"
+    plan_record, = browse(valid_at=before_report)["records"]
+    assert (plan_record["id"], plan_record["locator"], plan_record["body"]) == (ids[0], plan.locator, plan.body)
+    assert plan_record["path"].endswith("/teams/General.json")
+    saved, = plan_record["interpretations"]
+    assert saved["claim_id"] is None
+    assert saved["interpretation"]["projectable"] is False
+    assert saved["interpretation"]["citation"]["locator"] == plan.locator
+    assert listed(valid_at=before_report) == []
+    assert listed() == [{"fact_key": "station:brussels.operating_status", **fact(scope["valid_at"])}]
+    assert browse(known_at="2026-01-01T00:00:00Z")["records"] == []
+    registered = browse(known_at=registered_at.isoformat())["records"]
+    assert {r["id"]: r["interpretations"] for r in registered} == dict.fromkeys(ids, [])
+    assert browse(scenario_id=S1)["records"] == []
+    other_projection = client.get("/api/facts/station:brussels.operating_status", params={"scenario_id": S1})
+    other_projection = other_projection.raise_for_status().json()["projection_id"]
+    assert other_projection != projection
+    assert browse(projection_id=other_projection)["records"] == []
+
+    page = browse(limit=1)
+    remainder = browse(limit=1, after=page["next_after"])
+    assert [r["id"] for r in page["records"] + remainder["records"]] == sorted(ids)
+    assert remainder["next_after"] is None
 
 
 def test_indexed_correction_is_evidence_and_independent_report_projects(client, dataset):

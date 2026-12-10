@@ -3,19 +3,31 @@
 from collections import defaultdict
 from datetime import datetime
 from fractions import Fraction
-from itertools import combinations
+from itertools import combinations, groupby
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import Connection, text
 
 
+_FACT_VERSIONS_SCOPE = """
+    FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
+    WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id
+      AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at AND NOT f.withdrawn
+"""
 _FACT_EVIDENCE = text("""
     SELECT c.*, f.id AS fact_version_id, f.label AS fact_label, f.valid_from
-    FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
-    WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
-      AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at AND NOT f.withdrawn
+""" + _FACT_VERSIONS_SCOPE + """
+    AND f.fact_key = :fact_key
     ORDER BY c.observed_at, c.recorded_at, c.id
+""")
+_REPORTED_EVIDENCE = text("""
+    SELECT c.id, c.corrects_claim_id, c.retracted_at, c.value_json, c.resolved_subject_id,
+           c.property_name, c.observed_at, c.recorded_at,
+           f.fact_key AS projected_key, f.id AS fact_version_id, f.label AS fact_label, f.valid_from
+""" + _FACT_VERSIONS_SCOPE + """
+    AND f.label = 'reported'
+    ORDER BY f.fact_key
 """)
 
 _CONFLICT_ROWS = text("""
@@ -81,6 +93,12 @@ class Evidence:
 
 def fact_evidence(conn: Connection, params: dict) -> Evidence:
     return Evidence(conn.execute(_FACT_EVIDENCE, params).mappings().all())
+
+
+def reported_evidence_by_key(conn: Connection, params: dict):
+    rows = conn.execute(_REPORTED_EVIDENCE, params).mappings()
+    for key, reports in groupby(rows, key=lambda row: row["projected_key"]):
+        yield key, Evidence(list(reports))
 
 
 def conflict_rows(conn: Connection, params: dict):

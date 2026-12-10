@@ -22,12 +22,16 @@ from .claims import (
     parse_query_time,
     parse_time,
     read_fact,
+    read_facts,
     rebuild,
     resolve_conflict,
     retract_claim,
     submit_claim,
 )
-from .import_evidence import SourceEvidence, SourceExtraction, prepare_extraction, register_evidence, submit_extraction
+from .import_evidence import (
+    RecordID, SourceEvidence, SourceExtraction, browse_source_evidence, prepare_extraction, register_evidence,
+    submit_extraction,
+)
 from .import_interpretation import CONTEXT_LIMIT
 from .tasks import evaluate_projection_tasks, read_tasks
 
@@ -49,7 +53,7 @@ def database() -> Engine:
     return _engine
 
 
-def _authorize_source_write(authorization: Annotated[str | None, Header()] = None) -> None:
+def _authorize_source_evidence(authorization: Annotated[str | None, Header()] = None) -> None:
     token = os.environ.get("ULTRAHACK_IMPORT_TOKEN")
     if not token:
         raise HTTPException(503, "source evidence API is disabled")
@@ -57,12 +61,12 @@ def _authorize_source_write(authorization: Annotated[str | None, Header()] = Non
         raise HTTPException(401, "source evidence bearer token required", headers={"WWW-Authenticate": "Bearer"})
 
 
-@app.post("/api/source-evidence", dependencies=[Depends(_authorize_source_write)])
+@app.post("/api/source-evidence", dependencies=[Depends(_authorize_source_evidence)])
 def source_evidence_create(body: SourceEvidence) -> dict:
     return register_evidence(database(), body)
 
 
-@app.get("/api/source-evidence/{record_id}/extraction", dependencies=[Depends(_authorize_source_write)])
+@app.get("/api/source-evidence/{record_id}/extraction", dependencies=[Depends(_authorize_source_evidence)])
 def source_extraction_prepare(
     record_id: str, run_id: UUID, context_ids: Annotated[list[str] | None, Query(max_length=CONTEXT_LIMIT)] = None,
 ) -> dict:
@@ -136,7 +140,7 @@ def claim_create(
     authorization: Annotated[str | None, Header()] = None,
 ) -> dict[str, Any]:
     if isinstance(body, dict) and "source_extraction" in body:
-        _authorize_source_write(authorization)
+        _authorize_source_evidence(authorization)
         if body.keys() != {"source_extraction"}:
             raise HTTPException(422, "submit source extraction on its own")
         try:
@@ -174,15 +178,32 @@ def _read_times(valid_at: str | None, known_at: str | None) -> tuple[datetime, d
     return valid, known
 
 
+@app.get("/api/source-evidence", dependencies=[Depends(_authorize_source_evidence)])
+def source_evidence_query(
+    scenario_id: str,
+    projection_id: str,
+    valid_at: str | None = None,
+    known_at: str | None = None,
+    after: Annotated[RecordID | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> dict[str, Any]:
+    valid, known = _read_times(valid_at, known_at)
+    return browse_source_evidence(database(), scenario_id, projection_id, valid, known, after, limit)
+
+
 @app.get("/api/facts")
 def fact_query(
-    fact_key: str,
     scenario_id: str,
+    fact_key: str | None = None,
     valid_at: str | None = None,
     known_at: str | None = None,
     projection_id: str | None = None,
 ) -> dict[str, Any]:
     valid, known = _read_times(valid_at, known_at)
+    if fact_key is None:
+        if not projection_id:
+            raise HTTPException(422, "projection_id is required to list facts")
+        return read_facts(database(), scenario_id, valid, known, projection_id)
     return read_fact(database(), fact_key, scenario_id, valid, known, projection_id)
 
 

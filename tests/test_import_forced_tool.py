@@ -222,6 +222,17 @@ def test_native_pdf_wrap_keeps_preparation_and_publication_separate(client, data
     assert [r["rejection"] for r in (invalid, mixed, false_fact)] == [
         "unknown PDF clause selector", "unsupported document evidence fields", "explicit non-activated preparation is planned evidence",
     ]
+    projection = _query("SELECT projection_id FROM import_runs")[0]["projection_id"]
+    scope = {"scenario_id": S1, "projection_id": projection, "valid_at": "2027-01-20T00:00:00Z"}
+    evidence = client.get("/api/source-evidence", headers=AUTH, params=scope).raise_for_status().json()
+    stored, = evidence["records"]
+    assert (stored["channel"], stored["locator"], stored["body"]) == ("eecomm", "page:1", page.body)
+    assert stored["path"].endswith(pdf_name)
+    saved_plan, = [item for item in stored["interpretations"] if item["interpretation"]["modality"] == "planned"]
+    assert saved_plan["claim_id"] is None
+    assert saved_plan["interpretation"]["citation"]["quote"] == plan["text"]
+    facts = client.get("/api/facts", params=scope).raise_for_status().json()
+    assert facts["facts"] == []
 
     _, submit_without_plan = _native_record(client, S1, "eecomm", "separate-replay.pdf", page)
     receipt, (rejected, supplemented) = submit_without_plan({**proposal, "modality": "asserted"})
