@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { GitFork, History, LayoutGrid, ListChecks, Map as MapIcon, Network, Users, Workflow } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
@@ -9,17 +8,17 @@ import { ConflictList } from './ConflictList';
 import { IncidentHeader } from './IncidentHeader';
 import { IncidentMap } from './IncidentMap';
 import type { IncidentMapData } from './incident-map';
-import { conflictsAt, isOpen, known, openActions, seconds, type Crisis, type Incident } from './model';
+import { conflictsAt, isOpen, known, openActions, type Crisis, type Incident } from './model';
 import { PeopleList } from './PeopleList';
 import { PreviewTile } from './PreviewTile';
 import { SiteDiagram } from './SiteDiagram';
-import { TimelineLog } from './TimelineLog';
+import { IncidentTopics } from './IncidentTopics';
 
 /* On wide screens: map 2 : actions 3 : people 2 (≈ 28% · 43% · 28%) in the first row; the site over the first two columns and the conflicts in the third. */
 const GRID = 'grid gap-3 compact:grid-cols-2 full:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)]';
 const ROW_ONE = 'full:h-[--spacing(124)]';
 
-export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOpenMap, onSeek }: {
+export function IncidentScreen({ crisis, incident, map, now, clock, token, onBack, onOpenMap, onPause }: {
   crisis: Crisis;
   incident: Incident;
   map: IncidentMapData;
@@ -28,7 +27,8 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
   clock: ReactNode;
   onBack: () => void;
   onOpenMap: () => void;
-  onSeek: (time: number) => void;
+  token?: string;
+  onPause: () => void;
 }) {
   const [mapSelection, setMapSelection] = useState<string>();
   const [siteSelection, setSiteSelection] = useState<string>();
@@ -37,7 +37,6 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
   const people = incident.people.filter(({ firstAt }) => known(firstAt, now));
   const teams = new Set(people.map(({ team }) => team)).size;
   const conflicts = conflictsAt(incident.conflicts, now);
-  const facts = incident.log.filter(({ at }) => known(at, now)).length;
   const ownMap = incident.mapAssets.length > 0;
   const mapMeta = ownMap
     ? `${map.lines.length} circuits · ${map.stations.filter(({ state }) => state !== 'endpoint').length} stations`
@@ -52,7 +51,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
           <TabsList aria-label="Incident views" variant="line">
             <TabsTrigger value="overview" className="px-3 data-active:text-primary"><LayoutGrid aria-hidden="true" />Overview</TabsTrigger>
             <TabsTrigger value="timeline" className="px-3 data-active:text-primary">
-              <History aria-hidden="true" />Timeline and log<Badge variant="count" size="sm">{facts}</Badge>
+              <History aria-hidden="true" />Timeline
             </TabsTrigger>
           </TabsList>
           <div className="min-w-0 flex-1 basis-96">{clock}</div>
@@ -95,7 +94,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
         </TabsContent>
 
         <TabsContent value="timeline" className="px-4 py-4 narrow:px-6">
-          <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)} now={now} onSeek={onSeek} />
+          <IncidentTopics tab={incident.tab} date={crisis.date} now={now} token={token} onOpen={onPause} />
         </TabsContent>
       </Tabs>
     </article>

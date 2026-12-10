@@ -581,10 +581,13 @@ access through the browser UI. The demo assets are served as static files, and
 the backend APIs use their own access rules.
 
 Winter storm Aurel uses the same pinned projection from `/env/s1/api/facts`
-for the Map, Reported facts, and the Dashboard and incident maps. Activity and
-the incident logs use evidence from the projected fact keys. Vite proxies the
-path to the shared read-only exercise API. Grid geometry is bundled with the
-app. For a seeded local deployment, set `VITE_S1_FACTS_PATH=/api/facts` and
+for the Map, Reported facts, and the Dashboard and incident maps. Activity
+uses evidence from the projected fact keys. Incident Timeline reads topics and
+exact passages from the same API prefix using the signed-in workspace token.
+The crisis clock sets the observation cutoff in Brussels time. The Timeline
+starts at a pinned knowledge cutoff, which can be adjusted separately in UTC.
+Vite proxies the default prefix to the shared exercise API. Grid geometry is
+bundled with the app. For a seeded local deployment, set `VITE_S1_FACTS_PATH=/api/facts` and
 `VITE_S1_PROJECTION_ID` to the projection ID printed by the grid loader. Pass
 the same values as build arguments for the combined Docker image.
 

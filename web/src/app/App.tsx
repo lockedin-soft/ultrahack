@@ -247,7 +247,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           {crisisMaps && incident && (
             <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incident.mapAssets.length ? crisisMaps[incident.id] : crisisMaps.all}
               now={now} clock={crisisClock} onBack={closeIncident} onOpenMap={openOnMap}
-              onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} />
+              token={account?.accessToken} onPause={stopCrisisClock} />
           )}
         </main>
         <ConflictRoom conflictId={conflictId} onClose={() => setConflictId(undefined)} onOpenIncident={openIncident} />
