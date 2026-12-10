@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from backend.app.import_interpretation import References
 from backend.app.incident_actions import actions_at
 from backend.app.incident_flow import replay
+from backend.app.incident_phases import display_fields
+from backend.app.incident_read import reports_from_interpretations
 from backend.app.incident_sources import IncidentSources
 from backend.import_dataset import DEFAULT_ROOT, SCENARIOS, parse_dataset_source
 
@@ -58,6 +60,29 @@ def test_one_confirmed_report_resolves_multiple_circuits_and_checks_each_area():
     assert source.authorize(report)
     assert not source.authorize(replace(report, subjects=("circuit:a", "station:north")))
     assert not source.authorize(replace(report, actor="contact:unverified"))
+
+
+def test_one_source_with_different_circuit_statuses_does_not_restore_the_outage():
+    source = sources()
+    opened = report_row("220.142 tripped.", "220.142")
+    opened["record_id"] = "opening"
+    body = "220.142 tripped. 220.143 remains in service."
+    rows = [opened]
+    for asset, status in (("circuit:a", "out_of_service"), ("circuit:b", "in_service")):
+        row = report_row(body, "220.142 and 220.143", subject_id=asset)
+        row["active_claim"] = True
+        row["interpretation"].update(
+            kind="property", name="operating_status", value=status, resolved_subject_type="circuit",
+            source_available_at="2027-01-19T14:13:00Z", event_at="2027-01-19T14:13:00Z",
+        )
+        rows.append(row)
+
+    for statuses in (rows, [opened, rows[2], rows[1]]):
+        reports = reports_from_interpretations(statuses, source)
+        incidents, _ = replay(S1, reports, source.authorize)
+        incident, = incidents
+        assert incident.subjects == {"circuit:a"}
+        assert [p["state"] for p in display_fields(incident, source.references.attributes)["phase_markers"]] == ["out"]
 
 
 def test_confirmed_capability_loss_opens_case_and_hypothetical_loss_goes_to_review():

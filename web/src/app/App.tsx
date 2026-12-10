@@ -50,10 +50,12 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const [screen, setScreenState] = useState(copy.screens[0].id);
   const [incidentId, setIncidentId] = useState(() => incidentRoute().id);
   const [now, setNow] = useState(() => incidentRoute().at ?? seconds(winterStorm.initial));
+  const floating = screen === 'map';
+  const dashboard = screen === 'dashboard';
   const [crisisPlaying, setCrisisPlaying] = useState(true);
   const [crisisSpeed, setCrisisSpeed] = useState<ClockSpeed>(1);
   const stopCrisisClock = useCallback(() => setCrisisPlaying(false), []);
-  useCrisisClock({ now, end: crisisEnd, playing: crisisPlaying, speed: crisisSpeed, onChange: setNow, onStop: stopCrisisClock });
+  useCrisisClock({ now, end: crisisEnd, playing: dashboard && crisisPlaying, speed: crisisSpeed, onChange: setNow, onStop: stopCrisisClock });
   useEffect(() => {
     const onHash = () => {
       const { id, at } = incidentRoute();
@@ -69,7 +71,6 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     window.scrollTo(0, 0);
   };
   const closeIncident = () => { if (incidentId) window.location.hash = '#/'; };
-  const setScreen = (id: string) => { closeIncident(); setScreenState(id); };
 
   const [history, setHistory] = useState<FactDetail[] | null>();
   useEffect(() => {
@@ -84,15 +85,18 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const historyStatus = history === undefined ? 'loading' : history === null ? 'unavailable' : 'ready';
   const activityFacts = useMemo(() => activityFactsFromHistory(winterStorm.date, history ?? [], subjects), [history]);
 
-  const floating = screen === 'map';
-  const dashboard = screen === 'dashboard';
   const [selectedId, setSelectedId] = useState<string>();
-  const [minute, setMinute] = useState(minutes(winterStorm.initial));
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(30);
+  const setScreen = (id: string) => {
+    closeIncident();
+    setPlaying(false);
+    setCrisisPlaying(false);
+    setScreenState(id);
+  };
+  const minute = now / 60;
   const clockMinute = Math.floor(now / 60);
-  const mapMinute = Math.floor(minute);
-  const facts = useWinterStormFacts(dashboard || floating ? winterStorm.date : undefined, floating ? mapMinute : clockMinute,
+  const facts = useWinterStormFacts(dashboard || floating ? winterStorm.date : undefined, clockMinute,
     floating ? playing : crisisPlaying, dashboard);
 
   const accessToken = account?.accessToken;
@@ -128,10 +132,10 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     if (!playing || !floating) return;
     let frame: number;
     let previous = performance.now();
-    function advance(now: number) {
-      const elapsed = Math.max(0, now - previous);
-      previous = now;
-      setMinute((time) => Math.min(mapEnd, time + elapsed * speed / 1000));
+    function advance(frameTime: number) {
+      const elapsed = Math.max(0, frameTime - previous);
+      previous = frameTime;
+      setNow((time) => Math.min(crisisEnd, time + elapsed * speed * 60 / 1000));
       frame = requestAnimationFrame(advance);
     }
     frame = requestAnimationFrame(advance);
@@ -139,19 +143,19 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   }, [playing, floating, speed]);
 
   useEffect(() => {
-    if (minute >= mapEnd) setPlaying(false);
-  }, [minute]);
+    if (now >= crisisEnd) setPlaying(false);
+  }, [now]);
 
   function seek(time: number) {
     setPlaying(false);
-    setMinute(time);
+    setNow(time * 60);
   }
 
   function togglePlayback() {
     if (playing) {
       setPlaying(false);
     } else {
-      if (minute >= mapEnd) setMinute(mapStart);
+      if (now >= crisisEnd) setNow(crisisStart);
       setPlaying(true);
     }
   }
@@ -159,12 +163,8 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const assistant = useChatDock();
   const assistantTrigger = useRef<HTMLButtonElement>(null);
   const current = copy.screens.find(({ id }) => id === screen) ?? copy.screens[0];
-  const openOnMap = () => {
-    seek(clockMinute);
-    setCrisisPlaying(false);
-    setScreen('map');
-  };
-  const nav = { screens: copy.screens, current: screen, onSelect: (id: string) => { setPlaying(false); setScreen(id); }, label: copy.screensLabel };
+  const openOnMap = () => setScreen('map');
+  const nav = { screens: copy.screens, current: screen, onSelect: setScreen, label: copy.screensLabel };
 
   return (
     <ReviewContext.Provider value={reviews}>
@@ -180,7 +180,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           search={<SearchButton {...copy.search} disabled />}
           actions={(
             <>
-              <NotificationsButton label="Notifications" count={0} onClick={() => { setPlaying(false); setScreen('activity'); }} />
+              <NotificationsButton label="Notifications" count={0} onClick={() => setScreen('activity')} />
               <AssistantButton ref={assistantTrigger} label="Assistant" controls="assistant-panel" expanded={assistant.open}
                 onToggle={assistant.toggle} />
               {account && (
@@ -206,7 +206,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
               </div>
             </>
           )}
-          {screen === 'activity' && <ActivityReplay facts={activityFacts} reportStatus={historyStatus} />}
+          {screen === 'activity' && <ActivityReplay time={now} setTime={setNow} facts={activityFacts} reportStatus={historyStatus} />}
           {dashboard && !incident && (
             <Dashboard crisis={crisis} crisisMap={crisisMap} now={now} clock={crisisClock}
               reportMinute={facts.snapshot?.minute ?? incidentReplay.snapshot?.minute} reportStatus={historyStatus} incidentStatus={incidentStatus}

@@ -10,7 +10,6 @@ import type { ActivityFact } from './winter-storm/backend-replay';
 
 const start = seconds(winterStorm.start);
 const end = seconds(winterStorm.end);
-const defaultTime = seconds(winterStorm.initial);
 const speeds = [15, 30, 120];
 const labels = {
   ...workspaceCopy.replay,
@@ -24,8 +23,9 @@ const labels = {
   jump: (time: string, text: string) => `Jump to ${time} ${text}`,
 };
 
-export function ActivityReplay({ facts, reportStatus }: { facts: ActivityFact[]; reportStatus: 'loading' | 'unavailable' | 'ready' }) {
-  const [time, setTime] = useState(defaultTime);
+export function ActivityReplay({ time, setTime, facts, reportStatus }: {
+  time: number; setTime: (next: number) => void; facts: ActivityFact[]; reportStatus: 'loading' | 'unavailable' | 'ready';
+}) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(30);
   const stop = useCallback(() => setPlaying(false), []);

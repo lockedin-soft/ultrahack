@@ -80,8 +80,10 @@ def display_fields(incident: Incident, references: dict) -> dict:
             description = _impact_text(report, changed, references)
             if report.id == incident.trigger.id:
                 description = f"Incident opened. {description}"
+        remaining_states = states.values()
+        incident_state = "out" if "out" in remaining_states else "at_risk" if "at_risk" in remaining_states else "restored"
         markers.append({"at": iso(report.occurred_at or report.available_at), "available_at": iso(report.available_at),
-                        "state": state, "text": description, "report_id": report.id, "source": asdict(report.evidence)})
+                        "state": incident_state, "text": description, "report_id": report.id, "source": asdict(report.evidence)})
     closure = incident.closure
     return {"title": _title(incident, references), "phase_markers": markers,
             "closed_at": iso(closure.occurred_at or closure.available_at) if closure else None}
