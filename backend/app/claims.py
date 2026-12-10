@@ -6,12 +6,13 @@ import json
 import math
 import re
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
 import yaml
 from fastapi import HTTPException
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 
 from .conflicts import Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, source_authority
 from .tasks import materialize_tasks, validate_task_rules
@@ -351,7 +352,10 @@ def _claim_response(row: Any, known_at: datetime | None = None) -> dict[str, Any
     }
 
 
-def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
+def submit_claim(
+    engine: Engine, body: dict[str, Any], *, connection: Connection | None = None,
+    source_available_at: datetime | None = None, config: dict | None = None,
+) -> dict[str, Any]:
     scenario_id = body.get("scenario_id")
     config_version = body.get("config_version")
     property_name = body.get("property", body.get("property_name"))
@@ -361,7 +365,7 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(422, "config_version is required")
     if not isinstance(property_name, str) or not property_name:
         raise HTTPException(422, "property is required")
-    config = _config(engine, config_version)
+    config = config if config is not None else _config(engine, config_version)
     _validate_claim_value(config, property_name, body.get("value"))
     subject_ref = _subject_reference(body)
     observed_at = parse_time(body.get("observed_at"), "observed_at")
@@ -379,7 +383,7 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
         source_id = "unknown"
     if not isinstance(source_id, str) or not source_id:
         raise HTTPException(422, "source_id must be a non-empty string")
-    with engine.begin() as conn:
+    with nullcontext(connection) if connection is not None else engine.begin() as conn:
         projection = conn.execute(
             text("SELECT config_version FROM projections WHERE id = :id"), {"id": projection_id}
         ).first()
@@ -417,11 +421,11 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                 INSERT INTO claims
                   (id, scenario_id, config_version, projection_id, subject_ref, resolved_subject_id,
                    resolution_status, candidate_ids_json, property_name, value_json, observed_at, recorded_at,
-                   source_id, provenance_json, retracted_at, retraction_reason, corrects_claim_id)
+                   source_id, provenance_json, retracted_at, retraction_reason, corrects_claim_id, source_available_at)
                 VALUES
                   (:id, :scenario_id, :config_version, :projection_id, :subject_ref, :resolved_subject_id,
                    :resolution_status, :candidate_ids_json, :property_name, :value_json, :observed_at, :recorded_at,
-                   :source_id, :provenance_json, NULL, NULL, :corrected_id)
+                   :source_id, :provenance_json, NULL, NULL, :corrected_id, :source_available_at)
             """),
             {
                 "id": claim_id,
@@ -437,6 +441,7 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                 "observed_at": observed_at,
                 "recorded_at": recorded_at,
                 "source_id": source_id,
+                "source_available_at": source_available_at,
                 "corrected_id": corrected_id,
                 "provenance_json": dumps(body.get("provenance", {"source_id": source_id})),
             },
@@ -457,7 +462,7 @@ def submit_claim(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                     "subject_id": resolved_id,
                     "property_name": property_name,
                     "value_json": dumps(body.get("value")),
-                    "valid_from": observed_at,
+                    "valid_from": max(observed_at, source_available_at) if source_available_at else observed_at,
                     "recorded_at": recorded_at,
                     "claim_id": claim_id,
                     "label": "reported",
@@ -713,7 +718,8 @@ def rebuild(engine: Engine, body: dict[str, Any]) -> dict[str, Any]:
                     "projection_id": projection_id, "scenario_id": claim["scenario_id"],
                     "fact_key": fact_key,
                     "subject_id": claim["resolved_subject_id"], "property_name": claim["property_name"],
-                    "value_json": claim["value_json"], "valid_from": claim["observed_at"],
+                    "value_json": claim["value_json"],
+                    "valid_from": max(claim["observed_at"], claim["source_available_at"] or claim["observed_at"]),
                     "recorded_at": claim["recorded_at"], "claim_id": claim["id"], "label": "reported",
                 },
             )

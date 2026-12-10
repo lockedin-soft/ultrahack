@@ -24,9 +24,10 @@ from .claims import (
     retract_claim,
     submit_claim,
 )
+from .imports import imports_router
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0004_conflicts_and_corrections"
+EXPECTED_MIGRATION_REVISION = "0005_conversational_import"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
@@ -42,6 +43,9 @@ def database() -> Engine:
     if _engine is None:
         _engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     return _engine
+
+
+app.include_router(imports_router(database))
 
 
 def _database_is_ready() -> bool:

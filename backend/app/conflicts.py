@@ -11,7 +11,7 @@ from sqlalchemy import Connection, text
 
 
 _FACT_EVIDENCE = text("""
-    SELECT c.*, f.id AS fact_version_id, f.label AS fact_label
+    SELECT c.*, f.id AS fact_version_id, f.label AS fact_label, f.valid_from
     FROM fact_versions AS f JOIN claims AS c ON c.id = f.claim_id
     WHERE f.projection_id = :projection_id AND f.scenario_id = :scenario_id AND f.fact_key = :fact_key
       AND f.valid_from <= :valid_at AND f.recorded_at <= :known_at AND NOT f.withdrawn
@@ -63,7 +63,7 @@ class Evidence:
         pending = list(self.corrections[row["id"]])
         while pending:
             correction = pending.pop()
-            if correction["observed_at"] > valid_at or correction["recorded_at"] > known_at:
+            if correction["valid_from"] > valid_at or correction["recorded_at"] > known_at:
                 continue
             if correction["retracted_at"] is None or correction["retracted_at"] > known_at:
                 return False
@@ -120,7 +120,7 @@ def conflict_candidates(evidence: Evidence, config: dict, projection_id: str, ne
             )
             policies[prop] = min(window, freshness) * 60_000_000, tolerance
         max_gap_us, tolerance = policies[prop]
-        field_time = max(first["observed_at"], second["observed_at"])
+        field_time = max(first["valid_from"], second["valid_from"])
         gap = abs(second["observed_at"] - first["observed_at"])
         if gap.days * 86_400_000_000 + gap.seconds * 1_000_000 + gap.microseconds > max_gap_us:
             continue
