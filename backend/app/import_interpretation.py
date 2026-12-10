@@ -20,7 +20,7 @@ from .import_grouping import OCCURRENCE_STATES, evidence_only_source
 from .import_pdf_spans import pdf_spans
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
 
-VERSION = "conversational-v12"
+VERSION = "conversational-v13"
 DOCUMENT_VERSION = "document-v6"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
@@ -62,13 +62,23 @@ _REFERENTIAL_STATE = re.compile(
 _ENUM_SOURCE_ALIASES = {
     "operating_status": {
         "in_service": ("restored", "reclosed", "re-energized", "re-energised", "en service",
-                       "in dienst", "onder spanning"),
-        "out_of_service": ("hors service", "buiten dienst", "spanningsloos", "de-energized", "de-energised"),
+                       "in dienst", "onder spanning", "sous tension"),
+        "out_of_service": ("hors service", "buiten dienst", "spanningsloos", "de-energized", "de-energised",
+                           "hors tension"),
         "restricted": ("beperkt", "limité", "limitée"),
     },
     "incident_event": {"icing": ("sectionneur gelé", "sectionneurs gelés")},
 }
 _NUMBERED_CIRCUIT = r"[0-9]{3}\.[0-9]{3}"
+_FRENCH_VOLTAGE_TERMS = {"sous tension", "hors tension"}
+_FRENCH_VOLTAGE_PREDICATE = re.compile(
+    r"(?:\s+[0-9]{2,3}(?:\s*kv)?)?(?:\s+(?:est|sont))?"
+    r"(?:\s+(?:actuellement|désormais|de nouveau|toujours))?\s*\Z",
+)
+_FRENCH_VOLTAGE_CLOCK = re.compile(r"\s+(?:à|depuis)\s+(?P<clock>\S+)\s*\Z", re.I)
+_FRENCH_VOLTAGE_ROUTE = re.compile(
+    rf"\s+via\s+(?P<route>.+?)(?:\s+\({_NUMBERED_CIRCUIT}\))?\s*\Z", re.I,
+)
 _CIRCUIT_TRIP_LIST = re.compile(
     rf"!?(?P<circuits>{_NUMBERED_CIRCUIT}(?:\s+et\s+{_NUMBERED_CIRCUIT})*)\s+déclenchés?", re.I,
 )
@@ -400,10 +410,36 @@ def _numbered_circuit_outages(clause: str, references: References) -> set[str]:
     return circuits
 
 
-def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str, value: Any,
+def _french_voltage_supported(record, clause, status, references, subject_id):
+    # Only a direct state predicate after the named asset. Infinitives, readiness,
+    # and instructions to change voltage are not state observations.
+    prefix = clause[:status.start()].lstrip("! \t").casefold()
+    asset = references.mentions.match(prefix) if references.mentions else None
+    if (asset is None or set(references.aliases[asset[0]]) != {subject_id}
+            or not _FRENCH_VOLTAGE_PREDICATE.fullmatch(prefix, asset.end())):
+        return False
+
+    suffix = clause[status.end():]
+    if clock := _FRENCH_VOLTAGE_CLOCK.search(suffix):
+        # A future or invalid clock in the assertion still governs it when the
+        # proposal omits its optional time_text field.
+        reported, _ = _event_time(record, clock["clock"])
+        source_time = available(record)
+        if reported is None or source_time is None or reported > source_time:
+            return False
+        suffix = suffix[:clock.start()]
+    if not suffix.strip():
+        return True
+    route = _FRENCH_VOLTAGE_ROUTE.fullmatch(suffix)
+    return bool(status[0].casefold() == "sous tension" and route
+                and {"station", "circuit"}.intersection(references.aliases.get(route["route"].casefold(), {}).values()))
+
+
+def _enum_supported(record, citation: dict, subject_id: str | None, name: str, value: Any,
                     config: dict, references: References, antecedents: list, history: list) -> bool:
     if subject_id is None:
         return False
+    body = record.body
 
     def phrases(option):
         literal = str(option)
@@ -443,11 +479,13 @@ def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str
         # Use the whole clause so a cropped quote cannot hide a competing asset.
         local_subjects = subjects([clause])
         named = local_subjects == {subject_id}
-        if not named and (local_subjects or not can_use_antecedent):
-            continue
         for option, pattern in patterns:
             for match in pattern.finditer(clause):
-                if not named and not _REFERENTIAL_STATE.fullmatch(clause, 0, match.start()):
+                if name == "operating_status" and match[0].casefold() in _FRENCH_VOLTAGE_TERMS:
+                    if not _french_voltage_supported(record, clause, match, references, subject_id):
+                        continue
+                elif not named and (local_subjects or not can_use_antecedent
+                                    or not _REFERENTIAL_STATE.fullmatch(clause, 0, match.start())):
                     continue
                 if option != value:
                     return False
@@ -604,7 +642,7 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     if enum_property:
         antecedents = [(available(previous[c["record_id"]]), _citation_line(previous[c["record_id"]].body, c))
                        for c in citations]
-        enum_supported = _enum_supported(record.body, cite, resolved, name, value, config, references,
+        enum_supported = _enum_supported(record, cite, resolved, name, value, config, references,
                                         antecedents, history)
     state_supported = enum_supported if enum_property else can_assert_fact and not _NEGATION.search(line)
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
