@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceAccount } from '@/auth/AuthGate';
-import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
+import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu, WallViewButton } from '@/navigation';
 import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Dashboard } from '@/dashboard/Dashboard';
@@ -15,6 +15,7 @@ import { seconds } from '@/incident/model';
 import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap';
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
+import { WallView } from '@/wall/WallView';
 import { clock, incidentAssetIds, minutes, type GridData } from '@/map/grid-adapter';
 import { gridSubjects, reportedAssets } from '@/map/reported-assets';
 import { useWinterStormFacts } from '@/map/use-winter-storm-facts';
@@ -101,6 +102,11 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
       onChange={setNow} onPlayingChange={setCrisisPlaying} onSpeedChange={setCrisisSpeed} />
   );
   const floating = screen === 'map';
+  // The wall view shows the crisis at the crisis clock over any screen, so it needs the same reports as the Dashboard.
+  const [wall, setWall] = useState(false);
+  const closeWall = useCallback(() => setWall(false), []);
+  const crisisView = screen === 'dashboard' || wall;
+  const mapReplay = floating && !wall;
   const [selectedId, setSelectedId] = useState<string>();
   const [scenarioId, setScenarioId] = useState(scenarios[0].id);
   const scenario = scenarios.find(({ id }) => id === scenarioId) ?? scenarios[0];
@@ -111,14 +117,14 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const [speed, setSpeed] = useState(30);
   const mapMinute = Math.floor(minute);
   const mapUsesBackend = scenario.id === CRISIS.scenarioId;
-  const usesBackendMap = screen === 'dashboard' || (floating && mapUsesBackend);
-  const replay = useWinterStormFacts(usesBackendMap ? CRISIS.date : undefined, floating ? mapMinute : clockMinute,
-    floating ? playing : crisisPlaying);
+  const usesBackendMap = crisisView || (floating && mapUsesBackend);
+  const replay = useWinterStormFacts(usesBackendMap ? CRISIS.date : undefined, mapReplay ? mapMinute : clockMinute,
+    mapReplay ? playing : crisisPlaying);
   const assets = useMemo(() => reportedAssets(replay.snapshot?.facts ?? [], subjects), [replay.snapshot]);
-  const crisisMaps = useMemo<Record<string, IncidentMapData> | undefined>(() => screen === 'dashboard' ? ({
+  const crisisMaps = useMemo<Record<string, IncidentMapData> | undefined>(() => crisisView ? ({
     all: incidentMapData(grid, assets),
     ...Object.fromEntries(Array.from(incidentMembers, ([id, memberIds]) => [id, incidentMapData(grid, assets, memberIds)])),
-  }) : undefined, [screen, assets]);
+  }) : undefined, [crisisView, assets]);
   const events = useMemo(() => {
     if (mapUsesBackend) return crisis.log.map(({ at }) => minutes(at));
     const loggedTimes = new Map<string, number>();
@@ -165,6 +171,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const [count, setCount] = useState(P.notifications.count);
   const assistant = useChatDock();
   const assistantTrigger = useRef<HTMLButtonElement>(null);
+  const wallTrigger = useRef<HTMLButtonElement>(null);
   const current = P.screens.find(({ id }) => id === screen) ?? P.screens[0];
   const openOnMap = () => {
     const next = scenarios.find(({ id }) => id === CRISIS.scenarioId);
@@ -193,6 +200,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           actions={(
             <>
               <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setPlaying(false); setScreen('activity'); }} />
+              <WallViewButton ref={wallTrigger} label={P.wall.label} onOpen={() => { setPlaying(false); setWall(true); }} />
               <AssistantButton ref={assistantTrigger} label={P.assistant.label} controls={P.assistant.panelId} expanded={assistant.open}
                 onToggle={assistant.toggle} />
               {account && (
@@ -240,16 +248,18 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
             </>
           )}
           {screen === 'activity' && <ActivityReplay facts={activityFacts} reportStatus={historyStatus} />}
-          {crisisMaps && !incident && (
+          {screen === 'dashboard' && crisisMaps && !incident && (
             <Dashboard crisis={crisis} crisisMap={crisisMaps.all} now={now} clock={crisisClock}
               reportMinute={replay.snapshot?.minute} reportStatus={historyStatus} onOpen={openIncident} onOpenMap={openOnMap} />
           )}
-          {crisisMaps && incident && (
+          {screen === 'dashboard' && crisisMaps && incident && (
             <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incident.mapAssets.length ? crisisMaps[incident.id] : crisisMaps.all}
               now={now} clock={crisisClock} onBack={closeIncident} onOpenMap={openOnMap}
               onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} />
           )}
         </main>
+        <WallView open={wall} onClose={closeWall} triggerRef={wallTrigger} crisis={crisis} crisisMap={crisisMaps?.all} now={now}
+          playing={crisisPlaying} live={crisisSpeed === 1} reportMinute={replay.snapshot?.minute} reportStatus={historyStatus} />
         <ConflictRoom conflictId={conflictId} onClose={() => setConflictId(undefined)} onOpenIncident={openIncident} />
       </ChatDock>
     </ReviewContext.Provider>

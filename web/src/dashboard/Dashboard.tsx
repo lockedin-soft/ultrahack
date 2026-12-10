@@ -6,12 +6,10 @@ import { Pressable } from '@/components/ui/pressable';
 import { cn } from '@/lib/utils';
 import { IncidentMap } from '@/incident/IncidentMap';
 import type { IncidentMapData } from '@/incident/incident-map';
-import {
-  actionStatus, clockOf, conflictsAt, figureAt, isOpen, known, openActions, phaseAt, seconds, SEVERITY, solved, waited, type Crisis, type ExternalMessage,
-} from '@/incident/model';
-import { conflictAt } from '@/incident/conflict-review';
+import { actionStatus, clockOf, known, seconds, waited, type Crisis, type ExternalMessage } from '@/incident/model';
 import { useReviews } from '@/incident/review-context';
 import { SOURCE_ICON } from '@/incident/TimelineLog';
+import { crisisPicture, type ReportStatus } from './crisis-picture';
 import { IncidentCard } from './IncidentCard';
 import { useLastSeen } from './use-last-seen';
 
@@ -34,51 +32,19 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
   now: number;
   clock: ReactNode;
   reportMinute?: number;
-  reportStatus: 'loading' | 'unavailable' | 'ready';
+  reportStatus: ReportStatus;
   onOpen: (id: string) => void;
   onOpenMap: () => void;
 }) {
-  const live = crisis.incidents.filter((incident) => phaseAt(incident.phases, now));
-  const open = live.filter((incident) => !solved(incident, now))
-    .sort((a, b) => SEVERITY[phaseAt(a.phases, now)!.state] - SEVERITY[phaseAt(b.phases, now)!.state] || a.number - b.number);
-  const closed = live.filter((incident) => solved(incident, now));
-  const upcoming = crisis.incidents.length - live.length;
-  const assets = [...crisisMap.lines, ...crisisMap.stations];
-  const out = assets.filter(({ state }) => state === 'out').length;
-  const assetNote = reportMinute === undefined ? 'Awaiting reports'
-    : reportMinute === Math.floor(now / 60) ? `${out} reported out` : `Reports at ${clockOf(reportMinute * 60)}`;
   const { events, people, actingAs, openConflict } = useReviews();
-  const linkedConflicts = crisis.incidents.flatMap((incident) => conflictsAt(incident.conflicts, now).open.map((conflict) => {
-    const state = conflictAt(conflict, events, people, now);
-    return { conflict, incident, state, reopened: state.resolutions.length > 0 };
-  }));
-  const unlinkedConflicts = conflictsAt(crisis.conflicts, now).open.map((conflict) => ({
-    conflict, incident: undefined, state: conflictAt(conflict, events, people, now), reopened: false,
-  }));
-  const conflicts = [...new Map([...linkedConflicts, ...unlinkedConflicts].map((item) => [item.conflict.id, item])).values()]
-    .sort((a, b) => Number(b.reopened) - Number(a.reopened));
+  const { open, closed, upcoming, involved, conflicts, waiting, facts, kpis } = crisisPicture({ crisis, crisisMap, now, reportMinute, reportStatus, events, people });
   const lead = Boolean(people.get(actingAs)?.lead);
-  const waiting = [...crisis.incidents.flatMap((incident) => openActions(incident.actions, now).filter(isOpen).map((action) => ({ action, incident })) ),
-    ...openActions(crisis.actions, now).filter(isOpen).map((action) => ({ action, incident: undefined }))]
-    .sort((a, b) => seconds(a.action.at) - seconds(b.action.at));
   const { seen, markSeen } = useLastSeen(`axiom.dashboard.seen.${crisis.id}`, now);
   const isNew = (at: string) => seconds(at) > seen;
-  const facts = crisis.log.filter(({ at }) => known(at, now));
   const fresh = facts.filter(({ at }) => isNew(at)).length;
   const latest = facts.slice(-Math.max(FACTS, fresh)).reverse();
   const external = crisis.external.filter(({ at }) => known(at, now)).reverse();
   const sent = external.filter(({ status }) => status === 'sent').length;
-  const figure = (label: string) => figureAt(crisis.figures.find((f) => f.label === label)!, now) ?? '—';
-
-  const kpis = [
-    { label: 'Open incidents', value: String(open.length), note: `${closed.length} solved · ${upcoming} not started`, tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
-    { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
-    { label: 'Customers without power', value: figure('Customers without power'), note: 'DSO figures', tone: 'text-foreground' },
-    { label: 'Offshore lost', value: figure('Offshore lost'), note: `imports ${figure('Imports')}`, tone: 'text-foreground' },
-    { label: 'Load shedding', value: figure('Load shedding'), note: 'tranches 7 and 8', tone: 'text-foreground' },
-    { label: 'Open conflicts', value: reportStatus === 'ready' ? String(conflicts.length) : '—', note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : 'text-foreground' },
-    { label: 'Actions still open', value: String(waiting.length), note: 'no progress logged', tone: waiting.length ? 'text-op-degraded-foreground' : 'text-foreground' },
-  ];
 
   return (
     <div className="font-display-scope min-h-full bg-background">
@@ -126,7 +92,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
               <header className="flex items-center gap-2 border-b bg-strip py-2 pr-2 pl-3">
                 <Network aria-hidden="true" className="size-4 text-primary" />
                 <h2 id="crisis-map" className="font-heading text-base">Grid situation</h2>
-                <span className="ml-auto text-2xs text-muted-foreground">{assets.filter(({ state }) => state !== 'endpoint').length} assets involved</span>
+                <span className="ml-auto text-2xs text-muted-foreground">{involved} assets involved</span>
                 <Button size="icon-sm" variant="ghost" aria-label="Open the live map" onClick={onOpenMap}><MapIcon /></Button>
               </header>
               <div className="min-h-0 flex-1"><IncidentMap data={crisisMap} compact label="Map of every asset involved in the crisis" /></div>
