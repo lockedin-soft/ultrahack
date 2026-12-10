@@ -142,7 +142,7 @@ bind(audit, async () => {
     audit.hidden = copy.hidden = result.hidden = true
     throw new Error("Your session expired. Sign in again.")
   }
-  if (response.status === 403) throw new Error("Your email has no audit access.")
+  if (response.status === 403) throw new Error("Sign in with a confirmed account.")
   if (response.status === 404) throw new Error("Import run not found.")
   if (!response.ok) throw new Error("The audit request failed. Try again.")
   const data = await response.json()

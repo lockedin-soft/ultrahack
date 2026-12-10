@@ -13,20 +13,20 @@ def audit_settings(monkeypatch):
     monkeypatch.setenv("ULTRAHACK_AUDIT_TOKEN", "service-reader")
     monkeypatch.setenv("ULTRAHACK_SUPABASE_URL", "https://my-test-project.supabase.co")
     monkeypatch.setenv("ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
-    monkeypatch.setenv("ULTRAHACK_AUDIT_ALLOWED_EMAILS", " Reader@example.com, AUDITOR@example.com ")
     monkeypatch.setattr(main, "database", lambda: None)
     monkeypatch.setattr(main, "read_import_audit", lambda *_args: {"records": []})
 
 
-@pytest.mark.parametrize(("upstream_status", "email", "confirmed", "expected"), [
-    (200, "reader@example.com", True, 200),
-    (200, "unknown@example.com", True, 403),
-    (200, "reader@example.com", False, 403),
-    (401, None, False, 401),
-    (302, None, False, 503),
+@pytest.mark.parametrize(("upstream_status", "email", "confirmed", "anonymous", "expected"), [
+    (200, "reader@example.com", True, False, 200),
+    (200, "another@example.org", True, False, 200),
+    (200, "reader@example.com", False, False, 403),
+    (200, "reader@example.com", True, True, 403),
+    (401, None, False, False, 401),
+    (302, None, False, False, 503),
 ])
-def test_audit_only_accepts_allowed_supabase_users(
-    monkeypatch, audit_settings, upstream_status, email, confirmed, expected,
+def test_audit_accepts_confirmed_supabase_users(
+    monkeypatch, audit_settings, upstream_status, email, confirmed, anonymous, expected,
 ):
     called = []
 
@@ -34,7 +34,11 @@ def test_audit_only_accepts_allowed_supabase_users(
         status = upstream_status
 
         def read(self, _limit):
-            return json.dumps({"email": email, "email_confirmed_at": "2026-01-01" if confirmed else None}).encode()
+            return json.dumps({
+                "email": email,
+                "email_confirmed_at": "2026-01-01" if confirmed else None,
+                "is_anonymous": anonymous,
+            }).encode()
 
     class AuthConnection:
         def __init__(self, host, timeout):
@@ -67,7 +71,7 @@ def test_audit_login_exposes_only_public_auth_settings(monkeypatch, audit_settin
         assert "sb_publishable_test" in page.text
         assert "Sign in with Google" in page.text
         assert "code_challenge_method" in page.text and "grant_type=pkce" in page.text
-        assert "service-reader" not in page.text and "Reader@example.com" not in page.text
+        assert "service-reader" not in page.text
         assert "__CSP_NONCE__" not in page.text
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
         assert page.headers["cache-control"] == "no-store"
@@ -79,16 +83,15 @@ def test_audit_login_exposes_only_public_auth_settings(monkeypatch, audit_settin
 
 
 def test_audit_config_reads_the_mounted_secret_on_each_request(monkeypatch, tmp_path):
-    for name in ("ULTRAHACK_SUPABASE_URL", "ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "ULTRAHACK_AUDIT_ALLOWED_EMAILS"):
+    for name in ("ULTRAHACK_SUPABASE_URL", "ULTRAHACK_SUPABASE_PUBLISHABLE_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(supabase_audit, "_SETTINGS_DIR", tmp_path)
     assert supabase_audit.audit_auth_config() is None
 
     (tmp_path / "project_url").write_text("https://my-test-project.supabase.co")
-    (tmp_path / "publishable_key").write_text("sb_publishable_test")
-    allowlist = tmp_path / "allowed_emails"
-    allowlist.write_text("reader@example.com")
-    assert supabase_audit.audit_auth_config().allowed_emails == {"reader@example.com"}
+    key = tmp_path / "publishable_key"
+    key.write_text("sb_publishable_test")
+    assert supabase_audit.audit_auth_config().publishable_key == "sb_publishable_test"
 
-    allowlist.write_text("another@example.com")
-    assert supabase_audit.audit_auth_config().allowed_emails == {"another@example.com"}
+    key.write_text("sb_publishable_updated")
+    assert supabase_audit.audit_auth_config().publishable_key == "sb_publishable_updated"

@@ -20,7 +20,6 @@ _SETTINGS_DIR = Path("/run/ultrahack-supabase")
 class SupabaseAuditConfig:
     host: str
     publishable_key: str
-    allowed_emails: frozenset[str]
 
     @property
     def origin(self) -> str:
@@ -39,15 +38,10 @@ def _setting(name: str, filename: str) -> str:
 def audit_auth_config() -> SupabaseAuditConfig | None:
     url = _setting("ULTRAHACK_SUPABASE_URL", "project_url").rstrip("/")
     key = _setting("ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "publishable_key")
-    allowed = frozenset(
-        address.strip().casefold()
-        for address in _setting("ULTRAHACK_AUDIT_ALLOWED_EMAILS", "allowed_emails").split(",")
-        if address.strip()
-    )
     match = re.fullmatch(r"https://([a-z0-9-]+\.supabase\.co)", url)
-    if not match or not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key) or not allowed:
+    if not match or not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key):
         return None
-    return SupabaseAuditConfig(match[1], key, allowed)
+    return SupabaseAuditConfig(match[1], key)
 
 
 def authorize_supabase_audit(config: SupabaseAuditConfig, authorization: str) -> None:
@@ -74,8 +68,7 @@ def authorize_supabase_audit(config: SupabaseAuditConfig, authorization: str) ->
     email = user.get("email")
     if (
         not isinstance(email, str)
-        or email.casefold() not in config.allowed_emails
         or not user.get("email_confirmed_at")
         or user.get("is_anonymous")
     ):
-        raise HTTPException(403, "this account has no import audit access")
+        raise HTTPException(403, "a confirmed Supabase account is required")
