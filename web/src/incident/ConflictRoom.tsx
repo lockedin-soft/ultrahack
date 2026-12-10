@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { ArrowRight, CircleCheck, GitFork, MessageSquare, RotateCcw, ShieldCheck } from 'lucide-react';
+import { ArrowRight, CircleCheck, GitFork, MessageSquare, RotateCcw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -36,7 +35,7 @@ export function ConflictRoom({ conflictId, onClose, onOpenIncident }: {
 }
 
 function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conflict: IncidentConflict; onOpenIncident: () => void }) {
-  const { events, people, roster, now, actingAs, setActingAs } = useReviews();
+  const { events, people, now, actingAs } = useReviews();
   const state = conflictAt(conflict, events, people, now);
   const me = people.get(actingAs);
   const lead = !conflict.backend && Boolean(me?.lead);
@@ -55,29 +54,9 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
         </SheetDescription>
       </SheetHeader>
 
-      {!conflict.backend && <section aria-label="You" className="flex flex-wrap items-center gap-2 px-4">
-        <span className="text-2xs text-muted-foreground">Acting as</span>
-        <Select value={actingAs} onValueChange={setActingAs}>
-          <SelectTrigger size="sm" className="min-w-56" aria-label="Person you act as"><SelectValue /></SelectTrigger>
-          <SelectContent className="font-display-scope">
-            {roster.map((person) => <SelectItem key={person.id} value={person.id}>{person.name} · {person.cell}{person.lead ? ' · lead' : ''}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        {lead
-          ? <Badge variant="outline" shape="square" size="tag"><ShieldCheck />Room lead</Badge>
-          : <span className="text-2xs text-muted-foreground">Not a room lead</span>}
-      </section>}
-
       {state.resolution
         ? <Resolved conflict={conflict} state={state} lead={lead} name={name} onReopen={(reason) => act({ kind: 'reopen', reason })} />
         : <Resolve conflict={conflict} state={state} lead={lead} onResolve={(version, reason) => act({ kind: 'resolve', version, reason })} />}
-
-      {(conflict.impact || conflict.suggestion) && (
-        <section aria-label="Context" className="mx-4 grid gap-1 rounded-md border px-3 py-2 text-xs">
-          {conflict.impact && <p className="text-text-tertiary"><span className="text-muted-foreground">Why it matters · </span>{conflict.impact}</p>}
-          {conflict.suggestion && !state.resolution && <p className="text-text-secondary"><span className="text-iq-conflict">Suggested · </span>{conflict.suggestion}</p>}
-        </section>
-      )}
 
       <History conflict={conflict} history={state.history} name={name} />
 
@@ -128,13 +107,12 @@ function Resolve({ conflict, state, lead, onResolve }: {
 }) {
   const { roster } = useReviews();
   const [version, setVersion] = useState<string>('');
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(conflict.suggestion ?? '');
   const [error, setError] = useState<string>();
   const submit = () => {
     if (version === '') return setError('Choose the version that is right.');
     if (!reason.trim()) return setError('Give a reason, so others can follow the decision.');
     onResolve(Number(version) as 0 | 1, reason.trim());
-    setVersion(''); setReason(''); setError(undefined);
   };
   const versions = ([0, 1] as const).map((index) => <Version key={index} conflict={conflict} index={index} state={state} selectable={lead} />);
   return (
@@ -146,7 +124,7 @@ function Resolve({ conflict, state, lead, onResolve }: {
             {versions}
           </RadioGroup>
           <Textarea value={reason} onChange={(e) => { setReason(e.target.value); setError(undefined); }} rows={2}
-            aria-label="Reason" placeholder="Fluvius confirmed 38,000 in writing at 16:43" />
+            aria-label="Reason" placeholder="Enter a reason" />
           {error && <p role="alert" className="text-2xs text-op-out-foreground">{error}</p>}
           <div><Button size="sm" onClick={submit}><CircleCheck />Resolve</Button></div>
         </>
@@ -157,6 +135,9 @@ function Resolve({ conflict, state, lead, onResolve }: {
             {conflict.backend ? 'This replay shows the recorded conflict evidence.'
               : `Only room leads resolve conflicts: ${roster.filter(({ lead: isLead }) => isLead).map(({ name, cell }) => `${name} (${cell})`).join(', ')}.`}
           </p>
+          {conflict.suggestion && (
+            <Textarea value={conflict.suggestion} rows={2} aria-label="Suggested reason" readOnly />
+          )}
         </>
       )}
     </section>
