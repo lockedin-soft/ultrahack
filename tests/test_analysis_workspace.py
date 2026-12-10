@@ -86,18 +86,26 @@ def test_analysis_runs_scoped_reads_and_validates_generated_view(client, monkeyp
         ]}),
     ])
     observations = []
+    provider_details = [{"type": "reasoning.encrypted", "data": "fixture"}]
 
     def completion_request(url, *, json: dict, **kwargs):
         assert url == "https://openrouter.ai/api/v1/chat/completions"
-        assert json["provider"] == {"order": ["fixture"], "allow_fallbacks": False, "require_parameters": True}
+        assert json["provider"] == {
+            "order": ["fixture"], "allow_fallbacks": False, "require_parameters": True,
+            "zdr": True, "data_collection": "deny",
+        }
+        assert "parallel_tool_calls" not in json
         messages = json["messages"]
         if messages[-1]["role"] == "tool":
             observations.append(parse(messages[-1]["content"]))
+            assert messages[-2]["reasoning_details"] == provider_details
         tool, arguments = next(plan)
         assert tool in {item["function"]["name"] for item in json["tools"]}
         call = {"id": f"tool-{len(observations)}", "type": "function",
                 "function": {"name": tool, "arguments": encode(arguments)}}
-        return SimpleNamespace(status_code=200, json=lambda: {"choices": [{"message": {"tool_calls": [call]}}]})
+        return SimpleNamespace(status_code=200, json=lambda: {
+            "choices": [{"message": {"tool_calls": [call], "reasoning_details": provider_details}}],
+        })
 
     monkeypatch.setattr(analysis_workspace, "post", completion_request)
     body = {"question": "Compare the reports and map the circuits.", "playhead": "17:45"}

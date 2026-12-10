@@ -673,7 +673,7 @@ Configure these variables on the API server:
 | --- | --- |
 | `ULTRAHACK_AGENT_API_KEY` | Server-side OpenRouter key for analysis requests. |
 | `ULTRAHACK_AGENT_MODEL` | OpenRouter model that supports multi-turn function calling. |
-| `ULTRAHACK_AGENT_PROVIDER` | Optional exact OpenRouter provider endpoint tag. |
+| `ULTRAHACK_AGENT_PROVIDER` | Optional OpenRouter endpoint tag. Analysis requires zero data retention and disables fallback when an endpoint is set. |
 | `ULTRAHACK_AGENT_DATABASE_URL` | Optional read connection to the PostgreSQL instance that holds S1. Defaults to the app database. |
 | `ULTRAHACK_AGENT_PROJECTION_ID` | Optional S1 projection override. Defaults to the same pinned ID as the dashboard. |
 
