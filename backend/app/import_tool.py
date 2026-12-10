@@ -29,7 +29,7 @@ def _strict_parameters(node: dict) -> None:
 
 def definition(properties: dict, evidence_only: bool, *, pending_resource=False, proposal_lines=(),
                other_lines=(), links=(), occurrence_refs=(), line_ids=None, spans=(), preparations=(),
-               context_sources=()) -> dict:
+               context_sources=(), action_scopes=()) -> dict:
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
@@ -41,7 +41,12 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
         flat.update(kind={"enum": ["work"]}, modality={"enum": ["planned"]}, name={"enum": ["work_update"]})
     document = {**item, "properties": flat}
     variants = [document]
-    if evidence_only:
+    if action_scopes:
+        variants = [{**item, "properties": {
+            "kind": {"enum": ["work"]}, "modality": {"enum": ["asserted"]},
+            "name": {"enum": list(action_scopes)}, "line": {"type": "integer", "enum": [1]},
+        }}]
+    elif evidence_only:
         if line_ids is not None:
             if line_ids:
                 flat["line"] = {"type": "integer", "enum": list(line_ids)}

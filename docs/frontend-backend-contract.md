@@ -1,14 +1,14 @@
 # Frontend–backend contract for the existing workspace
 
-Keep the Dashboard, Map, incident pages, and Activity screens. Replace their fixture imports with adapters that feed the existing props. Connect the existing Map and Reported facts reads first. The next backend resource is the incident grouping that powers the Dashboard and incident pages.
+Keep the Dashboard, Map, incident pages, and Activity screens. Replace their fixture imports with adapters that feed the existing props.
 
 ## Screen mapping
 
 | Existing screen | Reads available today | Backend work needed |
 | --- | --- | --- |
 | Map and Reported facts | `/api/facts` lists current values by stable asset ID. The keyed read returns the report, evidence, and conflicts. The Winter storm Aurel Map already uses these reads. | Provide a replay catalog and a timestamp index for the map replay. Expose actual isolation, planned work, or restoration evidence before enabling those labels from backend data. |
-| Dashboard | The Winter storm Aurel map and assets-out count use the facts snapshot. Latest highlights and conflict counts use keyed fact detail responses. `grid-v3` exposes figure facts and the press feed through the same replay scope. | Connect the existing figure cards and External communication panel to a `grid-v3` projection. Provide crisis metadata, incident summaries, and incident-scoped action counts. |
-| Incident detail | The map, log, and fact conflicts use the reported assets linked by the existing scenario metadata. | Provide stable incident IDs and asset membership, plus phase, people, action, and schematic data for the selected incident. |
+| Dashboard | The map and assets-out count use the facts snapshot. `grid-v3` exposes figure facts and the press feed. `/api/incidents` supplies incidents and workbook actions for the action counts. | Provide crisis metadata and the verified crisis-wide customer outage total. |
+| Incident detail | The map, log, and fact conflicts use the reported assets. `/api/incidents` supplies stable IDs, asset membership, phase markers, and workbook actions. | Provide incident people and schematic data. |
 | Activity and incident log | The replay can use claim history from the projected fact keys available at the end of replay. | The full log needs an authorized chronological feed with display text, source attribution, incident links, and a stable cursor. `/api/source-evidence` uses an importer credential and pages by record ID. |
 | Assistant, search, notifications, settings | The workspace can sign users in. | Each feature needs its own contract when it is wired. The replay reads below cover the operational screens above. |
 
@@ -28,8 +28,20 @@ Use the same `scenario_id`, `projection_id`, `valid_at`, and `known_at` for ever
 | `GET /api/facts?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | `{ scenario_id, projection_id, config_version, observation_time, knowledge_time, facts }`. The list requires `projection_id`. Each fact has `fact_key`, `subject_id`, `property`, `value`, `claim_id`, `observed_at`, and `known_at`. Join `subject_id` to map geometry. |
 | `GET /api/facts?scenario_id=…&projection_id=…&valid_at=…&known_at=…&include_press=true` | Adds `press_updates`, ordered newest first, from source-backed releases, press statements and recorded answers. Each item has `id`, `at`, `kind`, `status`, `lang`, `title`, `to`, `by`, and `source` with the original record ID, path and locator. Count only items with `status: sent` in the sent total. |
 | `GET /api/facts?fact_key=…&scenario_id=…&projection_id=…&valid_at=…&known_at=…` | `{ fact_key, scenario_id, projection_id, config_version, observation_time, knowledge_time, fact, evidence, conflicts }`. A missing current value is `fact: null`. Use the evidence item with the current `claim_id` for its source and citation. The `/api/facts/{fact_key}` route is equivalent in FastAPI. |
-| `GET /api/tasks?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | Rule-generated tasks with a subject, triggering claim, optional assignee role, and due time. The incident Actions panel also needs membership, an owner, status, and closure. |
-| `GET /api/incidents?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | The protected incident read returns a stable `title`, ordered `phase_markers`, and `closed_at` alongside each incident. A marker carries `at`, `available_at`, `state`, `text`, `report_id`, and source evidence. |
+| `GET /api/tasks?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | Rule-generated tasks with a subject, triggering claim, optional assignee role, and due time. |
+| `GET /api/incidents?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | The protected incident read returns a stable `title`, ordered `phase_markers`, `closed_at`, and `actions` alongside each incident, with top-level `crisis_actions` and `unassigned_actions`. A phase marker carries `at`, `available_at`, `state`, `text`, `report_id`, and source evidence. |
+
+Workbook actions carry `id`, `title`, `owner`, `recorded_at`, `scope`,
+`incident_id`, `reported_status`, `reported_status_text`, `closed_at`,
+`status_history`, and `sources`. Scope is `incident`, `crisis`, or
+`unassigned` when the action cannot be linked confidently. The logged time
+comes from the time column.
+The `reported_status` field uses `open`, `in_progress`, `prepared`, or
+`completed` when the status column supports it. A bare `closed` has a null
+`closed_at` and an empty history. A timed completion carries its written
+clock in `status_history[].at` and appears once both the action row and
+completion time are visible. A uniquely matching earlier open row keeps its
+ID and gains the completion row as a second source.
 
 Treat `source_available_at` on a fact or claim as optional for compatibility with the shared S1 deployment. Imported evidence can also supply it in `provenance`. The map renders `out_of_service`, `restricted`, and `in_service` using its existing status styles. A station or circuit with no status stays neutral.
 

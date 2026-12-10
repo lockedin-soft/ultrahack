@@ -15,6 +15,7 @@ SYN-2027-S1:
     sha256: fea339d01e20cf955d725b282973c4330c2ca70fe43e9585b0ea3b3d317083ce
     exercise_date: 2027-01-19
     timezone: Europe/Brussels
+    actions_sheet: ACTIES
     cells:
       CCNO: [Flanders]
       CC-Sud: [Wallonia]

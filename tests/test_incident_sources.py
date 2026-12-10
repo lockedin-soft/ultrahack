@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 from backend.app.import_interpretation import References
+from backend.app.incident_actions import actions_at
 from backend.app.incident_flow import replay
 from backend.app.incident_sources import IncidentSources
 from backend.import_dataset import DEFAULT_ROOT, SCENARIOS, parse_dataset_source
@@ -125,3 +126,44 @@ def test_original_workbook_closure_uses_exercise_date_and_explicit_marker():
     assert closure.available_at == datetime(2027, 1, 19, 18, 10, tzinfo=UTC)
     assert closure.evidence.locator == "'Kempen 150.157-158'!16:16"
     assert scope.report({**closed, "sha256": "unregistered"}) is None
+
+
+def test_original_workbook_action_completion_is_visible_at_report_time():
+    scope = sources()
+    filename = DEFAULT_ROOT / scope.policy["workbook"]["path"]
+    raw = filename.read_bytes()
+    rows = []
+    classifications = {2: "crisis_action", 19: "incident_action", 24: "incident_action", 26: "incident_action"}
+    for record in parse_dataset_source(DEFAULT_ROOT, filename, "logging", raw):
+        if record.conversation != "ACTIES" or record.metadata.get("row") not in classifications:
+            continue
+        rows.append({
+            "channel": "logging", "path": filename.relative_to(DEFAULT_ROOT).as_posix(),
+            "sha256": sha256(raw).hexdigest(), "record_id": record.locator, "body": record.body,
+            "locator": record.locator, "metadata": record.metadata,
+            "interpretation": {
+                "kind": "work", "modality": "asserted", "name": classifications[record.metadata["row"]],
+                "citation": {"record_id": record.locator, "quote": record.body},
+            },
+        })
+
+    trigger = scope.report(report_row("220.142 déclenché, réenclenchement échoué.", "220.142"))
+    incidents, _ = replay(S1, [trigger], scope.authorize)
+    incident_key = "incident", incidents[0].id
+
+    def at(hour, minute):
+        return actions_at(rows, incidents, scope, datetime(2027, 1, 19, hour - 1, minute, tzinfo=UTC))
+
+    assert at(17, 41)["unassigned", None] == []
+    unassigned, = at(17, 46)["unassigned", None]
+    stamp, = unassigned["status_history"]
+    assert (stamp["at"], stamp["available_at"]) == ("2027-01-19T16:41:00Z", "2027-01-19T16:46:00Z")
+    pending, = at(19, 40)[incident_key]
+    closed, = at(19, 41)[incident_key]
+    assert pending["id"] == closed["id"] and pending["reported_status"] == "open"
+    assert closed["closed_at"] == "2027-01-19T18:40:00Z"
+    assert [row["locator"] for row in closed["sources"]] == ["'ACTIES'!24:24", "'ACTIES'!26:26"]
+    crisis, = at(19, 41)["crisis", None]
+    assert crisis["owner"] == "CM" and crisis["reported_status"] == "completed"
+    assert crisis["closed_at"] is None and not crisis["status_history"]
+    assert scope.workbook_action({**rows[0], "sha256": "unregistered"}) is None
