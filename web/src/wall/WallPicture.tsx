@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarClock, CloudSnow, GitFork, ListChecks, Mail, MessageCircle, MessageSquare, Megaphone, Minimize2, Network, Newspaper, Phone, Radio, Siren } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { DialogClose, DialogTitle } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
 import { BelgiumMapSurface } from '@/map/BelgiumGridMap';
@@ -51,7 +51,7 @@ function Figures({ picture }: PictureProps) {
   return (
     <section aria-label="Key figures" className="wall-figures">
       {figureGroups.map(({ label, lead, figures }) => (
-        <Card key={label} variant="strip" className={cn('border p-0', !lead && 'bg-background')}>
+        <Card key={label} variant="strip" className={cn('border p-0 rounded-xs', !lead && 'bg-background')}>
           <dl aria-label={label} className={cn(
             'grid flex-1 gap-px bg-border',
             lead ? 'grid-cols-3' : 'grid-cols-2 narrow:grid-cols-4',
@@ -92,7 +92,7 @@ function IncidentBoard({ picture }: PictureProps) {
   if (!picture.incidents.length) return <Blank>No incidents logged yet.</Blank>;
   return <ul className="divide-y divide-border">
     {picture.incidents.map(({ id, name, state, detail, phase, since, stateAt }: Incident) => (
-      <li data-wall-row key={id} className="grid min-w-0 gap-0.5 py-1.5 first:pt-0">
+      <li data-wall-row key={id} className="grid min-w-0 gap-0.5 py-1 first:pt-0">
         <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
           <Badge shape="square" variant={incidentTone[state]}>{state}</Badge>
           <strong className="truncate text-base" title={`${id} ${name}`}>{id} <span className="font-medium">{name}</span></strong>
@@ -129,7 +129,7 @@ function GridMap({ picture }: PictureProps) {
   const { highlights, lines, markers } = picture.map;
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <div className="min-h-64 flex-1 full:min-h-0">
+      <div className="wall-map-frame flex-1">
         <BelgiumMapSurface lines={lines} markers={markers} readOnly />
       </div>
       {highlights.length > 0 && <ul aria-label="Abnormal assets" className="flex flex-wrap gap-1">
@@ -184,7 +184,7 @@ function OutdatedList({ picture }: PictureProps) {
     {subjects.map((subject) => {
       const rows = picture.outdated.filter(({ value }) => value.subject === subject);
       const { wrong, right, note } = rows[0].value;
-      return <li key={subject} className="min-w-0">
+      return <li data-wall-row key={subject} className="min-w-0">
         <p className="text-sm font-semibold text-iq-conflict">
           {subject} · {right ? <><span className="whitespace-nowrap">{right}</span> <span className="font-normal">was <s>{wrong}</s></span></> : wrong}
         </p>
@@ -241,7 +241,7 @@ function Timeline({ picture }: PictureProps) {
     { kinds: ['Press'], label: 'Press' },
     { kinds: ['NCCN'], label: 'NCCN' },
   ];
-  return <div className="grid gap-1.5">
+  return <div className="grid gap-1">
     <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
       <span className="text-text-secondary"><Time picture={picture} at={start} />–<Time picture={picture} at={end} /> · Europe/Brussels</span>
       <span className="font-semibold"><NextMilestone picture={picture} /></span>
@@ -271,35 +271,21 @@ function Timeline({ picture }: PictureProps) {
   </div>;
 }
 
-const tileGroups = [
-  {
-    column: 'incidents',
-    tiles: [{ id: 'incidents', title: 'Incidents', Icon: Siren, Body: IncidentBoard, weight: 'grow' }],
-  },
-  {
-    column: 'attention',
-    tiles: [
-      { id: 'attention', title: 'Needs attention', Icon: ListChecks, Body: AttentionList, weight: 'natural' },
-      { id: 'outdated', title: 'Outdated outside', Icon: GitFork, Body: OutdatedList, weight: 'natural' },
-      { id: 'messages', title: 'Latest messages', Icon: Megaphone, Body: Messages, weight: 'grow' },
-    ],
-  },
-  {
-    column: 'grid',
-    tiles: [
-      { id: 'weather', title: 'Weather & alerts', Icon: CloudSnow, Body: Weather, weight: 'natural' },
-      { id: 'map', title: 'Grid map', Icon: Network, Body: GridMap, weight: 'grow' },
-    ],
-  },
+const tiles = [
+  { id: 'incidents', title: 'Incidents', Icon: Siren, Body: IncidentBoard },
+  { id: 'attention', title: 'Needs attention', Icon: ListChecks, Body: AttentionList },
+  { id: 'map', title: 'Grid map', Icon: Network, Body: GridMap },
+  { id: 'weather', title: 'Weather & alerts', Icon: CloudSnow, Body: Weather },
+  { id: 'outdated', title: 'Outdated outside', Icon: GitFork, Body: OutdatedList },
+  { id: 'messages', title: 'Latest messages', Icon: Megaphone, Body: Messages },
+  { id: 'timeline', title: 'Crisis timeline', Icon: CalendarClock, Body: Timeline },
 ] as const;
-const footer = [{ id: 'timeline', title: 'Crisis timeline', Icon: CalendarClock, Body: Timeline, weight: 'natural' }] as const;
-type Tile = (typeof tileGroups)[number]['tiles'][number] | (typeof footer)[number];
 
-function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = false }: PictureProps & { tile: Tile; wide?: boolean }) {
+function WallTile({ tile: { id, title, Body, Icon }, picture }: PictureProps & { tile: (typeof tiles)[number] }) {
   const titleId = useId();
   const body = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLParagraphElement>(null);
-  const [outside, setOutside] = useState(0);
+  const [overflow, setOverflow] = useState<{ count: number; trim: number }>();
 
   useLayoutEffect(() => {
     const content = body.current;
@@ -308,15 +294,16 @@ function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = fal
 
     const update = () => {
       if (getComputedStyle(content).overflowY !== 'clip') {
-        setOutside(0);
+        setOverflow(undefined);
         return;
       }
-      const bottom = content.getBoundingClientRect().bottom;
-      const rowBottoms = [...content.querySelectorAll('[data-wall-row]')].map((row) => row.getBoundingClientRect().bottom);
+      const bounds = content.getBoundingClientRect();
+      const rows = [...content.querySelectorAll('[data-wall-row]')].map((row) => row.getBoundingClientRect());
       const markerTop = remainder.getBoundingClientRect().top;
-      setOutside(rowBottoms.some((edge) => edge > bottom + 1)
-        ? rowBottoms.filter((edge) => edge > markerTop + 1).length
-        : 0);
+      const hidden = rows.some((row) => row.bottom > bounds.bottom + 1)
+        ? rows.filter((row) => row.bottom > markerTop + 1) : [];
+      const first = hidden[0];
+      setOverflow(first ? { count: hidden.length, trim: Math.max(0, bounds.bottom - first.top) } : undefined);
     };
 
     const observer = new ResizeObserver(update);
@@ -324,24 +311,21 @@ function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = fal
     update();
     return () => observer.disconnect();
   }, [picture]);
-  return <section aria-labelledby={titleId} className={cn('wall-tile', wide && 'wall-wide')} data-tile={id} data-weight={weight}>
-    <Card size="sm" className="h-full min-h-0 gap-2">
-      <CardHeader>
-        <h2 id={titleId} className={cn('flex items-center gap-2 font-heading font-normal',
-                id === 'incidents' || id === 'attention' ? 'text-xl' : 'text-md text-text-secondary')}>
-          <Icon className="size-4 text-text-secondary" aria-hidden="true" />{title}
-        </h2>
-      </CardHeader>
-      <div className="relative min-h-0 flex-1">
-        <CardContent ref={body} className="wall-tile-body h-full">
-          <Body picture={picture} />
-        </CardContent>
-        <p ref={marker} className={cn('absolute inset-x-0 bottom-0 bg-card px-3 py-1 text-xs text-text-secondary', !outside && 'invisible')}
-          aria-hidden={outside === 0}>
-          {outside} more {outside === 1 ? 'row' : 'rows'}
-        </p>
+  return <section aria-labelledby={titleId} className="wall-tile" data-tile={id}>
+    <header className="wall-tile-heading">
+      <h2 id={titleId} className="flex items-center gap-2 font-heading text-md font-normal">
+        <Icon className="size-4 shrink-0 text-text-secondary" aria-hidden="true" />{title}
+      </h2>
+    </header>
+    <div className="relative min-h-0 flex-1">
+      <div ref={body} className="wall-tile-body h-full" style={overflow && { clipPath: `inset(0 0 ${overflow.trim}px)` }}>
+        <Body picture={picture} />
       </div>
-    </Card>
+      <p ref={marker} className={cn('absolute inset-x-0 bottom-0 bg-strip px-3 py-1 text-xs text-text-secondary', !overflow && 'invisible')}
+        aria-hidden={!overflow}>
+        {overflow?.count} more {overflow?.count === 1 ? 'row' : 'rows'}
+      </p>
+    </div>
   </section>;
 }
 
@@ -349,12 +333,12 @@ export function WallPictureView({ picture, state }: PictureProps & { state: Cloc
   return <div className="wall-picture font-sans tabular-nums">
     <header className="wall-header sticky top-0 z-(--z-sticky) flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b bg-background py-2">
       <div className="min-w-0">
-        <DialogTitle className="truncate text-title full:text-display">{picture.scenario.name}</DialogTitle>
+        <DialogTitle className="truncate font-heading text-title font-normal full:text-display">{picture.scenario.name}</DialogTitle>
         <p className="truncate text-sm text-text-secondary">{picture.scenario.id} · <time dateTime={picture.scenario.date}>{picture.scenario.dateLabel}</time></p>
       </div>
       <div className="order-last flex w-full flex-wrap items-center gap-x-5 gap-y-1 narrow:order-none narrow:w-auto">
         <div className="flex items-center gap-2">
-          <span className="font-display text-title font-semibold full:text-display"><Time picture={picture} at={picture.now} /></span>
+          <span className="font-display text-display font-semibold full:text-counter"><Time picture={picture} at={picture.now} /></span>
           <span className="text-xs text-text-secondary"><span className="block font-semibold text-foreground">{state}</span>{duration(picture.scenario.start, picture.now)} elapsed</span>
         </div>
         <p className="flex items-start gap-1.5 text-sm text-text-secondary">
@@ -365,12 +349,7 @@ export function WallPictureView({ picture, state }: PictureProps & { state: Cloc
     </header>
     <Figures picture={picture} />
     <div className="wall-tiles">
-      {tileGroups.map(({ column, tiles }) => (
-        <div className="wall-column" data-column={column} key={column}>
-          {tiles.map((tile) => <WallTile key={tile.id} tile={tile} picture={picture} />)}
-        </div>
-      ))}
-      {footer.map((tile) => <WallTile key={tile.id} tile={tile} picture={picture} wide />)}
+      {tiles.map((tile) => <WallTile key={tile.id} tile={tile} picture={picture} />)}
     </div>
   </div>;
 }

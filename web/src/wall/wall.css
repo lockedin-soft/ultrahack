@@ -2,29 +2,52 @@
 
 .wall-picture {
   display: grid;
-  gap: --spacing(2);
+  gap: --spacing(3);
   padding: --spacing(3);
   min-height: 100dvh;
   grid-template-rows: auto auto 1fr;
+}
+
+.wall-figures {
+  display: grid;
+  gap: --spacing(2);
 }
 
 .wall-tiles {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: --spacing(2);
+  gap: --spacing(3);
 }
-
-.wall-column { display: contents; }
 
 .wall-tile {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
+  border: 1px solid var(--border);
+  background: var(--card);
+  overflow: hidden;
 }
 
-.wall-figures {
-  display: grid;
-  gap: --spacing(2);
+.wall-tile-heading {
+  padding: --spacing(2) --spacing(3);
+  background: var(--strip);
+  border-bottom: 1px solid var(--border);
+}
+
+.wall-tile-body { padding: --spacing(2) --spacing(3); }
+.wall-map-frame { min-height: --spacing(70); }
+
+.wall-tile[data-tile="map"] { background: var(--background); }
+.wall-tile[data-tile="map"] .wall-tile-body { padding: 0 0 --spacing(2); }
+.wall-tile[data-tile="map"] [aria-label="Abnormal assets"] { padding-inline: --spacing(3); }
+.wall-tile[data-tile="timeline"] { background: var(--background); }
+
+@media (width >= theme(--breakpoint-narrow)) {
+  .wall-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wall-tile:is([data-tile="map"], [data-tile="timeline"]) { grid-column: 1 / -1; }
+  .wall-map-frame { min-height: --spacing(88); }
 }
 
 @media (width >= theme(--breakpoint-full)) {
@@ -34,37 +57,30 @@
   }
 }
 
-@media (width >= theme(--breakpoint-narrow)) {
-  .wall-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wall-wide { grid-column: 1 / -1; }
-}
-
 @media (width >= theme(--breakpoint-full)) and (height >= theme(--breakpoint-compact)) {
   .wall-picture {
     height: 100dvh;
     padding: --spacing(4);
-    gap: --spacing(3);
     grid-template-rows: auto auto minmax(0, 1fr);
   }
 
   .wall-tiles {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, --spacing(44)) auto;
+    grid-template-areas:
+      "incidents map attention"
+      "weather messages outdated"
+      "timeline timeline timeline";
   }
 
-  .wall-column {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    gap: --spacing(2);
-  }
+  .wall-tile[data-tile="incidents"] { grid-area: incidents; }
+  .wall-tile[data-tile="attention"] { grid-area: attention; }
+  .wall-tile[data-tile="map"] { grid-area: map; }
+  .wall-tile[data-tile="weather"] { grid-area: weather; }
+  .wall-tile[data-tile="outdated"] { grid-area: outdated; }
+  .wall-tile[data-tile="messages"] { grid-area: messages; }
+  .wall-tile[data-tile="timeline"] { grid-area: timeline; }
 
-  .wall-column[data-column="incidents"] { grid-area: 1 / 1; }
-  .wall-column[data-column="grid"] { grid-area: 1 / 2; }
-  .wall-column[data-column="attention"] { grid-area: 1 / 3; }
-
-  .wall-tile[data-weight="natural"] { flex: 0 0 auto; }
-  .wall-tile[data-weight="grow"] { flex: 1 1 0; }
+  .wall-map-frame { min-height: 0; }
   .wall-tile-body { overflow: clip; }
 }
