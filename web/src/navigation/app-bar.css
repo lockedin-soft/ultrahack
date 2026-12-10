@@ -1,0 +1,29 @@
+/* Layout of the app bar: wrapping, narrow-width behaviour and the floating form.
+   In the components layer, so DS components and Tailwind utilities win over these rules. */
+@reference "../index.css";
+@layer components {
+
+.appbar { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--spacing) * 2) calc(var(--spacing) * 5.5); min-height: calc(var(--spacing) * 13); padding: calc(var(--spacing) * 2.5) calc(var(--spacing) * 4); color: var(--foreground); font-family: var(--font-sans); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+@media (width > theme(--breakpoint-full)) { .appbar { flex-wrap: nowrap; } }
+.appbar-l, .appbar-r { display: flex; align-items: center; }
+.appbar-l { gap: calc(var(--spacing) * 5.5); }
+.appbar-r { min-width: 0; max-width: 100%; margin-left: auto; justify-content: flex-end; gap: calc(var(--spacing) * 2); }
+.appbar-search { width: calc(var(--spacing) * 56); }
+
+/* Floating form: over full-bleed content (a map, a canvas) with no background, only a gradient that darkens its top. */
+.appbar-float { --appbar-fade-tail: calc(var(--spacing) * 6); position: absolute; top: 0; left: 0; right: 0; z-index: var(--z-sticky); pointer-events: none; background: linear-gradient(to bottom, color-mix(in srgb, var(--background) 92%, transparent), color-mix(in srgb, var(--background) 55%, transparent) 60%, transparent); padding-bottom: var(--appbar-fade-tail); }
+.appbar-float > * { pointer-events: auto; }
+.appbar-float > .appbar-status { position: absolute; top: calc(100% - var(--appbar-fade-tail) + var(--spacing) * 2); left: calc(var(--spacing) * 4); pointer-events: none; }
+
+/* Screen navigation: segmented buttons on wide screens, a menu button on narrower ones. */
+.appbar-tabs { display: flex; align-items: center; gap: calc(var(--spacing) * 2); }
+.appbar-menu { display: none; }
+
+/* Narrower screens: the bar wraps and the screen buttons move into the menu. */
+@media (width <= theme(--breakpoint-full)) {
+  .appbar-l { display: contents; }
+  .appbar-tabs { display: none; }
+  .appbar-menu { display: inline-flex; }
+}
+
+}
