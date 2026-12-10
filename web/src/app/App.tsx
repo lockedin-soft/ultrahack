@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AppBar, AppBarLogo, AssistantButton, ContextSwitcher, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
+import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
 import { IncidentScreen } from '@/incident/IncidentScreen';
 import { InteractiveMap } from '@/map/InteractiveMap';
 import { MapTimeControl } from '@/map/MapTimeControl';
@@ -24,7 +24,6 @@ export function App() {
   const situation = useMemo(() => situationAt(scenario, minute), [scenario, minute]);
   const lines = useMemo(() => incidentLines(connections, situation), [situation]);
   const stationState = station && situation.get(station.id);
-  const [context, setContext] = useState(P.context.primary.id);
   const [count, setCount] = useState(P.notifications.count);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [selectedAsset, setSelectedAsset] = useState<string>();
@@ -35,21 +34,18 @@ export function App() {
     <div className="relative flex min-h-full flex-col bg-card text-foreground">
       <AppBar
         floating={floating}
-        status={<LiveStatus live={context === P.context.primary.id} {...P.live} />}
+        status={<LiveStatus live {...P.live} />}
         logo={(
           <AppBarLogo href={P.homeHref}>
             <Wordmark />
           </AppBarLogo>
-        )}
-        switcher={(
-          <ContextSwitcher {...P.context} value={context} onSelect={(id) => { setContext(id); console.info('context', id); }} />
         )}
         tabs={<ScreenTabs {...nav} />}
         menu={<ScreenMenu {...nav} />}
         search={<SearchButton {...P.search} onOpen={() => console.info('search opened')} />}
         actions={(
           <>
-            {screen === 'overview' && <LiveStatus live={context === P.context.primary.id} {...P.live} />}
+            {screen === 'overview' && <LiveStatus live {...P.live} />}
             <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setScreen('activity'); }} />
             <AssistantButton label={P.assistant.label} controls={P.assistant.panelId} expanded={assistantOpen}
               onToggle={() => setAssistantOpen((open) => !open)} />

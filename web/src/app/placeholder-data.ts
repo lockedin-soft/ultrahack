@@ -3,9 +3,8 @@
  * The app has no backend yet. These values demonstrate the app bar and the synthetic incident workspace.
  * Replace them with real data when it exists. Keep components free of this file: they take everything through props.
  */
-import { CircleDotIcon, HistoryIcon, RadioIcon } from 'lucide-react';
 import type { IncidentData } from '@/incident/IncidentScreen';
-import type { ContextOption, Screen } from '@/navigation';
+import type { Screen } from '@/navigation';
 
 export const PLACEHOLDER = {
   homeHref: '#/',
@@ -17,17 +16,6 @@ export const PLACEHOLDER = {
     { id: 'activity', label: 'Activity' },
     { id: 'settings', label: 'Settings' },
   ] satisfies Screen[],
-  context: {
-    menuLabel: 'Data view',
-    primary: { id: 'live', label: 'Live data', icon: RadioIcon } satisfies ContextOption,
-    secondary: { id: 'recorded', label: 'Recorded session', icon: HistoryIcon } satisfies ContextOption,
-    items: [
-      { id: 'item-1', label: 'Sample item one', icon: CircleDotIcon },
-      { id: 'item-2', label: 'Sample item two with a longer title that wraps in the menu', icon: CircleDotIcon },
-      { id: 'item-3', label: 'Sample item three', icon: CircleDotIcon },
-    ] satisfies ContextOption[],
-  },
-
   search: { placeholder: 'Search...', label: 'Search everything' },
   notifications: { label: 'Notifications', count: 3 },
   assistant: { label: 'Assistant', panelId: 'assistant-panel' },
