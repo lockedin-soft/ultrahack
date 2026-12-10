@@ -146,8 +146,8 @@ function tabLog(tab: string, filter: (text: string) => boolean = () => true): Lo
 
 const KIND: Record<SourceMessage['kind'], SourceKind> = { chat: 'chat', call: 'call', email: 'email', transcript: 'transcript', note: 'note', social: 'social', press: 'press' };
 
-function messages(match: RegExp): LogEntry[] {
-  return MESSAGES.filter((m) => match.test(`${m.channel} ${m.text}`)).map((m, index) => ({
+function messages(match?: RegExp): LogEntry[] {
+  return MESSAGES.filter((m) => !match || match.test(`${m.channel} ${m.text}`)).map((m, index) => ({
     id: `${m.file}-${m.time}-${index}`, at: m.time, kind: KIND[m.kind], title: m.text, lang: m.lang === 'en' ? undefined : m.lang,
     source: m.channel, sender: m.sender, disputed: DISPUTED.test(m.text),
   }));
@@ -666,6 +666,8 @@ const INCIDENTS = DEFS.map(build);
 const CRISIS_LOG = byTime([
   ...Object.keys(TABS).flatMap((tab) => tabLog(tab)),
 ]);
+
+export const WINTER_STORM_ACTIVITY = [...CRISIS_LOG, ...messages()];
 
 export const WINTER_STORM: Crisis = {
   id: 'SYN-2027-S1',

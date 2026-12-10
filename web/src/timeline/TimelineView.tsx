@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Info, Pause, Play, SkipBack } from 'lucide-react';
+import { ChevronDown, Info, Pause, Play, SkipBack } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Pressable } from '@/components/ui/pressable';
 import { Separator } from '@/components/ui/separator';
@@ -14,6 +15,10 @@ export type TimelineEvent = {
   time: number;
   text: string;
   source: string;
+  original?: string;
+  reporter?: string;
+  language?: string;
+  disputed?: boolean;
   icon?: ReactNode;
 };
 
@@ -209,20 +214,54 @@ export function TimelineView({
           </div>
           {log.length ? (
             <ol className="divide-y rounded-md border">
-              {log.map((event) => (
-                <li key={event.id}>
-                  <Pressable aria-current={event.id === selection && time === event.time || undefined}
-                    className="grid w-full grid-cols-[--spacing(13)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 px-4 py-3 text-left text-sm hover:bg-strip aria-current:bg-secondary narrow:grid-cols-[--spacing(16)_minmax(0,1fr)_minmax(0,24%)]"
-                    onClick={() => seek(event.time, event.id)}>
-                    <time className="t font-semibold text-muted-foreground">{formatTime(event.time)}</time>
-                    <span className="flex min-w-0 items-center gap-2 break-words">
-                      {event.icon && <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-secondary text-text-secondary [&_svg]:size-3.5">{event.icon}</span>}
-                      <span className="min-w-0">{event.text}</span>
-                    </span>
-                    <span className="col-start-2 truncate text-ui text-muted-foreground narrow:col-start-3 narrow:text-right" title={event.source}>{event.source}</span>
-                  </Pressable>
-                </li>
-              ))}
+              {log.map((event) => {
+                const expanded = event.id === selection && time === event.time;
+                const detailId = `${logId}-${event.id.replaceAll(' ', '-')}`;
+                return (
+                  <li key={event.id}>
+                    <Pressable aria-expanded={expanded} aria-controls={detailId}
+                      className="grid w-full grid-cols-[--spacing(13)_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 py-3 text-left text-sm hover:bg-strip aria-expanded:bg-secondary narrow:grid-cols-[--spacing(16)_minmax(0,1fr)_minmax(0,24%)_auto]"
+                      onClick={() => seek(event.time, expanded ? undefined : event.id)}>
+                      <time className="t font-semibold text-muted-foreground">{formatTime(event.time)}</time>
+                      <span className="flex min-w-0 items-start gap-2">
+                        {event.icon && <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-secondary text-text-secondary [&_svg]:size-3.5">{event.icon}</span>}
+                        <span className="grid min-w-0 gap-1">
+                          <span className="line-clamp-2 wrap-anywhere">{event.text}</span>
+                          {(event.disputed || event.language) && <span className="flex flex-wrap gap-1.5">
+                            {event.disputed && <Badge variant="conflict" shape="square" size="tag">Disputed</Badge>}
+                            {event.language && <Badge variant="outline" shape="square" size="tag" className="uppercase">{event.language}</Badge>}
+                          </span>}
+                        </span>
+                      </span>
+                      <span className="col-start-2 row-start-2 grid min-w-0 text-ui text-muted-foreground narrow:col-start-3 narrow:row-start-1 narrow:text-right">
+                        {event.reporter && <span className="truncate text-text-secondary">{event.reporter}</span>}
+                        <span className="truncate" title={event.source}>{event.source}</span>
+                      </span>
+                      <ChevronDown aria-hidden="true" className={cn('col-start-3 row-start-1 size-4 text-muted-foreground narrow:col-start-4', expanded && 'rotate-180')} />
+                    </Pressable>
+                    <div id={detailId} hidden={!expanded} className="border-t bg-strip px-4 py-4">
+                      {expanded && (
+                        <div className="grid gap-3">
+                          <dl className="flex flex-wrap gap-x-6 gap-y-2 text-ui">
+                            <div>
+                              <dt className="text-muted-foreground">Source</dt>
+                              <dd className="wrap-anywhere">{event.source}</dd>
+                            </div>
+                            {event.reporter && <div>
+                              <dt className="text-muted-foreground">Reported by</dt>
+                              <dd className="wrap-anywhere">{event.reporter}</dd>
+                            </div>}
+                          </dl>
+                          <div>
+                            <h3 className="mb-1 text-ui text-muted-foreground">Source message</h3>
+                            <p className="text-sm wrap-anywhere whitespace-pre-wrap">{event.original ?? event.text}</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           ) : <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">{labels.empty}</p>}
         </section>

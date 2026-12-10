@@ -4,15 +4,15 @@ import { SOURCE_ICON } from '@/incident/TimelineLog';
 import { clockOf, seconds } from '@/incident/model';
 import { TimelineView } from '@/timeline/TimelineView';
 import { PLACEHOLDER } from './placeholder-data';
-import { WINTER_STORM } from './winter-storm/crisis';
+import { WINTER_STORM, WINTER_STORM_ACTIVITY } from './winter-storm/crisis';
 
 // Placeholder replay assembled from the bundled winter-storm exercise.
 const start = seconds(WINTER_STORM.start);
 const end = seconds(WINTER_STORM.end);
 const defaultTime = seconds(WINTER_STORM.initial);
-const events = WINTER_STORM.log.map(({ id, at, title, source, kind }) => {
+const events = WINTER_STORM_ACTIVITY.map(({ id, at, title, original, source, sender, lang, disputed, kind }) => {
   const Icon = SOURCE_ICON[kind];
-  return { id, time: seconds(at), text: title, source, icon: <Icon /> };
+  return { id, time: seconds(at), text: title, original, source, reporter: sender, language: lang, disputed, icon: <Icon /> };
 });
 const milestoneLabels: Record<string, string> = {
   '13:45': 'Code orange',
@@ -38,7 +38,7 @@ const labels = {
   help: 'Press play or drag the white line to see earlier events. Back to end shows the last state.',
   log: 'Log',
   empty: 'No events recorded by this time.',
-  count: (count: number) => `${count} ${count === 1 ? 'event' : 'events'}, newest first. Select a change to move the playhead.`,
+  count: (count: number) => `${count} ${count === 1 ? 'event' : 'events'}, newest first. Select an event to read the full message and move the playhead.`,
   jump: (time: string, text: string) => `Jump to ${time} ${text}`,
 };
 
