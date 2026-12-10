@@ -337,13 +337,84 @@ def test_decisions_sdk_sends_single_v1beta_request(monkeypatch, status_code):
     assert request.method == "POST" and request.url.path == "/v1beta/decisions"
 
 
-def register_item(client, metadata):
+def register_item(client, metadata, *, body=CASES[5][0]):
     upload = {"run_id": str(uuid4()), "dataset_id": DATASET_ID, "scenario_ids": [S1],
               "config_version": "grid-v1", "model_version": "relevance-replay", "scenario_id": S1,
               "path": f"{SCENARIOS[S1]}/teams/inspection.json", "channel": "teams", "sha256": "b" * 64,
               "error": None, "records": [{"locator": "/messages/0", "conversation": "Operations",
-                 "body": CASES[5][0], "source_time": None, "source_time_text": None, "metadata": metadata}]}
+                 "body": body, "source_time": None, "source_time_text": None, "metadata": metadata}]}
     return api(client, "POST", "/api/source-evidence", json=upload)
+
+
+@pytest.mark.parametrize(("field", "unsupported"), [
+    ("affected_scope", "both_confirmation_status"),
+    ("cross_region_safety", "yes_confirmation_status"),
+])
+def test_ingestion_rejects_confirmation_only_support_and_allows_retry(client, relevance_env, field, unsupported):
+    metadata = {"confirmation_status": "unconfirmed"}
+    uploaded = register_item(client, metadata)
+    [identifier] = uploaded["record_ids"]
+    path = route(identifier)
+    params = {"input_revision": uploaded["relevance"][identifier]}
+
+    def choose_confirmation(_, answers):
+        answer = answers[field]
+        answer["choice"] = unsupported
+        answer["probabilities"] = dict.fromkeys(answer["probabilities"], 0.0) | {unsupported: 1.0}
+
+    relevance_env.failure = choose_confirmation
+    failed = api(client, "POST", path, params=params)
+    assert failed["status"] == "failed"
+    assert failed["error"] == "invalid_decisions_response"
+    assert failed["result"] is None
+    [request] = relevance_env.calls
+    assert json.loads(request["input"])["item"]["metadata"] == metadata
+    assert all(unsupported not in option["criteria"] for option in request["questions"].values())
+    stored = api(client, "GET", path)
+    assert stored["item"]["metadata"] == metadata
+    [assessment] = stored["assessments"]
+    assert assessment["status"] == "failed" and assessment["result"] is None
+
+    relevance_env.failure = None
+    completed = api(client, "POST", path, params=params)
+    assert completed["status"] == "completed"
+    assert completed["input_revision"] == failed["input_revision"]
+    assert completed["policy_version"] == failed["policy_version"]
+    assert completed["result"]["affected_scope"] == "unknown"
+    assert completed["result"]["cross_region_safety"] is False
+    assert completed["result"]["effective_regional"] == {"noord": "none", "sud": "none"}
+    assert len(api(client, "GET", path)["assessments"]) == 1
+    assert len(relevance_env.calls) == 2
+
+
+@pytest.mark.parametrize(("index", "scope"), [(10, "noord"), (13, "unknown")])
+def test_ingestion_retains_unconfirmed_safety_alert_with_source_evidence(client, relevance_env, index, scope):
+    metadata = {"confirmation_status": "unconfirmed"}
+    body = CASES[index][0]
+    uploaded = register_item(client, metadata, body=body)
+    [identifier] = uploaded["record_ids"]
+    path = route(identifier)
+    completed = api(client, "POST", path, params={"input_revision": uploaded["relevance"][identifier]})
+    assert completed["status"] == "completed"
+
+    [request] = relevance_env.calls
+    payload = json.loads(request["input"])
+    assert payload["item"]["metadata"] == metadata
+    assert "confirmation_status" not in payload["evidence"]
+    stored = api(client, "GET", path)
+    assert stored["item"]["metadata"] == metadata
+    assert stored["item"]["body"] == body
+    [assessment] = stored["assessments"]
+    assert assessment["status"] == "completed"
+    result = assessment["result"]
+    assert result["affected_scope"] == scope
+    assert result["cross_region_safety"] is True
+    assert result["effective_regional"] == {"noord": "direct", "sud": "direct"}
+    assert result["cross_region_safety_support"]["evidence"] == [payload["evidence"]["e1"]]
+    if scope == "noord":
+        assert result["affected_scope_support"]["evidence"] == [payload["evidence"]["e1"]]
+    else:
+        assert result["affected_scope_support"] is None
 
 
 @pytest.mark.parametrize(("field", "label", "reference"), [
