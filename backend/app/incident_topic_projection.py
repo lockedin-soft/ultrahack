@@ -1,6 +1,6 @@
 """Build and persist incident topic decisions from imported S1 evidence."""
 
-from bisect import insort
+from bisect import bisect_left, insort
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -114,6 +114,32 @@ def _source_time(row, sources) -> datetime | None:
     return None if meta.get("time_uncertainty") else row["source_time"]
 
 
+def _changed_opening_cutoffs(conn: Connection, scope: dict, sources, known_at: datetime,
+                            openings: list) -> dict[str, datetime]:
+    if not openings:
+        return {}
+    opening_times = [report.available_at for _, report in openings]
+    # Workbook rows may need their time decoded from the original clock text.
+    rows = conn.execute(text("""
+        SELECT r.*, t.valid_at AS saved_valid_at, t.known_at AS saved_known_at
+        FROM incident_topic_events t JOIN import_records r ON r.id = t.record_id
+        WHERE t.scenario_id = :scenario_id AND t.projection_id = :projection_id
+          AND t.known_at <= :known_at
+          AND (r.channel = 'logging' OR (r.source_time >= :earliest AND r.source_time < :latest))
+    """), {**scope, "known_at": known_at, "earliest": min(opening_times) - timedelta(hours=1),
+           "latest": max(opening_times)}).mappings()
+    changed = {}
+    for row in rows:
+        source_time = _source_time(row, sources)
+        if source_time is None:
+            continue
+        new_cutoff = _reviewed_opening_cutoff(row["body"], source_time, openings, row["saved_known_at"])
+        if new_cutoff != row["saved_valid_at"]:
+            # Repair from the earlier position so reordering also refreshes following decisions.
+            changed[row["id"]] = min(new_cutoff, row["saved_valid_at"])
+    return changed
+
+
 def projection_status(conn: Connection, scope: dict, sources, reviewed_rows) -> str:
     saved = conn.execute(text("""
         SELECT count(*) > 0 AS generated, bool_or(NOT starts_with(version, :prefix)) AS stale
@@ -132,6 +158,9 @@ def projection_status(conn: Connection, scope: dict, sources, reviewed_rows) -> 
             row["body"], source_time, openings, row["available_known_at"],
         ) <= scope["valid_at"]:
             return "partial"
+    changed = _changed_opening_cutoffs(conn, scope, sources, scope["known_at"], openings)
+    if any(cutoff <= scope["valid_at"] for cutoff in changed.values()):
+        return "partial"
     return "ready"
 
 
@@ -190,12 +219,14 @@ def _topic_inputs(conn: Connection, scope: dict, sources, known_at: datetime, op
     return sorted(inputs, key=lambda item: item.replay_order)
 
 
-def _first_affected_event(saved: list, inputs: list[TopicInput]) -> int:
-    for index, event in enumerate(saved):
-        order = event["known_at"], event["valid_at"], event["record_id"]
-        if any(item.replay_order < order and item.valid_at <= event["valid_at"] for item in inputs):
+def _first_affected_event(saved: list, inputs: list[TopicInput], changed_cutoffs: dict[str, datetime]) -> int:
+    orders = [(event["known_at"], event["valid_at"], event["record_id"]) for event in saved]
+    start = min((bisect_left(orders, (known_at, changed_cutoffs[record_id], record_id))
+                 for known_at, _, record_id in orders if record_id in changed_cutoffs), default=len(saved))
+    for index, order in enumerate(orders[:start]):
+        if any(item.replay_order < order and item.valid_at <= order[1] for item in inputs):
             return index
-    return len(saved)
+    return start
 
 
 def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
@@ -204,10 +235,15 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
     saved = topic_events(conn, scope, cutoff=False)
     if not regenerate and any(row["version"] != version for row in saved):
         raise ValueError("Saved topic decisions use a different model or projection version. Run with --regenerate.")
-    reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], known_at)
+    # Check all saved decisions even if the caller asks for a shorter knowledge window.
+    review_horizon = max(known_at, saved[-1]["known_at"]) if saved else known_at
+    reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], review_horizon)
     openings = _reviewed_openings(sources, reviewed)
     inputs = _topic_inputs(conn, scope, sources, known_at, openings)
-    start = 0 if regenerate else _first_affected_event(saved, inputs)
+    start = 0
+    if not regenerate:
+        changed = _changed_opening_cutoffs(conn, scope, sources, review_horizon, openings)
+        start = _first_affected_event(saved, inputs, changed)
     if start == len(saved):
         return _save_events(conn, scope, sources, reviewed, inputs, saved, version, allowance)
 

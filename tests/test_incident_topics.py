@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from backend.app import main
+from backend.app import incident_topic_projection, main
 from backend.app.incident_topic_projection import project_topics
 from backend.import_dataset import (
     DATASET_ID,
@@ -237,13 +237,12 @@ def test_held_out_topic_replay_uses_source_and_entity_context(client, scenario):
     assert "reference" in next(x for x in alias_candidates if x["title"] == "Alder Point operating state")["retrieved_by"]
 
 
-def test_reviewed_offshore_passages_keep_forecast_measurement_and_recovery_distinct(client, scenario):
+def _reviewed_offshore_inputs():
     review_file = Path(__file__).with_name("fixtures") / "s1-incident-report-review.json"
     review = json.loads(review_file.read_text())
     indexed = {item["key"]: item for item in review["reports"]}
     expectation = review["topic_expectations"]["offshore_generation_loss"]
-    quotes = {}
-    registered = {}
+    inputs = {}
     for key in expectation["passages"]:
         item = indexed[key]
         path = DEFAULT_ROOT / SCENARIOS[S1] / item["file"]
@@ -253,12 +252,20 @@ def test_reviewed_offshore_passages_keep_forecast_measurement_and_recovery_disti
         assert record.body.count(item["quote"]) == 1
         # The pinned control-room workbook registers before conversational extraction reaches the forecast.
         known = "12:01" if channel == "logging" else record.source_time.strftime("%H:%M")
-        projection_id, identifier = scenario({
-            "path": item["file"], "locator": record.locator, "body": record.body,
-            "conversation": record.conversation, "time": known, "known": known,
-        }, original=record, extract=channel != "logging")
-        quotes[record.body] = key, item["quote"]
-        registered[key] = identifier
+        inputs[key] = item, record, known
+    return expectation, inputs
+
+
+def _seed_offshore_report(scenario, source, *, model_version="fixture", extract=True):
+    item, record, known = source
+    return scenario({
+        "path": item["file"], "locator": record.locator, "body": record.body,
+        "conversation": record.conversation, "time": known, "known": known, "model_version": model_version,
+    }, original=record, extract=extract)
+
+
+def _offshore_model(expectation, inputs):
+    quotes = {record.body: (key, item["quote"]) for key, (item, record, _) in inputs.items()}
 
     def respond(request):
         key, quote = quotes[request["record"]["text"]]
@@ -269,8 +276,17 @@ def test_reviewed_offshore_passages_keep_forecast_measurement_and_recovery_disti
             "title": "Offshore generation loss", "state_key": expectation["passages"][key],
             "reason": "The source follows the same offshore generation loss",
         }]
+    return RecordedModel(respond)
 
-    result = project_topics(main.database(), S1, projection_id, RecordedModel(respond), Decimal(1), at("23:00", 20))
+
+def test_reviewed_offshore_passages_keep_forecast_measurement_and_recovery_distinct(client, scenario):
+    expectation, inputs = _reviewed_offshore_inputs()
+    registered = {}
+    for key, source in inputs.items():
+        projection_id, identifier = _seed_offshore_report(scenario, source, extract=key != "offshore_confirmed")
+        registered[key] = identifier
+    result = project_topics(main.database(), S1, projection_id, _offshore_model(expectation, inputs),
+                            Decimal(1), at("23:00", 20))
     assert result["complete"] is True
     assert result["processed"] == 4
     params = {"scenario_id": S1, "projection_id": projection_id, "known_at": at("23:00", 20).isoformat()}
@@ -300,8 +316,92 @@ def test_reviewed_offshore_passages_keep_forecast_measurement_and_recovery_disti
     assert "1.9 GW" in after["summary"][0]["text"]
     assert after["summary"][0]["source_id"] == after["evidence"][-1]["id"]
     assert restored["summary"][0]["key"] == "recovery"
-    assert restored["evidence"][1]["record_locator"] == indexed["offshore_confirmed"]["locator"]
+    assert restored["evidence"][1]["record_locator"] == inputs["offshore_confirmed"][0]["locator"]
     assert restored["evidence"][1]["role"] == "CCP"
+
+
+@pytest.mark.parametrize("incremental_method", ["incremental", "previous-head"])
+def test_backfilled_offshore_opening_matches_clean_replay(client, scenario, monkeypatch, incremental_method):
+    expectation, inputs = _reviewed_offshore_inputs()
+    forecast, opening, correction = ("offshore_forecast", "offshore_confirmed", "offshore_correction")
+    engine = main.database()
+    budget = Decimal(1)
+    horizon = at("21:00", 20)
+    cutoffs = [
+        ("13:49", "21:00"), ("15:00", "12:00"), ("15:00", "13:24"), ("13:50", "13:25"),
+        ("14:04", "21:00"), ("15:00", "14:04"), ("14:05", "14:05"), ("15:00", "21:00"),
+    ]
+
+    def run(method):
+        def seed(key):
+            return _seed_offshore_report(scenario, inputs[key], model_version=method)
+
+        model = _offshore_model(expectation, inputs)
+        projection_id, forecast_id = seed(forecast)
+        scope = {"scenario_id": S1, "projection_id": projection_id}
+        if method != "clean":
+            initial = project_topics(engine, S1, projection_id, model, budget, at("13:30", 20))
+            assert initial["complete"] is True and initial["processed"] == 1
+            audit = _at_cutoffs(client, "/api/incident-topic-decisions", scope, known="13:30").json()["decisions"]
+            decision, = audit
+            assert decision["source"]["record_id"] == forecast_id
+            assert decision["outcome"] == "unresolved" and not model.calls
+        _, opening_id = seed(opening)
+        _, correction_id = seed(correction)
+        incidents = _at_cutoffs(client, "/api/incident-topic-incidents", scope).raise_for_status().json()["incidents"]
+        incident, = incidents
+        assert incident["trigger"]["record_id"] == opening_id
+        route = f"/api/incidents/{incident['id']}/topics"
+        if method == "previous-head":
+            # Reproduce the old saved projection with all receipts consumed and the forecast unresolved.
+            with monkeypatch.context() as previous:
+                previous.setattr(incident_topic_projection, "_changed_opening_cutoffs", lambda *_: {})
+                assert project_topics(engine, S1, projection_id, model, budget, horizon)["processed"] == 2
+            assert [call["record"]["text"] for call in model.calls] == [inputs[key][1].body for key in (opening, correction)]
+            model.calls.pop()  # The earlier opening is retained, and the correction is replayed.
+            status = _at_cutoffs(client, route, scope).raise_for_status().json()
+            assert status["projection_status"] == "partial"
+        elif method == "incremental":
+            with pytest.raises(ValueError, match="Recovery requires --known-at"):
+                project_topics(engine, S1, projection_id, model, budget, at("12:45", 20))
+        completed = project_topics(engine, S1, projection_id, model, budget, horizon)
+        assert completed["complete"] is True
+        assert completed["processed"] == (2 if method == "previous-head" else 3)
+        assert project_topics(engine, S1, projection_id, model, budget, horizon)["processed"] == 0
+        snapshots = {}
+        for valid, known in cutoffs:
+            response = _at_cutoffs(client, route, scope, valid=valid, known=known)
+            if (valid, known) in cutoffs[:2]:
+                assert response.status_code == 404
+                continue
+            snapshot = response.raise_for_status().json()
+            assert snapshot["projection_ready"] is True
+            snapshots[(valid, known)] = snapshot["topics"]
+        topic, = snapshots[("15:00", "21:00")]
+        assert [item["record_id"] for item in topic["evidence"]] == [forecast_id, opening_id, correction_id]
+        source_id = topic["evidence"][0]["id"]
+        source_route = f"{route}/{topic['id']}/sources/{source_id}"
+        assert _at_cutoffs(client, source_route, scope, valid="13:49").status_code == 404
+        assert _at_cutoffs(client, source_route, scope, known="13:24").status_code == 404
+        source = _at_cutoffs(client, source_route, scope, valid="13:50", known="13:25").json()["source"]
+        assert source["association_valid_at"] == "2027-01-19T13:50:00Z"
+        assert source["association_known_at"] == "2027-01-20T13:25:00Z"
+        assert source["quote"] == inputs[forecast][0]["quote"]
+        assert _at_cutoffs(client, route, scope, valid="14:04").json()["topics"] == snapshots[("14:04", "21:00")]
+        return snapshots, model.calls
+
+    clean, clean_calls = run("clean")
+    incremental, incremental_calls = run(incremental_method)
+    assert incremental == clean and incremental_calls == clean_calls
+    for cutoff, keys in {
+        ("15:00", "13:24"): [opening],
+        ("13:50", "13:25"): [forecast, opening],
+        ("14:04", "21:00"): [forecast, opening],
+        ("15:00", "14:04"): [forecast, opening],
+        ("14:05", "14:05"): [forecast, opening, correction],
+    }.items():
+        topic, = incremental[cutoff]
+        assert [item["quote"] for item in topic["evidence"]] == [inputs[key][0]["quote"] for key in keys]
 
 
 def test_replay_claim_corrections_and_disputes_stay_traceable(client, scenario):
