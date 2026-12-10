@@ -37,7 +37,7 @@ export type IncidentCardProps = {
 export function IncidentCard({ incident, metrics, timeFormat, onOpen, className }: IncidentCardProps) {
   const { id, level, title, location, summary, startedAt } = incident;
   return (
-    <Card size="sm" className={cn('h-full min-w-0', className)}>
+    <Card className={cn('h-full min-w-0', className)}>
       <CardHeader className="flex items-center justify-between gap-2">
         <IncidentLevelBadge level={level} />
         <IncidentTime iso={startedAt} format={timeFormat} />
@@ -45,7 +45,7 @@ export function IncidentCard({ incident, metrics, timeFormat, onOpen, className 
       <CardContent className="flex min-w-0 flex-1 flex-col gap-1">
         <CardTitle role="heading" aria-level={3} className="truncate" title={title}>{title}</CardTitle>
         <CardDescription className="truncate" title={location}>{location}</CardDescription>
-        <p className="mt-1 line-clamp-2 text-ui text-text-secondary">{summary}</p>
+        <p className="mt-1 line-clamp-2 text-sm text-text-secondary">{summary}</p>
       </CardContent>
       <CardFooter className="justify-between gap-2">
         <IncidentMetricList metrics={metrics} values={incident.metrics} />

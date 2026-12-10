@@ -36,8 +36,9 @@ export function IncidentDashboard({
   );
 
   return (
-    <section aria-labelledby={titleId} className={cn('flex flex-col gap-4', className)}>
-      <h1 id={titleId} className="text-title tracking-tighter">{title}</h1>
+    // font-display-scope: the dashboard follows the card design reference, set in the display font (Outfit).
+    <section aria-labelledby={titleId} className={cn('font-display-scope flex flex-col gap-4', className)}>
+      <h1 id={titleId} className="text-title font-medium">{title}</h1>
       {status === 'error' && (
         <Alert variant="destructive">
           <CircleAlertIcon />
