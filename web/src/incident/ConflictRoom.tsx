@@ -28,7 +28,7 @@ export function ConflictRoom({ conflictId, onClose, onOpenIncident }: {
   const conflict = incident?.conflicts.find(({ id }) => id === conflictId);
   return (
     <Sheet open={Boolean(conflict)} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 data-[side=right]:narrow:max-w-xl">
+      <SheetContent side="right" className="font-display-scope w-full gap-0 overflow-y-auto p-0 data-[side=right]:narrow:max-w-xl">
         {incident && conflict && <Room key={conflict.id} incident={incident} conflict={conflict} onOpenIncident={() => { onClose(); onOpenIncident(incident.id); }} />}
       </SheetContent>
     </Sheet>
@@ -59,7 +59,7 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
         <span className="text-2xs text-muted-foreground">Acting as</span>
         <Select value={actingAs} onValueChange={setActingAs}>
           <SelectTrigger size="sm" className="min-w-56" aria-label="Person you act as"><SelectValue /></SelectTrigger>
-          <SelectContent>
+          <SelectContent className="font-display-scope">
             {roster.map((person) => <SelectItem key={person.id} value={person.id}>{person.name} · {person.cell}{person.lead ? ' · lead' : ''}</SelectItem>)}
           </SelectContent>
         </Select>
