@@ -23,6 +23,7 @@ from .import_document_evidence import validate_candidate as validate_document_ca
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
 from .import_interpretation import CONTEXT_LIMIT, DOCUMENT_CHANNELS, VERSION, References, available, candidate_parts, interpret, messages
 from .import_sources import Record
+from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -420,10 +421,13 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
                "output": dumps(output) if status == "failed" and output is not None else None})
         if status == "accepted":
             # Serialize matching and appending history across concurrent client runs.
+            # Only supplement a parsed empty result; failed or rejected model output keeps its diagnostics.
+            fallback = pending_resource_evidence(record) if not candidates else []
             conn.execute(text("SELECT projection_id FROM import_projections WHERE projection_id = :id FOR NO KEY UPDATE"),
                          {"id": run["projection_id"]})
-            rejected = _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs,
-                                          run["projection_id"], document_contract=document_contract)
+            rejected = _submit_candidates(engine, conn, attempt, candidates or fallback, record, context, config, refs,
+                                          run["projection_id"], document_contract=document_contract and not fallback,
+                                          fallback_rule=PENDING_RESOURCES_POLICY if fallback else None)
             if rejected:
                 status, error = "rejected_candidates", f"{rejected} candidate(s) rejected"
                 conn.execute(text("UPDATE import_extractions SET status = :status, error = :error WHERE id = :id"),
@@ -437,7 +441,7 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
 
 
 def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection, *,
-                       document_contract: bool) -> int:
+                       document_contract: bool, fallback_rule: str | None) -> int:
     rejected = 0
     projected = {}
     parts = ((candidate, part) for candidate in candidates
@@ -450,6 +454,8 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
             if document_contract:
                 validate_document_candidate(candidate)
             result = interpret(part, record, context, config, refs)
+            if fallback_rule:
+                result["extraction_rule"] = fallback_rule
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
             if result["projectable"]:
                 identity = dumps((result["name"], result["resolved_subject_id"], result["value"], result["event_at"]))

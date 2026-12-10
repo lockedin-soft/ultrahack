@@ -749,24 +749,24 @@ class _DocumentImport:
         return result
 
 
-def _submit_source_records(client, path, scenario, records):
+def _submit_source_records(client, path, scenario, records, *, channel="teams", with_context=True):
     run = str(uuid4())
     registered = client.post("/api/source-evidence", headers=AUTH, json={
         "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [scenario], "config_version": "grid-v1",
-        "model_version": "manual-qa", "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/teams/{path}",
-        "channel": "teams", "sha256": sha256(json.dumps(records).encode()).hexdigest(),
+        "model_version": "manual-qa", "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/{channel}/{path}",
+        "channel": channel, "sha256": sha256(json.dumps(records).encode()).hexdigest(),
         "error": None, "records": records,
     }).raise_for_status().json()
     ids = registered["record_ids"]
 
     def submit(index, candidates):
-        record, context = ids[index], ids[:index]
+        record, context = ids[index], ids[:index] if with_context else []
         prepared = client.get(f"/api/source-evidence/{record}/extraction", headers=AUTH,
                               params={"run_id": run, "context_ids": context}).raise_for_status().json()
         prompt = json.loads(prepared["messages"][1]["content"])
         assert prompt["current"]["locator"] == records[index]["locator"]
         assert [(r["record_id"], r["locator"]) for r in prompt["preceding"]] == [
-            (rid, rec["locator"]) for rid, rec in zip(context, records[:index], strict=True)
+            (rid, rec["locator"]) for rid, rec in zip(context, records[:len(context)], strict=True)
         ]
         client.post("/api/claims", headers=AUTH, json={"source_extraction": {
             "run_id": run, "record_id": record, "context_ids": context,
@@ -962,6 +962,58 @@ def test_email_prompt_keeps_original_nonblank_slots_and_proposal_evidence(client
     assert promoted["rejection"] == "explicitly proposed wording must be planned"
     assert invented["rejection"] == "unsupported document evidence kind, modality or name"
     assert actual["interpretation"]["modality"] == "asserted"
+
+
+def test_workbook_empty_result_keeps_pinned_pending_resource_as_evidence(client, dataset):
+    path = "Crisis_Logging_SYN-2027-S1.xlsx"
+    row, = [r for r in _sample(S1, f"logging/{path}") if r.locator == "'SUD Bastogne 220 kV'!11:11"]
+    assert row.metadata["row_hidden"]
+    records = [{"locator": row.locator, "conversation": row.conversation, "body": row.body,
+                "source_time": row.source_time.isoformat() if row.source_time else None, "source_time_text": row.source_time_text,
+                "metadata": row.metadata}]
+    _, ids, submit = _submit_source_records(client, path, S1, records, channel="logging")
+    evidence, = submit(0, {"candidates": []})
+    item = evidence["interpretation"]
+    citation = item["citation"]
+    assert citation["record_id"] == ids[0] and citation["locator"] == "'SUD Bastogne 220 kV'!D11"
+    assert citation["quote"] == row.body[citation["start"]:citation["end"]] == "canons à chaleur toujours attendus"
+    assert item["extraction_rule"] == "workbook-pending-resources-v1"
+    assert (item["kind"], item["name"], item["modality"]) == ("communication", "work_update", "asserted")
+    assert evidence["claim_id"] is None and "grouping" not in item and item["corrects_record_id"] is None
+    assert not _query("SELECT id FROM ontology_tasks") and not _query("SELECT id FROM claims")
+
+
+def test_workbook_pending_fallback_uses_only_authored_cells_and_preserves_rejection(client, dataset, tmp_path):
+    path = tmp_path / "resources.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Equipment still awaited"
+    for cell_values in [
+        ("Tools still awaited",),
+        ("Onderdelen nog niet ontvangen",),
+        ("Tools received",),
+        ("Equipment", "still awaited"),
+        ('="Tools still awaited"',),
+        ("Tools not yet received",),
+    ]:
+        sheet.append(cell_values)
+    book.save(path)
+    rows = parse_dataset_source(tmp_path, path, "logging", path.read_bytes())
+    records = [{"locator": r.locator, "conversation": r.conversation, "body": r.body, "metadata": r.metadata,
+                "source_time": f"2027-01-19T13:00:{i:02}Z", "source_time_text": None}
+               for i, r in enumerate(rows)]
+    _, _, submit = _submit_source_records(client, path.name, S1, records, channel="logging", with_context=False)
+    for i, wanted in [(0, "Tools still awaited"), (1, "Onderdelen nog niet ontvangen")]:
+        accepted, = submit(i, [])
+        assert accepted["interpretation"]["citation"]["quote"] == wanted
+        assert accepted["claim_id"] is None
+    for i in (2, 3, 4):
+        assert not submit(i, [])
+    rejected, = submit(5, [{"kind": "work", "modality": "planned", "name": "supply", "line": 99}])
+    assert rejected["rejection"] == "source line is outside the cited record"
+    assert rejected["interpretation"] is None
+    _, _, other = _submit_source_records(client, "resources.txt", S1, records[:1], channel="notes")
+    assert not other(0, [])
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):

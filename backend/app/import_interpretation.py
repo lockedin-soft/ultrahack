@@ -17,6 +17,7 @@ from ..import_dataset import LOCAL_ZONE
 from .claims import _claim_value_matches, iso, loads
 from .import_document_evidence import NAMES as DOCUMENT_EVIDENCE_NAMES
 from .import_grouping import OCCURRENCE_STATES, evidence_only_source
+from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
 
 VERSION = "conversational-v10"
 DOCUMENT_VERSION = "document-v4"
@@ -269,6 +270,8 @@ def messages(current: Any, context: list, config: dict, references: References) 
     if document:
         # Version document interpretation separately so conversational receipts remain reusable.
         payload["document_version"] = DOCUMENT_VERSION
+        if is_workbook_row(current):
+            payload["evidence_fallback"] = PENDING_RESOURCES_POLICY
         if _monitoring_row(current):
             payload["time_policy_version"] = MONITORING_TIME_VERSION
         if evidence_only:
