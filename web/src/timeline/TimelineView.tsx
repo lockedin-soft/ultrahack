@@ -17,8 +17,15 @@ export type TimelineEvent = {
   icon?: ReactNode;
 };
 
+type TimelineMilestone = {
+  time: number;
+  label: string;
+  detail: string;
+};
+
 type TimelineViewProps = {
   events: readonly TimelineEvent[];
+  milestones: readonly TimelineMilestone[];
   start: number;
   end: number;
   time: number;
@@ -43,7 +50,7 @@ type TimelineViewProps = {
 };
 
 export function TimelineView({
-  events, start, end, time, tickInterval, playing, speed, speeds, formatTime,
+  events, milestones, start, end, time, tickInterval, playing, speed, speeds, formatTime,
   onSeek, onTogglePlayback, onRestart, onSpeedChange, labels,
 }: TimelineViewProps) {
   const titleId = useId();
@@ -51,6 +58,8 @@ export function TimelineView({
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [selection, setSelection] = useState<string>();
+  const [selectedMilestone, setSelectedMilestone] = useState<TimelineMilestone>();
+  const compact = width < 550;
   const span = Math.max(1, end - start);
   const position = (value: number) => `${100 * (value - start) / span}%`;
   const timeLabel = formatTime(time);
@@ -78,19 +87,20 @@ export function TimelineView({
   }, []);
 
   const markers = useMemo(() => {
-    const rows = [-Infinity, -Infinity, -Infinity];
-    return inRange.map((event) => {
-      const fraction = (event.time - start) / span;
-      const x = fraction * width;
-      const labelWidth = Math.min((event.text.length + 6) * 6.6 + 8, width * 0.28);
-      const left = Math.max(0, Math.min(x, width - labelWidth));
-      const row = rows.findIndex((previous) => left > previous + 6);
-      if (row >= 0) rows[row] = left + labelWidth;
-      return { event, row, left, labelWidth };
+    if (!width) return [];
+    let previousEnd = -Infinity;
+    return [...milestones].sort((a, b) => a.time - b.time).flatMap((milestone) => {
+      if (milestone.time < start || milestone.time > end) return [];
+      const x = (milestone.time - start) / span * width;
+      const labelWidth = compact ? 48 : milestone.label.length * 7 + 52;
+      const left = Math.max(0, Math.min(x - labelWidth / 2, width - labelWidth));
+      if (left < previousEnd + 12) return [];
+      previousEnd = left + labelWidth;
+      return [{ milestone, left, labelWidth }];
     });
-  }, [inRange, span, start, width]);
+  }, [compact, end, milestones, span, start, width]);
 
-  const tickStride = tickInterval * Math.max(1, Math.ceil(span / tickInterval / Math.max(1, width / 42)));
+  const tickStride = tickInterval * (compact ? 2 : 1);
   const ticks: number[] = [];
   if (tickStride > 0) {
     for (let tick = Math.ceil(start / tickStride) * tickStride; tick <= end; tick += tickStride) ticks.push(tick);
@@ -98,6 +108,7 @@ export function TimelineView({
 
   function seek(value: number, id?: string) {
     setSelection(id);
+    setSelectedMilestone(undefined);
     onSeek(value);
   }
 
@@ -116,11 +127,11 @@ export function TimelineView({
         <section aria-label={labels.region} className="grid gap-3.5 rounded-md border bg-strip px-5 pt-5 pb-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button size="icon" aria-label={playing ? labels.pause : labels.play} disabled={start >= end}
-              onClick={() => { setSelection(undefined); onTogglePlayback(); }}>
+              onClick={() => { setSelection(undefined); setSelectedMilestone(undefined); onTogglePlayback(); }}>
               {playing ? <Pause className="fill-current" /> : <Play className="fill-current" />}
             </Button>
             <Button variant="outline" size="icon" aria-label={labels.restart} disabled={start >= end}
-              onClick={() => { setSelection(undefined); onRestart(); }}><SkipBack /></Button>
+              onClick={() => { setSelection(undefined); setSelectedMilestone(undefined); onRestart(); }}><SkipBack /></Button>
             <time className="t ml-2 text-display font-semibold">{timeLabel}</time>
             <div className="ml-auto flex items-center gap-2">
               <ToggleGroup type="single" variant="selection" size="sm" spacing={0.5} className="border p-0.5"
@@ -137,22 +148,29 @@ export function TimelineView({
               </Tooltip>
             </div>
           </div>
-          <div ref={track} className="relative h-47.5 narrow:h-52.5">
-            {markers.map(({ event, row, left, labelWidth }) => (
-              <div key={event.id}>
-                {row >= 0 && (
-                  <Pressable title={event.text} aria-label={labels.jump(formatTime(event.time), event.text)}
-                    className={cn('absolute flex items-baseline gap-1.5 px-0.5 text-left text-ui hover:underline',
-                      event.time <= time ? 'text-foreground' : 'text-text-faint')}
-                    style={{ left, width: labelWidth, top: `calc(var(--spacing) * ${row * 5.25})` }}
-                    onClick={() => seek(event.time, event.id)}>
-                    <time className="t shrink-0 font-semibold">{formatTime(event.time)}</time>
-                    <span className="truncate">{event.text}</span>
-                  </Pressable>
-                )}
-                <Separator orientation="vertical" aria-hidden="true" className={cn('pointer-events-none absolute bottom-7',
-                  event.time <= time ? 'bg-text-faint' : 'bg-border')}
-                  style={{ left: position(event.time), top: `calc(var(--spacing) * ${row >= 0 ? row * 5.25 + 4.5 : 15.75})` }} />
+          <div ref={track} className="relative h-31 narrow:h-36">
+            {markers.map(({ milestone, left, labelWidth }) => (
+              <div key={milestone.time}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Pressable aria-label={labels.jump(formatTime(milestone.time), milestone.label)}
+                      aria-current={milestone === selectedMilestone || undefined}
+                      className={cn('absolute top-0 flex h-6 items-center justify-center gap-1.5 rounded-xs px-1 text-ui whitespace-nowrap hover:bg-secondary aria-current:bg-secondary',
+                        milestone.time <= time ? 'text-foreground' : 'text-muted-foreground')}
+                      style={{ left, width: labelWidth }}
+                      onClick={() => {
+                        seek(milestone.time);
+                        setSelectedMilestone(milestone);
+                      }}>
+                      <time className="t font-semibold">{formatTime(milestone.time)}</time>
+                      {!compact && <span>{milestone.label}</span>}
+                    </Pressable>
+                  </TooltipTrigger>
+                  {milestone !== selectedMilestone && <TooltipContent>{milestone.detail}</TooltipContent>}
+                </Tooltip>
+                <Separator orientation="vertical" aria-hidden="true"
+                  className="pointer-events-none absolute top-7 bottom-7 bg-line-strong"
+                  style={{ left: position(milestone.time) }} />
               </div>
             ))}
             <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-7 flex h-11 items-end gap-px border-b border-line-strong">
@@ -179,6 +197,9 @@ export function TimelineView({
               }}
               thumbProps={{ 'aria-label': labels.seek, 'aria-valuetext': timeLabel }} />
           </div>
+          {selectedMilestone && (
+            <p className="border-t pt-2.5 text-sm text-text-secondary" role="status">{selectedMilestone.detail}</p>
+          )}
         </section>
 
         <section className="grid gap-3.5" aria-labelledby={logId}>
