@@ -278,7 +278,7 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset)
 
         def complete(self, messages):
             current = json.loads(messages[1]["content"])["current"]
-            body = current["body"] if "body" in current else "\n".join(line for _, line in current["lines"])
+            body = current["body"] if "body" in current else "\n".join(slot["text"] for slot in current["lines"])
             if "OVD: ter plaatse Pepingen" in body:
                 claim = {"kind": "occurrence", "name": "safety_confirmation", "modality": "asserted",
                          "evidence": "Antwoord: ja, volledige post spanningsloos sinds 07u42.",
@@ -380,7 +380,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             else:
                 assert not request.get("evidence_only") and "operating_status" in request["properties"]
             calls.append(current["record_id"])
-            body = current["body"] if "body" in current else "\n".join(line for _, line in current["lines"])
+            body = current["body"] if "body" in current else "\n".join(slot["text"] for slot in current["lines"])
             candidate = None
             if "Checking current status." in body:
                 assert request["preceding"] == []
@@ -928,14 +928,25 @@ def test_email_prompt_keeps_original_nonblank_slots_and_proposal_evidence(client
 
         def complete(self, messages):
             current = json.loads(messages[1]["content"])["current"]
-            assert current["lines"] == [[i, line] for i, line in enumerate(lines, 1) if line.strip()]
-            slot, = [i for i, line in current["lines"] if "Proposed text" in line]
+            assert current["lines"] == [
+                {"line_id": i, "text": line} for i, line in enumerate(lines, 1) if line.strip()
+            ]
+            assert "integer line_id" in messages[0]["content"]
+            slot, = [item["line_id"] for item in current["lines"] if item["text"].startswith("EN:")]
+            outside_proposal, = [item["line_id"] for item in current["lines"] if item["text"].startswith("Important:")]
             blank = next(i for i, line in enumerate(lines, 1) if not line.strip())
-            proposal = {"kind": "communication", "name": "public_appeal_proposal", "modality": "planned"}
-            return json.dumps([{**proposal, "line": i} for i in (slot, blank, len(lines) + 1)]), Decimal(0)
+            proposal = {"kind": "communication", "name": "proposed_communication", "modality": "planned", "line": slot}
+            candidates = [
+                proposal, {**proposal, "line": blank}, {**proposal, "line": len(lines) + 1},
+                {**proposal, "line": [slot, lines[slot - 1]]},
+                {**proposal, "modality": "asserted"},
+                {**proposal, "kind": "work", "name": "invented_work_state"},
+                {**proposal, "line": outside_proposal, "name": "source_report", "modality": "asserted"},
+            ]
+            return json.dumps({"candidates": candidates}), Decimal(0)
 
     _run(client, Model(), root)
-    accepted, empty, outside = _query("""
+    accepted, empty, outside, pair, promoted, invented, actual = _query("""
         SELECT r.body, r.locator, c.interpretation, c.claim_id, c.rejection
         FROM import_records r JOIN import_extractions e ON e.record_id=r.id
         JOIN import_candidates c ON c.extraction_id=e.id ORDER BY c.ordinal
@@ -944,9 +955,13 @@ def test_email_prompt_keeps_original_nonblank_slots_and_proposal_evidence(client
     citation = accepted["interpretation"]["citation"]
     assert accepted["body"][citation["start"]:citation["end"]] == citation["quote"]
     assert citation["locator"] == "mime:1" and accepted["interpretation"]["modality"] == "planned"
-    assert all(row["claim_id"] is None for row in (accepted, empty, outside))
+    assert all(row["claim_id"] is None for row in (accepted, empty, outside, pair, promoted, invented, actual))
     assert empty["rejection"] == "a nonempty verbatim evidence quote is required"
     assert outside["rejection"] == "source line is outside the cited record"
+    assert pair["rejection"] == "source line must be a positive integer"
+    assert promoted["rejection"] == "explicitly proposed wording must be planned"
+    assert invented["rejection"] == "unsupported document evidence kind, modality or name"
+    assert actual["interpretation"]["modality"] == "asserted"
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):

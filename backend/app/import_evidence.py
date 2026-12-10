@@ -19,8 +19,9 @@ from sqlalchemy import Connection, Engine, text
 
 from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, dumps, iso, submit_claim, utc_now
-from .import_grouping import POLICY_VERSION, apply_grouping, validate_origin_metadata
-from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, candidate_parts, interpret, messages
+from .import_document_evidence import validate_candidate as validate_document_candidate
+from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
+from .import_interpretation import CONTEXT_LIMIT, DOCUMENT_CHANNELS, VERSION, References, available, candidate_parts, interpret, messages
 from .import_sources import Record
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
@@ -394,11 +395,16 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
         status = "failed" if error is not None else "reused" if prior else "accepted"
         output = body.output
         candidates = None
+        document_contract = False
         if status == "accepted":
             try:
                 fence = _JSON_FENCE.fullmatch(output)
                 candidates = json.loads(fence[1] if fence else output, parse_constant=_reject_constant,
                                         parse_float=_parse_number, object_pairs_hook=_parse_object)
+                if ((record.channel in DOCUMENT_CHANNELS or evidence_only_source(record))
+                        and isinstance(candidates, dict) and candidates.keys() == {"candidates"}):
+                    document_contract = True
+                    candidates = candidates["candidates"]
                 if not isinstance(candidates, list):
                     raise ValueError("extraction must return a JSON array")
             except (ValueError, RecursionError) as exc:
@@ -416,7 +422,8 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
             # Serialize matching and appending history across concurrent client runs.
             conn.execute(text("SELECT projection_id FROM import_projections WHERE projection_id = :id FOR NO KEY UPDATE"),
                          {"id": run["projection_id"]})
-            rejected = _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, run["projection_id"])
+            rejected = _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs,
+                                          run["projection_id"], document_contract=document_contract)
             if rejected:
                 status, error = "rejected_candidates", f"{rejected} candidate(s) rejected"
                 conn.execute(text("UPDATE import_extractions SET status = :status, error = :error WHERE id = :id"),
@@ -429,15 +436,19 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
     return {"status": prior["status"] if status == "reused" else status, "error": error}
 
 
-def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection) -> int:
+def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection, *,
+                       document_contract: bool) -> int:
     rejected = 0
     projected = {}
-    parts = ((candidate, part) for candidate in candidates for part in candidate_parts(candidate))
+    parts = ((candidate, part) for candidate in candidates
+             for part in ((candidate,) if document_contract else candidate_parts(candidate)))
     for ordinal, (candidate, part) in enumerate(parts):
         reason = result = claim_id = None
         encoded = dumps(candidate)
         try:
             _validate_text(candidate)
+            if document_contract:
+                validate_document_candidate(candidate)
             result = interpret(part, record, context, config, refs)
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
             if result["projectable"]:
