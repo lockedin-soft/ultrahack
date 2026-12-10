@@ -5,6 +5,7 @@
   Components take everything through props; the data comes from app/winter-storm/.
 */
 import type { AssetState } from '@/map/grid-adapter';
+import type { SourceCitation } from '@/app/winter-storm/citations';
 
 /** A time on the crisis day, "HH:MM", local to the crisis. */
 export type Clock = string;
@@ -24,6 +25,7 @@ export type LogEntry = {
   lang?: Lang;
   /** Who or what reported it, for example "CCNO · logging" or "WhatsApp · Elia - Brandweer E40 Nevele". */
   source: string;
+  citation?: SourceCitation;
   sender?: string;
   kind: SourceKind;
   /** A logged fact that another source reports differently. */
@@ -55,7 +57,7 @@ export type Person = {
   onSite: boolean | null; firstAt: Clock; assignment?: string;
 };
 
-export type ConflictReport = { value: string; source: string; at: Clock };
+export type ConflictReport = { value: string; source: string; at: Clock; citation?: SourceCitation };
 /** A report that arrives after the conflict was raised. It backs one of the two versions; one that contradicts the resolution reopens it. */
 export type LaterReport = ConflictReport & { version: 0 | 1 };
 export type IncidentConflict = {

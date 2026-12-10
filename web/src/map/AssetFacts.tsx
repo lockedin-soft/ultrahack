@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { CitationPreview } from '@/components/CitationPreview';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { readStationEvidence, reportSource, reportTime, sourceTime, type FactEvidence, type FactSnapshot, type FactValue } from './winter-storm-facts';
+import { readStationEvidence, reportCitation, reportSource, reportTime, sourceTime, type FactEvidence, type FactSnapshot, type FactValue } from './winter-storm-facts';
 
 const propertyLabels: Record<string, string> = {
   incident_event: 'Incident',
@@ -52,6 +53,7 @@ function ReportList({ reports }: { reports: FactEvidence[] }) {
         const reportedAt = sourceTime(report);
         const timestamp = reportedAt ?? report.observed_at;
         const source = reportSource(report);
+        const citation = reportCitation(report, reportTime(timestamp));
         const timeLabel = reportedAt ? 'Source time' : 'Observed';
         return (
           <li key={key} className="grid gap-1.5 rounded-md border bg-card p-2.5">
@@ -72,6 +74,7 @@ function ReportList({ reports }: { reports: FactEvidence[] }) {
             <p className="wrap-anywhere text-muted-foreground">
               Reported by {source} · {timeLabel} <time dateTime={timestamp}>{reportTime(timestamp)}</time>
             </p>
+            {citation && <CitationPreview citation={citation} className="justify-self-start" />}
           </li>
         );
       })}

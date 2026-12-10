@@ -66,9 +66,12 @@ function incident(item: BackendIncident, number: number, subjects: ReturnType<ty
   for (const { id, available_at, actor, evidence } of item.reports) {
     const source = evidence.path.split('/')[1];
     const key = evidence.record_id ?? id;
+    const at = reportTime(available_at);
     log.set(key, {
-      id: key, at: reportTime(available_at), title: evidence.quote.replaceAll('\t', ' · '),
+      id: key, at, title: evidence.quote.replaceAll('\t', ' · '),
       source: actor.replace(/^(?:contact|workbook):/, '') || evidence.locator,
+      citation: { label: evidence.path.split('/').at(-1) ?? 'Incident report', at, path: evidence.path,
+        locator: evidence.locator, recordId: evidence.record_id ?? undefined, quote: evidence.quote },
       sender: actor.startsWith('contact:') ? actor.slice(8) : undefined,
       kind: sourceKinds[source] ?? 'log',
     });

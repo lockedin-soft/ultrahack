@@ -10,19 +10,27 @@ declare const __LOCAL_AUTH_DISABLED__: boolean;
 // The design system reference loads on demand.
 const DesignSystem = lazy(() => import('@/design-system/DesignSystem').then((m) => ({ default: m.DesignSystem })));
 const App = lazy(() => import('@/app/App').then((m) => ({ default: m.App })));
-const DS_HASH = '#/design-system';
+const Analysis = lazy(() => import('@/analysis/AnalysisWorkspace').then((m) => ({ default: m.AnalysisWorkspace })));
 
-/** Shows the design system reference while the hash is #/design-system, otherwise the app. */
+function workspaceRoute() {
+  const route = window.location.hash;
+  if (route.startsWith('#/design-system')) return 'design-system';
+  if (route === '#/analysis') return 'analysis';
+  return 'app';
+}
+
 function Workspace({ account }: { account: WorkspaceAccount | null }) {
-  const [ds, setDs] = useState(() => window.location.hash.startsWith(DS_HASH));
+  const [route, setRoute] = useState(workspaceRoute);
   useEffect(() => {
-    const onHash = () => setDs(window.location.hash.startsWith(DS_HASH));
+    const onHash = () => setRoute(workspaceRoute());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   return (
     <Suspense fallback={<SignIn state={{ kind: 'loading', message: 'Opening Axiom…' }} />}>
-      {ds ? <DesignSystem /> : <App account={account} />}
+      {route === 'design-system' && <DesignSystem />}
+      {route === 'analysis' && <Analysis account={account} />}
+      {route === 'app' && <App account={account} />}
     </Suspense>
   );
 }

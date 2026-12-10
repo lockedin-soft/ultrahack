@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import os
 from datetime import UTC, datetime
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from secrets import token_urlsafe
@@ -18,6 +19,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import relevance_store
+from .analysis_workspace import Question, investigate
 from .claims import (
     add_reference_records,
     get_claim,
@@ -378,6 +380,18 @@ def projection_get(projection_id: str) -> dict[str, Any]:
     if row is None:
         raise HTTPException(404, "projection not found")
     return {"id": row["id"], "config_version": row["config_version"], "reason": row["reason"], "created_at": row["created_at"].isoformat()}
+
+
+@lru_cache(maxsize=1)
+def _analysis_database(url: str) -> Engine:
+    return create_engine(url, pool_pre_ping=True)
+
+
+@app.post("/api/analysis", dependencies=[Depends(_authorize_incident_read)])
+def analyze_replay(body: Question, response: Response) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    url = os.getenv("ULTRAHACK_AGENT_DATABASE_URL")
+    return investigate(_analysis_database(url) if url else database(), body)
 
 
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False), name="frontend")

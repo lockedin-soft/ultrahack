@@ -7,6 +7,9 @@ data/**
 !data/1_dataset_for_teams/
 !data/1_dataset_for_teams/grid/
 !data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json
+!data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/
+!data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/eecomm/
+!data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/eecomm/*.pdf
 !data/ontology/
 !data/ontology/scenario-claims.json
 *.tsbuildinfo

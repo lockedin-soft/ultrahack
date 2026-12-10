@@ -1,3 +1,4 @@
+import type { SourceCitation } from '@/app/winter-storm/citations';
 import { clock } from './grid-adapter';
 
 export const winterStormScenarioId = 'S1';
@@ -32,7 +33,7 @@ export type FactEvidence = {
   source_available_at?: string | null;
   provenance: {
     attribution?: { reported?: string | null };
-    citation?: { record_id: string; quote: string; locator?: string };
+    citation?: { record_id: string; quote: string; locator?: string; path?: string };
     file?: string;
     impact?: string;
     message_id?: string;
@@ -87,6 +88,14 @@ export function sourceTime(report: FactEvidence) {
 
 export function reportSource(report: FactEvidence) {
   return report.provenance.attribution?.reported?.trim() || report.source_id;
+}
+
+export function reportCitation(report: FactEvidence, at: string): SourceCitation | undefined {
+  const { citation, file } = report.provenance;
+  const path = citation?.path ?? file;
+  if (!path && !citation?.quote && !citation?.record_id) return;
+  const reporter = reportSource(report);
+  return { path, recordId: citation?.record_id, quote: citation?.quote, locator: citation?.locator, at, label: reporter, reporter };
 }
 
 export const scenarioTime = (date: string, minute: number) => new Date(`${date}T${clock(minute)}:00+01:00`).toISOString();
