@@ -185,8 +185,8 @@ def validate_yaml(yaml_text: str) -> tuple[str, dict[str, Any]]:
     return document["version"], document
 
 
-def _config(engine: Engine, version: str) -> dict[str, Any]:
-    with engine.connect() as conn:
+def _config(engine: Engine | Connection, version: str) -> dict[str, Any]:
+    with nullcontext(engine) if isinstance(engine, Connection) else engine.connect() as conn:
         row = conn.execute(
             text("SELECT version, document_json FROM ontology_configurations WHERE version = :version"),
             {"version": version},

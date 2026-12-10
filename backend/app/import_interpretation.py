@@ -12,10 +12,12 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, text
 
+from ..import_dataset import LOCAL_ZONE
+
 from .claims import _claim_value_matches, iso, loads
 
-VERSION = "conversational-v1"
-BRUSSELS = ZoneInfo("Europe/Brussels")
+VERSION = "conversational-v2"
+CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}
@@ -100,7 +102,7 @@ def _event_time(record: Any, phrase: str | None) -> tuple[datetime | None, str]:
         pass
     clock = re.fullmatch(r"([01]?\d|2[0-3])(?:[:uh])([0-5]\d)(?::([0-5]\d))?", phrase, re.I)
     if source and clock:
-        local = source.astimezone(BRUSSELS)
+        local = source.astimezone(LOCAL_ZONE)
         hour, minute, second = (int(value or 0) for value in clock.groups())
         point = local.replace(hour=hour, minute=minute, second=second, microsecond=0, fold=0)
         if point.utcoffset() == point.replace(fold=1).utcoffset():

@@ -137,41 +137,42 @@ results across builds. The loader does not parse the scenario documents.
 
 ### Conversational batch import
 
-This API reads existing Teams, WhatsApp, Jabber, email, call notes and
-briefing transcripts. It does not import documents or workbooks, send
-messages, generate tasks, or require a subsequent rebuild.
+The synchronous client imports Teams, WhatsApp, Jabber, email, call notes
+and briefing transcripts. It does not import documents or workbooks, send
+messages, generate tasks or require a subsequent rebuild.
 
-1. Apply `alembic upgrade head` and register the ontology and references
-   with `python -m backend.grid_dataset`. Choose the loaded `config_version`
-   with no `task_rules`.
-2. Set `ULTRAHACK_IMPORT_TOKEN` to a private bearer secret. Set
-   `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` and `OPENROUTER_PROVIDER` only
-   for an authorized run. Use a standard key/workspace with no BYOK,
+1. Stop any legacy import worker before upgrading with `alembic upgrade head`.
+   Register the ontology and known references using `python -m backend.grid_dataset`.
+   Select a registered `config_version` with no `task_rules`.
+2. Set the same private `ULTRAHACK_IMPORT_TOKEN` on the server and client.
+   Set `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` and `OPENROUTER_PROVIDER`
+   on the client only, for an authorized run. Use a standard key/workspace with no BYOK,
    private price overrides, or account-level paid plugins. The provider
    must be an exact endpoint tag, not a routing fallback.
    `OPENROUTER_MAX_OUTPUT_TOKENS` defaults to 4096. No model is selected
    by default; `mistralai/ministral-14b-2512` with `mistral/zdr` is an
    evaluation candidate, not an accepted production choice.
-3. Use the existing `data/1_dataset_for_teams` directory. For a container,
-   mount that directory read-only and set `ULTRAHACK_DATASET_ROOT` to
-   the mounted path. Clients select IDs, never paths.
+3. Run from the repository root. Files are read locally by the client.
+   Use `--dataset-root` to override `data/1_dataset_for_teams`.
 
-`POST /api/imports` takes `{"dataset_id":"elia-exercise",
-"scenario_ids":["SYN-2027-S1"],"config_version":"grid-v1"}` and responds
-with HTTP 202 and `{"id":"…"}`. The other scenario IDs are `SYN-2027-S2`
-and `SYN-2027-S3`; select one or more. Both start and `GET /api/imports/{id}`
-require `Authorization: Bearer <token>`. Duplicate active starts share an
-ID and budget; a different request gets HTTP 409. An interrupted run
-remains inspectable and is not resumed automatically.
+   ```sh
+   python -m backend.import_conversations --api-url http://127.0.0.1:8080 \
+     --dataset elia-exercise --scenario SYN-2027-S1 --config-version grid-v1
+   ```
 
-Status includes source outcomes, unavailable payloads and errors, and
-confirmed, reserved and unconfirmed charges in USD. The worker reserves
-the route's maximum possible charge before dispatch against the $1 run
-budget. Unknown charges retain their reservation as unconfirmed spend;
-the worker does not retry provider calls. Budget stops and failures keep
-completed work and mark the run incomplete. Use the run's `projection_id`
-for fact reads: `valid_at` cannot see a report before it was available in
-exercise time, and `known_at` cannot see it before the actual import.
+   Repeat `--scenario` to include `SYN-2027-S2` or `SYN-2027-S3`.
+   The client registers source evidence and submits grounded extractions through
+   the protected ontology endpoints. Neither the client nor OpenRouter needs
+   database access. The old import start and status endpoints are gone.
+
+The client logs progress, unavailable payloads and failures locally and prints
+a final run ID, projection ID, charge totals and completeness result. It
+bounds each call before dispatch against the $1 USD ceiling. Unknown charges
+consume their full bound; it does not retry provider calls or resume
+automatically. A failed or budget-stopped run exits nonzero and keeps the
+evidence already written. Use the reported `projection_id` for fact reads:
+`valid_at` cannot see a report before it was available in exercise time, and
+`known_at` cannot see it before the actual import.
 
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`
@@ -179,6 +180,11 @@ to `import_extractions.id` for accepted and rejected candidates, citations,
 modality, and optional projected `claim_id`. Source-described work and
 unresolved claims remain inspectable evidence; they do not update a candidate
 asset or close a job. Absent attachments are not corroboration.
+
+`import_runs` groups source and extraction receipts by the client run ID; new
+rows are not server jobs. `import_run_sources` holds file-read outcomes and
+unavailable references, while extraction failures and unparsed model responses
+remain in `import_extractions`. Earlier import history is preserved.
 
 ### Declarative tasks
 

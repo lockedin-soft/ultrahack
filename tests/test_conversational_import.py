@@ -1,59 +1,52 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from threading import Event
-from time import monotonic, sleep
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
 
-from backend.app import import_model, imports, main
+from backend import import_conversations
+from backend.app import import_model, main
 from backend.app.import_interpretation import available
 from backend.app.import_sources import parse_source
+from backend.import_dataset import DATASET_ID, SCENARIOS, parse_dataset_source
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "1_dataset_for_teams"
-S1, S2, S3 = imports.SCENARIOS
+S1, S2, S3 = SCENARIOS
 AUTH = {"Authorization": "Bearer qa-import"}
-REQUEST = {"dataset_id": "elia-exercise", "scenario_ids": [S1], "config_version": "grid-v1"}
 CHAT = "whatsapp/WhatsApp Chat - CC Sud terrain.txt"
+OTHER_ZONE = ZoneInfo("Europe/Paris")
 
 
 def _sample(scenario, relative):
-    p = DATA / imports.SCENARIOS[scenario] / relative
-    return parse_source(p, p.parent.name, p.read_bytes())
+    p = DATA / SCENARIOS[scenario] / relative
+    return parse_dataset_source(DATA, p, p.parent.name, p.read_bytes())
 
 
-def _wait(client, identifier):
-    end = monotonic() + 8
-    while monotonic() < end:
-        response = client.get(f"/api/imports/{identifier}", headers=AUTH)
-        assert response.status_code == 200, response.text
-        run = response.json()
-        if run["status"] != "running":
-            return run
-        sleep(.025)
-    pytest.fail(f"import did not reach a terminal state: {run}")
+def _run(client, model, root, scenarios=(S1,)):
+    def api(method, path, **kwargs):
+        response = client.request(method, path, headers=AUTH, **kwargs)
+        assert response.is_success, response.text
+        return response.json()
+
+    return import_conversations.run_import(api, model, root, DATASET_ID, list(scenarios), "grid-v1")
 
 
-def _start(client, **request):
-    response = client.post("/api/imports", headers=AUTH, json={**REQUEST, **request})
-    assert response.status_code == 202, response.text
-    return response.json()["id"]
-
-
-def _query(sql):
+def _query(sql, **params):
     with main.database().connect() as conn:
-        return conn.execute(text(sql)).mappings().all()
+        return conn.execute(text(sql), params).mappings().all()
 
 
 @pytest.fixture
 def dataset(client, tmp_path, monkeypatch):
     monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "qa-import")
-    monkeypatch.setenv("ULTRAHACK_DATASET_ROOT", str(tmp_path))
     profile = (DATA.parent / "ontology" / "grid-v1.yaml").read_text()
     assert client.post("/api/configurations", json={"yaml": profile}).status_code == 200
     refs = [
@@ -63,9 +56,9 @@ def dataset(client, tmp_path, monkeypatch):
         {"id": "contact:amelie@example.test", "type": "contact", "aliases": ["Amélie Masson"], "rosters": {S1: {}}},
     ]
     assert client.post("/api/reference-records", json={"config_version": "grid-v1", "records": refs}).status_code == 200
-    path = tmp_path / imports.SCENARIOS[S1] / CHAT
+    path = tmp_path / SCENARIOS[S1] / CHAT
     path.parent.mkdir(parents=True)
-    path.write_bytes((DATA / imports.SCENARIOS[S1] / CHAT).read_bytes())
+    path.write_bytes((DATA / SCENARIOS[S1] / CHAT).read_bytes())
     return path
 
 
@@ -74,8 +67,49 @@ def _claim(body, **fields):
             "subject": "220.142", "evidence": body, "time_text": None, **fields}
 
 
-def test_conversational_api_persists_citations_versions_and_chronology(client, dataset, monkeypatch):
-    entered, release = Event(), Event()
+def test_source_evidence_protects_extraction_and_rejects_future_context(client, dataset):
+    registration = {
+        "run_id": str(uuid4()), "dataset_id": DATASET_ID, "scenario_ids": [S1],
+        "config_version": "grid-v1", "model_version": "protected-qa", "scenario_id": S1,
+        "path": dataset.relative_to(dataset.parents[2]).as_posix(), "channel": "whatsapp",
+        "sha256": "a" * 64, "error": None,
+        "records": [
+            {"locator": "L1", "conversation": "Operations", "body": "Circuit status pending.",
+             "source_time": "2027-01-19T13:30:00Z", "source_time_text": "19/01/2027, 14:30", "metadata": {}},
+            {"locator": "L2", "conversation": "Operations", "body": "Circuit restored.",
+             "source_time": "2027-01-19T13:31:00Z", "source_time_text": "19/01/2027, 14:31", "metadata": {}},
+        ],
+    }
+    assert client.post("/api/source-evidence", json=registration).status_code == 401
+    for path in ("/tmp/report.txt", "../report.txt"):
+        assert client.post("/api/source-evidence", headers=AUTH, json={**registration, "path": path}).is_client_error
+    registered = client.post("/api/source-evidence", headers=AUTH, json=registration).raise_for_status().json()
+    record_id, future_id = registered["record_ids"]
+    assert registered["projection_id"]
+    route = f"/api/source-evidence/{record_id}/extraction"
+    params = {"run_id": registration["run_id"]}
+    assert client.get(route, params=params).status_code == 401
+    prepared = client.get(route, headers=AUTH, params=params).raise_for_status().json()
+    assert client.get(route, headers=AUTH, params={**params, "context_ids": [future_id]}).is_client_error
+    extraction = {"source_extraction": {"run_id": registration["run_id"], "record_id": record_id,
+                  "context_ids": [], "output": "[]", "error": None,
+                  "max_charge_usd": "0.01", "charged_usd": "0"}}
+    extraction["source_extraction"]["interpretation_key"] = prepared["interpretation_key"]
+    assert client.post("/api/claims", json=extraction).status_code == 401
+    extraction["source_extraction"]["context_ids"] = [future_id]
+    rejected = client.post("/api/claims", headers=AUTH, json=extraction)
+    assert rejected.status_code == 422 and "strictly earlier" in rejected.json()["detail"]
+    assert not _query("SELECT id FROM import_extractions")
+
+    ordinary = client.post("/api/claims", json={
+        "scenario_id": S1, "config_version": "grid-v1", "subject_ref": "220.142",
+        "property": "operating_status", "value": "in_service",
+        "observed_at": "2027-01-19T13:31:00Z", "source_id": "amelie@example.test",
+    })
+    assert ordinary.raise_for_status().json()["claim"]["value"] == "in_service"
+
+
+def test_conversational_api_persists_citations_versions_and_chronology(client, dataset, capsys):
     seen = []
 
     class Model:
@@ -87,9 +121,6 @@ def test_conversational_api_persists_citations_versions_and_chronology(client, d
         def complete(self, messages):
             request = json.loads(messages[1]["content"])
             seen.append(request)
-            if len(seen) == 1:
-                entered.set()
-                assert release.wait(5)
             body = request["current"]["body"]
             if body.startswith("C'est le TP"):
                 prior = next(r for r in request["preceding"] if r["body"].startswith("Herstal-Zoning"))
@@ -118,25 +149,20 @@ def test_conversational_api_persists_citations_versions_and_chronology(client, d
                 candidates = []
             return json.dumps(candidates), Decimal(".001")
 
-    monkeypatch.setattr(imports.OpenRouter, "from_env", lambda: Model())
-    assert client.post("/api/imports", json=REQUEST).status_code == 401
-    assert client.post("/api/imports", headers=AUTH, json={**REQUEST, "path": "/tmp"}).status_code == 422
-    run_id = _start(client)
-    try:
-        assert entered.wait(5)
-        assert _start(client) == run_id
-        assert client.get(f"/api/imports/{run_id}").status_code == 401
-        assert client.post("/api/imports", headers=AUTH, json={**REQUEST, "scenario_ids": [S2]}).status_code == 409
-        active = client.get(f"/api/imports/{run_id}", headers=AUTH).json()
-        assert active["status"] == "running" and Decimal(active["reserved_usd"]) == Decimal(".01")
-    finally:
-        release.set()
-    run = _wait(client, run_id)
-    assert run["status"] == "incomplete"
-    source = next(s for s in run["sources"] if s["channel"] == "whatsapp")
+    model = Model()
+    root = dataset.parents[2]
+    run = _run(client, model, root)
+    assert run["status"] == "incomplete" and run["error"] is None
+    assert run["unavailable_count"] == 1
+    assert "unavailable photo 'sectionneur_220_givre.jpg'" in capsys.readouterr().err
+    stored_run, = _query("SELECT status, started_at FROM import_runs WHERE id = :id", id=run["run_id"])
+    assert stored_run["status"] == "client"
+    source, = _query("""
+        SELECT unavailable, record_count FROM import_run_sources
+        WHERE run_id = :run AND path = :path
+    """, run=run["run_id"], path=dataset.relative_to(root).as_posix())
     assert source["unavailable"][0]["payload"]["reference"] == "sectionneur_220_givre.jpg"
-    assert source["record_count"] == source["processed_count"] == 21
-    assert any("invalid extraction output" in error["reason"] for error in source["errors"])
+    assert source["record_count"] == 21
     interpretations = [r["interpretation"] for r in _query("SELECT interpretation FROM import_candidates WHERE rejection IS NULL")]
     failure = next(c for c in interpretations if c["name"] == "equipment_failure")
     assert failure["context"][0]["locator"] == "L10"
@@ -146,7 +172,8 @@ def test_conversational_api_persists_citations_versions_and_chronology(client, d
     work = next(c for c in interpretations if c["kind"] == "work")
     assert work["modality"] == "planned" and work["work_target"] is None
     assert _query("SELECT rejection FROM import_candidates WHERE rejection IS NOT NULL")[0]["rejection"].startswith("evidence quote")
-    assert _query("SELECT invalid_output FROM import_extractions WHERE invalid_output IS NOT NULL")
+    malformed, = _query("SELECT status, error FROM import_extractions WHERE invalid_output IS NOT NULL")
+    assert malformed["status"] == "failed" and "invalid extraction output" in malformed["error"]
     assert _query("SELECT source_id FROM claims") == [{"source_id": "amelie@example.test"}]
 
     def get_fact(valid, known, scenario=S1):
@@ -155,15 +182,15 @@ def test_conversational_api_persists_citations_versions_and_chronology(client, d
         assert r.status_code == 200, r.text
         return r.json()
 
-    known = run["finished_at"]
+    known = datetime.now(UTC).isoformat()
     available = "2027-01-19T17:49:00Z"
     before = "2027-01-19T17:48:59Z"
     assert get_fact(before, known)["fact"] is None
     assert get_fact(available, known)["fact"]["value"] == "in_service"
-    assert get_fact(available, run["started_at"])["fact"] is None
+    assert get_fact(available, stored_run["started_at"].isoformat())["fact"] is None
     assert get_fact(available, known, S2)["fact"] is None
     first_count = len(seen)
-    repeat = _wait(client, _start(client))
+    repeat = _run(client, model, root)
     assert repeat["projection_id"] == run["projection_id"]
     assert len(seen) == first_count + 1  # malformed response can retry, never accepted interpretations
     assert _query("SELECT count(*) AS n FROM import_records")[0]["n"] == 21
@@ -173,18 +200,20 @@ def test_conversational_api_persists_citations_versions_and_chronology(client, d
     with dataset.open("a", encoding="utf-8") as file:
         file.write("\n19/01/2027, 21:00 - Amélie Masson: 220.142 out of service since 18:48.\n")
         file.write("19/01/2027, 21:01 - Amélie Masson: 220.142 restricted tomorrow?\n")
-    latest = _wait(client, _start(client))
+    latest = _run(client, model, root)
+    assert latest["projection_id"] == run["projection_id"]
+    latest_known = datetime.now(UTC).isoformat()
     assert _query("SELECT count(DISTINCT sha256) AS n FROM import_records")[0]["n"] == 2
-    assert not any(c["value"] == "out_of_service" for c in get_fact(available, latest["finished_at"])["evidence"])
-    after = get_fact("2027-01-19T20:00:00Z", latest["finished_at"])["evidence"]
+    assert not any(c["value"] == "out_of_service" for c in get_fact(available, latest_known)["evidence"])
+    after = get_fact("2027-01-19T20:00:00Z", latest_known)["evidence"]
     late = next(c for c in after if c["value"] == "out_of_service")
     assert late["observed_at"] == "2027-01-19T17:48:00Z"
     assert not any(c["value"] == "restricted"
-                   for c in get_fact("2027-01-19T20:02:00Z", latest["finished_at"])["evidence"])
+                   for c in get_fact("2027-01-19T20:02:00Z", latest_known)["evidence"])
     assert len(get_fact(available, known)["evidence"]) == 1
 
 
-def test_representative_files_from_all_scenarios_reach_postgres(client, dataset, monkeypatch):
+def test_representative_files_from_all_scenarios_reach_postgres(client, dataset):
     root = dataset.parents[2]
     samples = [
         (S1, "teams/CCC.json"),
@@ -194,11 +223,11 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset,
         (S3, "jabber/SYN_S3_CCP_CCI.txt"),
     ]
     for scenario, relative in samples:
-        path = Path(imports.SCENARIOS[scenario]) / relative
+        path = Path(SCENARIOS[scenario]) / relative
         destination = root / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes((DATA / path).read_bytes())
-    malformed = root / imports.SCENARIOS[S2] / "calls/0000_unreadable.txt"
+    malformed = root / SCENARIOS[S2] / "calls/0000_unreadable.txt"
     malformed.write_bytes(b"\xff")
 
     class Model:
@@ -216,13 +245,14 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset,
                 return json.dumps([claim]), Decimal("0")
             return "[]", Decimal("0")
 
-    monkeypatch.setattr(imports.OpenRouter, "from_env", lambda: Model())
-    run = _wait(client, _start(client, scenario_ids=[S1, S2, S3]))
-    assert run["progress"]["failed"] >= 1
-    broken = next(source for source in run["sources"] if source["path"].endswith(malformed.name))
+    run = _run(client, Model(), root, (S1, S2, S3))
+    assert run["status"] == "incomplete" and run["error"] is None
+    broken, = _query("""
+        SELECT status, errors FROM import_run_sources WHERE run_id = :run AND path = :path
+    """, run=run["run_id"], path=malformed.relative_to(root).as_posix())
     assert broken["status"] == "failed" and broken["errors"][0]["stage"] == "parse"
     rows = _query("""
-        SELECT DISTINCT scenario_id, channel FROM import_records r
+        SELECT DISTINCT r.scenario_id, r.channel FROM import_records r
         JOIN import_extractions e ON e.record_id = r.id WHERE e.status = 'accepted'
     """)
     assert {(r["scenario_id"], r["channel"]) for r in rows} == {
@@ -236,15 +266,20 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset,
     assert call["interpretation"]["event_at"] == "2027-02-11T06:42:00Z"
 
 
-@pytest.mark.parametrize("charge", [Decimal(".55"), None], ids=["known-cost", "unknown-cost"])
-def test_budget_stop_before_dispatch(client, dataset, monkeypatch, charge):
+@pytest.mark.parametrize(("bound", "charge", "error", "spent", "unconfirmed", "dispatches"), [
+    pytest.param(Decimal(".6"), Decimal(".55"), "budget_stop", ".55", "0", 1, id="known-cost"),
+    pytest.param(Decimal(".6"), None, "budget_stop", "0", ".6", 1, id="unknown-cost"),
+    pytest.param(Decimal("NaN"), None, "unbounded_route", "0", "0", 0, id="unbounded-route"),
+    pytest.param(Decimal(".6"), Decimal(".65"), "charge_outside_bound", ".65", "0", 1, id="outside-bound"),
+])
+def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unconfirmed, dispatches):
     calls = []
 
     class Model:
         version = "budget"
 
         def estimate(self, messages):
-            return Decimal(".6")
+            return bound
 
         def complete(self, messages):
             calls.append(messages)
@@ -252,25 +287,58 @@ def test_budget_stop_before_dispatch(client, dataset, monkeypatch, charge):
                 raise ValueError("provider charge unknown")
             return "[]", charge
 
-    monkeypatch.setattr(imports.OpenRouter, "from_env", lambda: Model())
-    run = _wait(client, _start(client))
-    assert run["status"] == "incomplete" and run["error"] == "budget_stop"
-    assert len(calls) == 1
-    assert Decimal(run["unconfirmed_usd"]) == (Decimal(".6") if charge is None else 0)
-    assert Decimal(run["spent_usd"]) == (charge or 0) and Decimal(run["reserved_usd"]) == 0
+    run = _run(client, Model(), dataset.parents[2])
+    assert run["status"] == "incomplete" and run["error"] == error
+    assert len(calls) == dispatches
+    assert Decimal(run["unconfirmed_usd"]) == Decimal(unconfirmed)
+    assert Decimal(run["spent_usd"]) == Decimal(spent)
     assert _query("SELECT count(*) AS n FROM import_records")[0]["n"] == 21
 
 
-def test_abandoned_run_is_reported_without_resuming(client, dataset):
-    identifier = str(uuid4())
+def test_upgrade_keeps_legacy_source_and_settles_abandoned_job(client, dataset):
+    migrations = Config("alembic.ini")
+    command.downgrade(migrations, "0005_conversational_import")
+    run_id = str(uuid4())
     with main.database().begin() as conn:
         conn.execute(text("""
-            INSERT INTO import_runs (id,dataset_id,scenario_ids,config_version,extractor_version,status,started_at,reserved_usd)
-            VALUES (:id,'elia-exercise','["SYN-2027-S1"]','grid-v1','old','running',now(),.25)
-        """), {"id": identifier})
-    run = _wait(client, identifier)
-    assert run["status"] == "interrupted" and Decimal(run["unconfirmed_usd"]) == Decimal(".25")
-    assert not _query("SELECT id FROM import_extractions")
+            INSERT INTO import_runs (id, dataset_id, scenario_ids, config_version, extractor_version,
+                                     status, started_at, reserved_usd)
+            VALUES (:run, 'elia-exercise', '["SYN-2027-S1"]', 'grid-v1', 'legacy', 'running', now(), .25)
+        """), {"run": run_id})
+        conn.execute(text("""
+            INSERT INTO import_records (id, first_run_id, dataset_id, scenario_id, path, sha256, channel,
+                                        locator, conversation, body, metadata, imported_at)
+            VALUES ('legacy-record', :run, 'elia-exercise', 'SYN-2027-S1', 'original.txt', 'legacy-digest',
+                    'calls', 'L1-L2', 'original', 'Original evidence', '{}', now())
+        """), {"run": run_id})
+    command.upgrade(migrations, "head")
+    row, = _query("""
+        SELECT r.body, r.locator, i.status, i.unconfirmed_usd, i.reserved_usd
+        FROM import_records r JOIN import_runs i ON r.first_run_id = i.id WHERE i.id = :run
+    """, run=run_id)
+    assert (row["body"], row["locator"], row["status"]) == ("Original evidence", "L1-L2", "interrupted")
+    assert row["unconfirmed_usd"] == Decimal(".25") and row["reserved_usd"] == 0
+
+
+def test_dataset_reader_preserves_multiline_chat_in_a_new_export(tmp_path):
+    path = tmp_path / SCENARIOS[S1] / "whatsapp/WhatsApp Chat - Night shift.txt"
+    raw = ("19/01/2027, 21:00 - Kai Rivera: Dispatch confirms the northern line is isolated.\n"
+           "Grounding crew is on the way.\n"
+           "19/01/2027, 21:01 - Sam Lee: Copy.\n").encode()
+    first, second = parse_dataset_source(tmp_path, path, "whatsapp", raw)
+    assert first.locator == "L1-L2" and second.locator == "L3"
+    assert first.body == "Dispatch confirms the northern line is isolated.\nGrounding crew is on the way."
+    assert first.metadata["attribution"]["sender"] == "Kai Rivera"
+    assert second.body == "Copy."
+
+
+@pytest.mark.parametrize("channel", ["calls", "transcripts"])
+def test_irregular_notes_keep_header_and_body_as_one_citable_record(channel):
+    raw = b"Night shift | Field phone\nUnverified report:\nNorth tie remains isolated.\n"
+    record, = parse_source(Path("renamed.txt"), channel, raw, local_zone=OTHER_ZONE)
+    assert record.locator == "L1-L3"
+    assert record.body == raw.decode()
+    assert record.source_time is None and not record.metadata.get("parse_error")
 
 
 def test_supplied_conversations_retain_channel_evidence():
@@ -325,7 +393,7 @@ def test_audited_payloads_are_reported_unavailable(scenario, path, kind):
 def test_teams_availability_uses_reported_chronology(message_id, clock, body, event_clock):
     authored = f"2027-02-25T{clock}:00+01:00"
     raw = json.dumps({"messages": [{"id": message_id, "createdDateTime": authored, "body": {"content": body}}]}).encode()
-    record, = parse_source(Path("renamed.json"), "teams", raw)
+    record, = parse_source(Path("renamed.json"), "teams", raw, local_zone=OTHER_ZONE)
     assert record.source_time_text == authored
     assert record.source_time == datetime.fromisoformat(authored)
     if event_clock:
@@ -336,19 +404,13 @@ def test_teams_availability_uses_reported_chronology(message_id, clock, body, ev
         assert available(record) == record.source_time
 
 
-@pytest.mark.parametrize("clock", ["09:30", "10:30"])
-@pytest.mark.parametrize(("sections", "missing"), [
-    ("", "NL/FR"),
-    ("[NL]\nHerstel is bezig.\n", "FR"),
-    ("[NL]\n[FR]\nLe rétablissement est en cours.\n", "NL"),
-    ("NL: Herstel is bezig.\nFR: Le rétablissement est en cours.\n", None),
-])
-def test_email_accounts_for_promised_inline_translations(clock, sections, missing):
-    body = (f"Press release {clock} (EN; NL/FR attached in mail body below).\n"
-            f"technical failure.\n{sections}--\n[SYNTHETIC EXERCISE]\n")
-    raw = ("Content-Type: text/plain; charset=utf-8\n\n" + body).encode()
-    record, = parse_source(Path("renamed.eml"), "email", raw)
-    assert [item["reference"] for item in record.metadata.get("unavailable", [])] == ([missing] if missing else [])
+def test_email_preserves_body_sections_without_treating_their_labels_as_structure():
+    body = "Status notes follow.\n\n[NL]\nHerstel is bezig.\nFR: Le rétablissement est en cours.\n"
+    raw = ("From: QA Operator <qa@example.test>\nContent-Type: text/plain; charset=utf-8\n\n" + body).encode()
+    record, = parse_source(Path("renamed.eml"), "email", raw, local_zone=OTHER_ZONE)
+    assert record.locator == "mime:1"
+    assert record.body == body
+    assert record.metadata["attribution"]["sender_email"] == "qa@example.test"
 
 
 def test_openrouter_preflight_rejects_unknown_fee_and_pins_request(monkeypatch):
