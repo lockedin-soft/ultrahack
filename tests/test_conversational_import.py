@@ -34,13 +34,13 @@ def _sample(scenario, relative):
     return parse_dataset_source(DATA, p, p.parent.name, p.read_bytes())
 
 
-def _run(client, model, root, scenarios=(S1,)):
+def _run(client, model, root, scenarios=(S1,), **options):
     def api(method, path, **kwargs):
         response = client.request(method, path, headers=AUTH, **kwargs)
         assert response.is_success, response.text
         return response.json()
 
-    return import_conversations.run_import(api, model, root, DATASET_ID, list(scenarios), "grid-v1")
+    return import_conversations.run_import(api, model, root, DATASET_ID, list(scenarios), "grid-v1", **options)
 
 
 def _query(sql, **params):
@@ -277,7 +277,8 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset)
             return Decimal(".001")
 
         def complete(self, messages):
-            body = json.loads(messages[1]["content"])["current"]["body"]
+            current = json.loads(messages[1]["content"])["current"]
+            body = current["body"] if "body" in current else "\n".join(slot["text"] for slot in current["lines"])
             if "OVD: ter plaatse Pepingen" in body:
                 claim = {"kind": "occurrence", "name": "safety_confirmation", "modality": "asserted",
                          "evidence": "Antwoord: ja, volledige post spanningsloos sinds 07u42.",
@@ -379,7 +380,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             else:
                 assert not request.get("evidence_only") and "operating_status" in request["properties"]
             calls.append(current["record_id"])
-            body = current["body"]
+            body = current["body"] if "body" in current else "\n".join(slot["text"] for slot in current["lines"])
             candidate = None
             if "Checking current status." in body:
                 assert request["preceding"] == []
@@ -390,6 +391,8 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
             for name, quote in quotes.items():
                 if quote in body:
                     candidate = {"kind": "occurrence", "name": name, "modality": "asserted", "evidence": quote}
+                    if name == "workbook_log":
+                        candidate["value_span"] = [7, 16]  # Positions in the accented cited cell text.
                     break
             if "220.142 tripped and reclosed 14:39" in body:
                 return json.dumps([
@@ -426,6 +429,7 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
     workbook_row = occurrences["workbook_log"]
     assert workbook_row["interpretation"]["citation"]["locator"].endswith("!D11")
     assert workbook_row["metadata"]["row_hidden"]
+    assert workbook_row["interpretation"]["value"] == "à chaleur"
     assert occurrences["word_form"]["interpretation"]["citation"]["locator"].startswith("word/document.xml#tbl")
     assert occurrences["draft_press"]["metadata"]["draft"]
     assert occurrences["note"]["interpretation"]["citation"]["locator"] == "L4"
@@ -524,13 +528,14 @@ def test_malformed_email_records_failure_and_imports_next_email(client, dataset,
     assert accepted["status"] == "accepted" and accepted["body"].strip() == "The north tie is isolated."
 
 
-@pytest.mark.parametrize(("bound", "charge", "error", "spent", "unconfirmed", "dispatches"), [
-    pytest.param(Decimal(".6"), Decimal(".55"), "budget_stop", ".55", "0", 1, id="known-cost"),
-    pytest.param(Decimal(".6"), None, "budget_stop", "0", ".6", 1, id="unknown-cost"),
-    pytest.param(Decimal("NaN"), None, "unbounded_route", "0", "0", 0, id="unbounded-route"),
-    pytest.param(Decimal(".6"), Decimal(".65"), "charge_outside_bound", ".65", "0", 1, id="outside-bound"),
+@pytest.mark.parametrize(("bound", "charge", "error", "spent", "unconfirmed", "dispatches", "budget"), [
+    pytest.param(Decimal(".6"), Decimal(".55"), "budget_stop", ".55", "0", 1, "1", id="known-cost"),
+    pytest.param(Decimal(".6"), None, "budget_stop", "0", ".6", 1, "1", id="unknown-cost"),
+    pytest.param(Decimal(".6"), None, "budget_stop", "0", "1.2", 2, "1.25", id="configured-budget"),
+    pytest.param(Decimal("NaN"), None, "unbounded_route", "0", "0", 0, "1", id="unbounded-route"),
+    pytest.param(Decimal(".6"), Decimal(".65"), "charge_outside_bound", ".65", "0", 1, "1", id="outside-bound"),
 ])
-def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unconfirmed, dispatches):
+def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unconfirmed, dispatches, budget):
     calls = []
 
     class Model:
@@ -545,7 +550,7 @@ def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unc
                 raise ValueError("provider charge unknown")
             return "[]", charge
 
-    run = _run(client, Model(), dataset.parents[2])
+    run = _run(client, Model(), dataset.parents[2], budget=Decimal(budget))
     assert run["status"] == "incomplete" and run["error"] == error
     assert len(calls) == dispatches
     assert Decimal(run["unconfirmed_usd"]) == Decimal(unconfirmed)
@@ -745,24 +750,24 @@ class _DocumentImport:
         return result
 
 
-def _submit_source_records(client, path, scenario, records):
+def _submit_source_records(client, path, scenario, records, *, channel="teams", with_context=True):
     run = str(uuid4())
     registered = client.post("/api/source-evidence", headers=AUTH, json={
         "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [scenario], "config_version": "grid-v1",
-        "model_version": "manual-qa", "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/teams/{path}",
-        "channel": "teams", "sha256": sha256(json.dumps(records).encode()).hexdigest(),
+        "model_version": "manual-qa", "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/{channel}/{path}",
+        "channel": channel, "sha256": sha256(json.dumps(records).encode()).hexdigest(),
         "error": None, "records": records,
     }).raise_for_status().json()
     ids = registered["record_ids"]
 
     def submit(index, candidates):
-        record, context = ids[index], ids[:index]
+        record, context = ids[index], ids[:index] if with_context else []
         prepared = client.get(f"/api/source-evidence/{record}/extraction", headers=AUTH,
                               params={"run_id": run, "context_ids": context}).raise_for_status().json()
         prompt = json.loads(prepared["messages"][1]["content"])
         assert prompt["current"]["locator"] == records[index]["locator"]
         assert [(r["record_id"], r["locator"]) for r in prompt["preceding"]] == [
-            (rid, rec["locator"]) for rid, rec in zip(context, records[:index], strict=True)
+            (rid, rec["locator"]) for rid, rec in zip(context, records[:len(context)], strict=True)
         ]
         client.post("/api/claims", headers=AUTH, json={"source_extraction": {
             "run_id": run, "record_id": record, "context_ids": context,
@@ -888,6 +893,128 @@ def test_dual_citation_rejects_unique_quote_on_another_line(client, dataset):
                             "line": 1, "evidence": "Briefing in Room B"}])
     assert rejected["rejection"] == "literal quote does not match the selected source line"
     assert rejected["claim_id"] is None
+
+
+def test_value_selector_cannot_expand_evidence_or_replace_a_typed_property(client, dataset):
+    record = {"locator": "/messages/1", "conversation": "Operations", "body": "220.142 restored.\nFurther detail.",
+              "metadata": {}, "source_time": "2027-01-19T13:30:00Z", "source_time_text": None}
+    _, _, submit = _submit_source_records(client, "General.json", S1, [record])
+    report = {"kind": "communication", "modality": "asserted", "name": "restoration_report", "line": 1}
+    outside, boolean, both, typed = submit(0, [
+        {**report, "value_span": [0, len(record["body"])]},
+        {**report, "value_span": [False, 1]},
+        {**report, "value_span": [0, 7], "value": "220.142"},
+        {**_claim("220.142 restored."), "value_span": [0, 7]},
+    ])
+    assert outside["rejection"] == boolean["rejection"] == "value_span must be a nonempty range within the cited evidence"
+    assert both["rejection"] == typed["rejection"] == "value_span is only for non-property candidates without value"
+    assert all(r["claim_id"] is None for r in (outside, boolean, both, typed))
+
+
+def test_email_prompt_keeps_original_nonblank_slots_and_proposal_evidence(client, dataset):
+    root = dataset.parents[2]
+    dataset.unlink()
+    relative = Path(SCENARIOS[S1]) / "email/1727_EXERCISE_Proposed_public_call_to_reduce_.eml"
+    destination = root / relative
+    destination.parent.mkdir()
+    copyfile(DATA / relative, destination)
+    original, = _sample(S1, str(Path("email") / destination.name))
+    lines = original.body.split("\n")
+
+    class Model:
+        version = "email-slot-qa"
+
+        def estimate(self, messages):
+            return Decimal(0)
+
+        def complete(self, messages):
+            current = json.loads(messages[1]["content"])["current"]
+            assert current["lines"] == [
+                {"line_id": i, "text": line} for i, line in enumerate(lines, 1) if line.strip()
+            ]
+            assert "integer line_id" in messages[0]["content"]
+            slot, = [item["line_id"] for item in current["lines"] if item["text"].startswith("EN:")]
+            outside_proposal, = [item["line_id"] for item in current["lines"] if item["text"].startswith("Important:")]
+            blank = next(i for i, line in enumerate(lines, 1) if not line.strip())
+            proposal = {"kind": "communication", "name": "proposed_communication", "modality": "planned", "line": slot}
+            candidates = [
+                proposal, {**proposal, "line": blank}, {**proposal, "line": len(lines) + 1},
+                {**proposal, "line": [slot, lines[slot - 1]]},
+                {**proposal, "modality": "asserted"},
+                {**proposal, "kind": "work", "name": "invented_work_state"},
+                {**proposal, "line": outside_proposal, "name": "source_report", "modality": "asserted"},
+            ]
+            return json.dumps({"candidates": candidates}), Decimal(0)
+
+    _run(client, Model(), root)
+    accepted, empty, outside, pair, promoted, invented, actual = _query("""
+        SELECT r.body, r.locator, c.interpretation, c.claim_id, c.rejection
+        FROM import_records r JOIN import_extractions e ON e.record_id=r.id
+        JOIN import_candidates c ON c.extraction_id=e.id ORDER BY c.ordinal
+    """)
+    assert accepted["body"] == original.body and accepted["locator"] == "mime:1"
+    citation = accepted["interpretation"]["citation"]
+    assert accepted["body"][citation["start"]:citation["end"]] == citation["quote"]
+    assert citation["locator"] == "mime:1" and accepted["interpretation"]["modality"] == "planned"
+    assert all(row["claim_id"] is None for row in (accepted, empty, outside, pair, promoted, invented, actual))
+    assert empty["rejection"] == "a nonempty verbatim evidence quote is required"
+    assert outside["rejection"] == "source line is outside the cited record"
+    assert pair["rejection"] == "source line must be a positive integer"
+    assert promoted["rejection"] == "explicitly proposed wording must be planned"
+    assert invented["rejection"] == "unsupported document evidence kind, modality or name"
+    assert actual["interpretation"]["modality"] == "asserted"
+
+
+def test_workbook_empty_result_keeps_pinned_pending_resource_as_evidence(client, dataset):
+    path = "Crisis_Logging_SYN-2027-S1.xlsx"
+    row, = [r for r in _sample(S1, f"logging/{path}") if r.locator == "'SUD Bastogne 220 kV'!11:11"]
+    assert row.metadata["row_hidden"]
+    records = [{"locator": row.locator, "conversation": row.conversation, "body": row.body,
+                "source_time": row.source_time.isoformat() if row.source_time else None, "source_time_text": row.source_time_text,
+                "metadata": row.metadata}]
+    _, ids, submit = _submit_source_records(client, path, S1, records, channel="logging")
+    evidence, = submit(0, {"candidates": []})
+    item = evidence["interpretation"]
+    citation = item["citation"]
+    assert citation["record_id"] == ids[0] and citation["locator"] == "'SUD Bastogne 220 kV'!D11"
+    assert citation["quote"] == row.body[citation["start"]:citation["end"]] == "canons à chaleur toujours attendus"
+    assert item["extraction_rule"] == "workbook-pending-resources-v1"
+    assert (item["kind"], item["name"], item["modality"]) == ("communication", "work_update", "asserted")
+    assert evidence["claim_id"] is None and "grouping" not in item and item["corrects_record_id"] is None
+    assert not _query("SELECT id FROM ontology_tasks") and not _query("SELECT id FROM claims")
+
+
+def test_workbook_pending_fallback_uses_only_authored_cells_and_preserves_rejection(client, dataset, tmp_path):
+    path = tmp_path / "resources.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Equipment still awaited"
+    for cell_values in [
+        ("Tools still awaited",),
+        ("Onderdelen nog niet ontvangen",),
+        ("Tools received",),
+        ("Equipment", "still awaited"),
+        ('="Tools still awaited"',),
+        ("Tools not yet received",),
+    ]:
+        sheet.append(cell_values)
+    book.save(path)
+    rows = parse_dataset_source(tmp_path, path, "logging", path.read_bytes())
+    records = [{"locator": r.locator, "conversation": r.conversation, "body": r.body, "metadata": r.metadata,
+                "source_time": f"2027-01-19T13:00:{i:02}Z", "source_time_text": None}
+               for i, r in enumerate(rows)]
+    _, _, submit = _submit_source_records(client, path.name, S1, records, channel="logging", with_context=False)
+    for i, wanted in [(0, "Tools still awaited"), (1, "Onderdelen nog niet ontvangen")]:
+        accepted, = submit(i, [])
+        assert accepted["interpretation"]["citation"]["quote"] == wanted
+        assert accepted["claim_id"] is None
+    for i in (2, 3, 4):
+        assert not submit(i, [])
+    rejected, = submit(5, [{"kind": "work", "modality": "planned", "name": "supply", "line": 99}])
+    assert rejected["rejection"] == "source line is outside the cited record"
+    assert rejected["interpretation"] is None
+    _, _, other = _submit_source_records(client, "resources.txt", S1, records[:1], channel="notes")
+    assert not other(0, [])
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):

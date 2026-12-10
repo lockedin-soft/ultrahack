@@ -1,0 +1,264 @@
+import json
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+
+from backend.app import import_model
+from backend.app.import_tool import DOCUMENT_TOOL, FULL_MODEL, MODEL, PROVIDER, definition
+from test_conversational_import import AUTH, DATASET_ID, S1, S2, SCENARIOS, _query, _sample, dataset
+
+
+def test_forced_provider_uses_native_arguments_without_reencoding(monkeypatch):
+    arguments = '{"candidates":[{"line":1,"line":2}]}'
+    calls = []
+    route = {"tag": PROVIDER, "model_id": MODEL, "context_length": 400000,
+             "safety_retention": False, "supported_parameters": ["reasoning", "tools", "tool_choice",
+                 "max_completion_tokens", "structured_outputs"],
+             "pricing": {"prompt": ".00000075", "completion": ".0000045"}}
+
+    def gateway(_key, path, _error, payload=None):
+        if path == "endpoints/zdr":
+            return {"data": [route]}
+        if payload is None:
+            return {"data": {"id": MODEL, "architecture": {"input_modalities": ["text"],
+                              "output_modalities": ["text"]}, "endpoints": [route]}}
+        calls.append(payload)
+        return {"model": MODEL, "provider": "Azure", "usage": {"cost": ".001", "completion_tokens": 30},
+                "choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [{"type": "function",
+                    "function": {"name": DOCUMENT_TOOL, "arguments": arguments}}]}}]}
+
+    monkeypatch.setattr(import_model, "_request", gateway)
+    model = import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True)
+    messages = [{"role": "user", "content": "Tools still awaited"}]
+    tools = definition({}, True)
+    assert model.estimate(messages, tool=tools) == Decimal(".318432")
+    assert model.complete(messages, tool=tools) == (arguments, Decimal(".001"))
+    call, = calls
+    assert call["tool_choice"] == {"type": "function", "function": {"name": DOCUMENT_TOOL}}
+    assert call["max_completion_tokens"] == 4096 and call["reasoning"] == {"effort": "none"}
+    assert not {"parallel_tool_calls", "max_tokens"} & call.keys()
+    assert call["provider"] == {"only": [PROVIDER], "allow_fallbacks": False, "require_parameters": True,
+                                "zdr": True, "data_collection": "deny", "max_price": {
+                                    "prompt": "0.75000000", "completion": "4.5000000", "request": "0"}}
+    route["safety_retention"] = True
+    with pytest.raises(ValueError, match="ZDR contract"):
+        import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True).complete(messages, tool=tools)
+    assert len(calls) == 1
+
+
+def test_full_azure_reserves_maximum_of_advertised_tiers_without_repricing_usage(monkeypatch):
+    base = {"prompt": ".0000025", "completion": ".000015", "input_cache_read": ".00000025"}
+    tiers = [
+        {"min_prompt_tokens": 272000, "prompt": ".000005", "completion": ".0000225", "input_cache_read": ".0000005"},
+        {"min_prompt_tokens": 750000, "completion": ".000025", "request": ".003"},
+    ]
+    route = {"tag": PROVIDER, "model_id": FULL_MODEL, "context_length": 1050000, "max_completion_tokens": 128000,
+             "safety_retention": False, "supported_parameters": ["reasoning", "tools", "tool_choice",
+                  "max_completion_tokens", "structured_outputs"], "pricing": {**base, "overrides": tiers}}
+    sent = []
+
+    def gateway(_key, path, _error, payload=None):
+        if path == "endpoints/zdr":
+            return {"data": [route]}
+        if payload is None:
+            return {"data": {"id": FULL_MODEL, "architecture": {"input_modalities": ["text"],
+                              "output_modalities": ["text"]}, "endpoints": [route]}}
+        sent.append(payload)
+        return {"model": FULL_MODEL, "provider": "Azure", "usage": {"cost": ".0025", "completion_tokens": 45},
+                "choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [{"type": "function",
+                    "function": {"name": DOCUMENT_TOOL, "arguments": '{"candidates":[]}'}}]}}]}
+
+    monkeypatch.setattr(import_model, "_request", gateway)
+    model = import_model.OpenRouter("test", FULL_MODEL, PROVIDER, 4096, forced_tool=True)
+    messages = [{"role": "user", "content": "QA"}]
+    tool = definition({}, True)
+    assert model.estimate(messages, tool=tool) == Decimal("5.3554")
+    assert model.complete(messages, tool=tool)[1] == Decimal(".0025")
+    assert {key: Decimal(rate) for key, rate in sent[0]["provider"]["max_price"].items()} == {
+        "prompt": Decimal(5), "completion": Decimal(25), "request": Decimal(".003"),
+    }
+
+    for unknown in ({"internal_reasoning": ".001"}, {"conditions": {}}, {"min_prompt_tokens": True},
+                    {"input_cache_read": ".01"}):
+        route["pricing"]["overrides"] = [{**tiers[0], **unknown}]
+        with pytest.raises(ValueError, match="cannot bound"):
+            import_model.OpenRouter("test", FULL_MODEL, PROVIDER, 4096, forced_tool=True).complete(messages, tool=tool)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(("arguments", "status", "reason"), [
+    (' {"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1,'
+     '"value_span":null,"context":null,"corrects":null,"origin":null}]} ', "accepted", None),
+    ('{"candidates": [{"line":1,"line":2}]}', "failed", "duplicate JSON object key"),
+    ('{"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1,"evidence":"Tools still awaited"}]}',
+     "rejected_candidates", "tool evidence requires indexed selectors"),
+])
+def test_forced_arguments_are_retained_and_checked_before_projection(client, dataset, arguments, status, reason):
+    run = str(uuid4())
+    model = import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True)
+    registered = client.post("/api/source-evidence", headers=AUTH, json={
+        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v1",
+        "model_version": model.version, "scenario_id": S1, "path": f"{SCENARIOS[S1]}/eecomm/sample.pdf",
+        "channel": "eecomm", "sha256": "a" * 64, "error": None,
+        "records": [{"locator": "page:1", "conversation": "QA", "body": "Tools still awaited",
+                     "source_time": None, "source_time_text": None, "metadata": {"snapshot": True}}],
+    }).raise_for_status().json()
+    rid, = registered["record_ids"]
+    prepared = client.get(f"/api/source-evidence/{rid}/extraction", headers=AUTH,
+                          params={"run_id": run}).raise_for_status().json()
+    assert prepared["tool"] == definition({}, True)
+    receipt = client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+        "run_id": run, "record_id": rid, "context_ids": [], "interpretation_key": prepared["interpretation_key"],
+        "output": arguments, "error": None, "max_charge_usd": ".32", "charged_usd": ".01",
+    }}).raise_for_status().json()
+    assert receipt["status"] == status
+    r, = _query("""SELECT tool_arguments, e.error, c.rejection, c.interpretation FROM import_extractions e
+                   LEFT JOIN import_candidates c ON e.id=c.extraction_id WHERE run_id=:run""", run=run)
+    assert json.loads(r["tool_arguments"]) == arguments
+    if reason:
+        assert reason in (r["rejection"] or r["error"])
+    else:
+        evidence = r["interpretation"]
+        assert evidence["citation"]["quote"] == "Tools still awaited"
+        assert evidence["modality"] == "planned" and not evidence["projectable"]
+        assert evidence.get("grouping", {}).get("status") != "anchor"
+
+
+@pytest.mark.parametrize("channel", ["email", "logging"])
+def test_evidence_scope_does_not_hide_separate_authored_restoration(client, dataset, channel):
+    run = str(uuid4())
+    model = import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True)
+    restore = "220.142 restored at 14:15."
+    proposed = "Proposed text:\nEN: Please conserve energy."
+    pending = "Tools still awaited"
+    if channel == "logging":
+        body = f"{pending}\t{restore}"
+        metadata = {"row": 1, "source_kind": "workbook", "segments": [
+            {"locator": "'QA'!A1", "start": 0, "end": len(pending)},
+            {"locator": "'QA'!B1", "start": len(pending) + 1, "end": len(body)},
+        ]}
+        filename, locator, line = "sample.xlsx", "'QA'!1:1", 1
+    else:
+        body = f"{proposed}\n{restore}"
+        metadata = {}
+        filename, locator, line = "sample.eml", "mime:1", 3
+    registered = client.post("/api/source-evidence", headers=AUTH, json={
+        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [S1], "config_version": "grid-v1",
+        "model_version": model.version, "scenario_id": S1, "path": f"{SCENARIOS[S1]}/{channel}/{filename}",
+        "channel": channel, "sha256": "2" * 64, "error": None,
+        "records": [{"locator": locator, "conversation": "Operations", "body": body, "metadata": metadata,
+                     "source_time": "2027-01-19T13:20:00Z", "source_time_text": None}],
+    }).raise_for_status().json()
+    rid, = registered["record_ids"]
+    prepared = client.get(f"/api/source-evidence/{rid}/extraction", headers=AUTH,
+                          params={"run_id": run}).raise_for_status().json()
+    variants = prepared["tool"]["function"]["parameters"]["properties"]["candidates"]["items"]["anyOf"]
+    prop, = [v["properties"] for v in variants if v["properties"]["kind"].get("enum") == ["property"]]
+    assert "operating_status" in prop["name"]["enum"]
+    candidates = [{"kind": "property", "name": "operating_status", "value": "in_service",
+                   "modality": "observed", "subject": "220.142", "time_text": "14:15", "line": line}]
+    if channel == "email":
+        assert prop["line"]["enum"] == [1, 3]
+        candidates.append({"kind": "communication", "name": "proposed_communication",
+                           "modality": "planned", "line": 2})
+    client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+        "run_id": run, "record_id": rid, "context_ids": [], "interpretation_key": prepared["interpretation_key"],
+        "output": json.dumps({"candidates": candidates}), "error": None, "max_charge_usd": "0", "charged_usd": "0",
+    }}).raise_for_status()
+    rows = _query("""SELECT claim_id, rejection, interpretation FROM import_candidates c
+                     JOIN import_extractions e ON e.id=c.extraction_id WHERE run_id=:run ORDER BY ordinal""", run=run)
+    assert rows[0]["claim_id"] and rows[0]["rejection"] is None
+    if channel == "email":
+        assert rows[1]["claim_id"] is None and rows[1]["interpretation"]["modality"] == "planned"
+
+
+def _native_record(client, scenario, channel, path, record):
+    run = str(uuid4())
+    model = import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True)
+    registered = client.post("/api/source-evidence", headers=AUTH, json={
+        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [scenario], "config_version": "grid-v1",
+        "model_version": model.version, "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/{channel}/{path}",
+        "channel": channel, "sha256": "8" * 64, "error": None,
+        "records": [{"locator": record.locator, "body": record.body, "conversation": record.conversation,
+                     "source_time": record.source_time.isoformat() if record.source_time else None,
+                     "source_time_text": record.source_time_text, "metadata": record.metadata}],
+    }).raise_for_status().json()
+    rid, = registered["record_ids"]
+    prepared = client.get(f"/api/source-evidence/{rid}/extraction", headers=AUTH,
+                          params={"run_id": run}).raise_for_status().json()
+
+    def submit(*candidates):
+        response = client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+            "run_id": run, "record_id": rid, "context_ids": [], "interpretation_key": prepared["interpretation_key"],
+            "output": json.dumps({"candidates": candidates}), "error": None, "max_charge_usd": "0", "charged_usd": "0",
+        }}).raise_for_status().json()
+        return response, _query("""SELECT claim_id, rejection, interpretation FROM import_candidates c
+                             JOIN import_extractions e ON e.id=c.extraction_id WHERE run_id=:run ORDER BY ordinal""", run=run)
+
+    return prepared, submit
+
+
+def test_native_pdf_wrap_keeps_preparation_and_publication_separate(client, dataset):
+    pdf_name = "EECOMM_SYN-2027-S1_v04_1755.pdf"
+    page = next(r for r in _sample(S1, f"eecomm/{pdf_name}") if r.locator == "page:1")
+    prepared, submit = _native_record(client, S1, "eecomm", pdf_name, page)
+    current = json.loads(prepared["messages"][1]["content"])["current"]
+    plan, = [c for c in current["clauses"] if "PREPARED (not\nactivated)" in c["text"]]
+    publication, = [c for c in current["clauses"] if c["text"].startswith("call to reduce consumption published")]
+    assert "published" not in plan["text"] and "not" not in publication["text"]
+    proposal = {"kind": "work", "name": "work_update", "modality": "planned", "span": plan["span"]}
+    _, (planned, published, invalid, mixed, false_fact) = submit(
+        proposal, {"kind": "communication", "name": "source_report", "modality": "action_taken", "span": publication["span"]},
+        {**proposal, "span": "p0"}, {**proposal, "line": 8}, {**proposal, "modality": "observed"},
+    )
+    for row, clause in ((planned, plan), (published, publication)):
+        evidence = row["interpretation"]
+        cite = evidence["citation"]
+        assert cite["quote"] == page.body[cite["start"]:cite["end"]] == clause["text"]
+        assert cite["locator"] == "page:1" and row["claim_id"] is None
+        assert evidence.get("grouping", {}).get("status") != "anchor" and evidence["origin"]["type"] != "independent"
+    assert planned["interpretation"]["citation"]["last_line"] == planned["interpretation"]["citation"]["first_line"] + 1
+    assert [r["rejection"] for r in (invalid, mixed, false_fact)] == [
+        "unknown PDF clause selector", "unsupported document evidence fields", "explicit non-activated preparation is planned evidence",
+    ]
+
+    _, submit_without_plan = _native_record(client, S1, "eecomm", "separate-replay.pdf", page)
+    receipt, (rejected, supplemented) = submit_without_plan({**proposal, "modality": "asserted"})
+    assert receipt["status"] == "rejected_candidates" and rejected["rejection"] == false_fact["rejection"]
+    assert supplemented["interpretation"]["extraction_rule"] == "explicit-pdf-preparation-v1"
+    assert supplemented["interpretation"]["citation"]["quote"] == plan["text"]
+    assert supplemented["interpretation"]["modality"] == "planned" and supplemented["claim_id"] is None
+
+    # A separate NCCN source really reports activation; its assertion is not ground truth or part of the PDF plan.
+    email_name = "1805_EXERCISE_NCCN_situation_update_18_00_ele.eml"
+    email, = _sample(S1, f"email/{email_name}")
+    line, = [i for i, text in enumerate(email.body.split("\n"), 1) if "has activated load-shedding" in text]
+    _, submit_email = _native_record(client, S1, "email", email_name, email)
+    receipt, (reported,) = submit_email({"kind": "communication", "modality": "asserted",
+                                        "name": "activation_report", "line": line})
+    assert receipt["status"] == "accepted" and reported["interpretation"]["modality"] == "asserted"
+    assert "has activated load-shedding" in reported["interpretation"]["citation"]["quote"]
+
+
+def test_native_restoration_distinguishes_method_from_uncertainty(client, dataset):
+    from dataclasses import replace
+
+    raw = next(r for r in _sample(S2, "teams/General.json") if r.locator == "/messages/36")
+    prepared, submit = _native_record(client, S2, "teams", "General.json", raw)
+    control = {"kind": "occurrence", "name": "supply_restored", "modality": "observed", "line": 1,
+               "subject": "Brussels-Sud 150 kV", "time_text": "09u40"}
+    variant = prepared["tool"]["function"]["parameters"]["properties"]["candidates"]["items"]["anyOf"]
+    occurrence, = [v for v in variant if v["properties"]["kind"].get("enum") == ["occurrence"]]
+    assert "occurrence_reference" not in occurrence["properties"]
+    assert "method" in occurrence["properties"]["qualifier"]["anyOf"][0]["description"]
+    receipt, (event,) = submit(control)
+    assert receipt["status"] == "accepted" and event["interpretation"]["grouping"]["status"] == "anchor"
+    evidence = event["interpretation"]
+    assert evidence["qualifier"] is None and evidence["event_at"].endswith("08:40:00Z")
+    assert evidence["source_available_at"].endswith("08:41:00Z") and "via tweede kabel" in evidence["citation"]["quote"]
+    restricted = replace(raw, body=raw.body + " Subject to confirmation.")
+    _, submit_restricted = _native_record(client, S2, "teams", "qualified.json", restricted)
+    _, (uncertain,) = submit_restricted({**control, "qualifier": "Subject to confirmation"})
+    assert uncertain["interpretation"]["grouping"]["status"] == "unresolved"
+    assert uncertain["interpretation"]["qualifier"] == "Subject to confirmation" and uncertain["claim_id"] is None
