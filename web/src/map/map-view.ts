@@ -50,11 +50,19 @@ export const statusColor: Record<MapStatus, string> = {
 };
 const severity: Record<MapStatus, number> = { normal: 0, info: 1, unknown: 1, warning: 2, alarm: 3 };
 const RADIUS = 40;
+/* Text waits for zoom and room. Depth is the number of zoom steps in from the widest view. Markers and clusters
+   in an alarm or warning state keep their label at every depth; quiet ones get it once the map is zoomed in. */
+const PLACE_DEPTH = 1.6;
+const LABEL_DEPTH = 2.8;
+const CLUSTER_LABEL_DEPTH = 3.4;
+const SECONDARY_DEPTH = 3.8;
+const LABEL_GAP = 10;
+const loud = (status: MapStatus) => status === 'alarm' || status === 'warning';
 
 type Point = { x: number; y: number };
 type Side = 'right' | 'left' | 'bottom' | 'top';
 type Box = [number, number, number, number];
-type ProjectedMarker = MapMarker & Point & { hiddenAt?: Point; labelSide?: Side };
+type ProjectedMarker = MapMarker & Point & { hiddenAt?: Point; labelSide?: Side; showSecondary?: boolean };
 export type Cluster = Point & { id: string; items: ProjectedMarker[]; zoomTo?: Camera; labelSide?: Side };
 
 const sides: Side[] = ['right', 'left', 'bottom', 'top'];
@@ -67,7 +75,8 @@ function labelBox(side: Side, { x, y }: Point, w: number, h: number): Box {
   }
 }
 
-export function projectView(content: MapContent, camera: Camera, width: number, height: number, maxZoom: number) {
+export function projectView(content: MapContent, camera: Camera, width: number, height: number, minZoom: number, maxZoom: number) {
+  const depth = camera.zoom - minZoom;
   const { selected } = content;
   const project = (position: Pt): Point => {
     const [x, y] = toScreen(camera, width, height, position);
@@ -110,9 +119,9 @@ export function projectView(content: MapContent, camera: Camera, width: number, 
   const isFree = ([l, t, r, b]: Box) => l >= 0 && t >= 0 && r <= width && b <= height &&
     !taken.some(([x1, y1, x2, y2]) => x1 < r && x2 > l && y1 < b && y2 > t);
   const placeLabel = (point: Point, w: number, h: number) => sides.find((side) => {
-    const box = labelBox(side, point, w, h);
-    if (!isFree(box)) return false;
-    taken.push(box);
+    const [l, t, r, b] = labelBox(side, point, w, h);
+    if (!isFree([l, t, r, b])) return false;
+    taken.push([l - LABEL_GAP, t - LABEL_GAP, r + LABEL_GAP, b + LABEL_GAP]);
     return true;
   });
   const paths = new Map<string, { status: MapStatus; dash?: string; width: number; muted: boolean; segments: string[] }>();
@@ -145,23 +154,31 @@ export function projectView(content: MapContent, camera: Camera, width: number, 
 
   visible.forEach((marker) => reserve(marker, 13));
   clusters.forEach((cluster) => reserve(cluster, 17));
-  for (const marker of visible) {
-    marker.labelSide = placeLabel(marker, Math.max(marker.label.length, marker.secondaryLabel?.length ?? 0) * 6.9 + 4,
-      marker.secondaryLabel ? 28 : 16);
-  }
-  for (const cluster of clusters) {
+  const labelMarker = (marker: ProjectedMarker) => {
+    marker.showSecondary = !!marker.secondaryLabel && depth >= SECONDARY_DEPTH;
+    marker.labelSide = placeLabel(marker,
+      Math.max(marker.label.length, marker.showSecondary ? marker.secondaryLabel!.length : 0) * 6.9 + 4,
+      marker.showSecondary ? 28 : 16);
+  };
+  const labelCluster = (cluster: Cluster) => {
     cluster.labelSide = placeLabel(cluster, clusterLabel(cluster).length * 6.9 + 6, 16);
+  };
+  visible.filter(({ status }) => loud(status)).forEach(labelMarker);
+  clusters.filter(({ items }) => loud(items[0].status)).forEach(labelCluster);
+  if (depth >= LABEL_DEPTH) {
+    visible.filter(({ status }) => !loud(status)).forEach(labelMarker);
   }
+  if (depth >= CLUSTER_LABEL_DEPTH) clusters.filter(({ items }) => !loud(items[0].status)).forEach(labelCluster);
   for (const tag of tags) {
     const box: Box = [tag.x + 10, tag.y - 7, tag.x + 14 + tag.text.length * 5.5, tag.y + 7];
     if (isFree(box)) taken.push(box);
     else tag.text = '';
   }
-  const labels = content.labels.flatMap((label) => {
+  const labels = depth < PLACE_DEPTH ? [] : content.labels.flatMap((label) => {
     const { x, y } = project(label.position);
     const box: Box = [x + 5, y - 9, x + 8 + label.text.length * 6.2, y + 5];
     if (!isFree(box)) return [];
-    taken.push(box);
+    taken.push([box[0] - LABEL_GAP, box[1] - LABEL_GAP, box[2] + LABEL_GAP, box[3] + LABEL_GAP]);
     return [{ ...label, x, y }];
   });
   return { markers, clusters, paths, tags, labels, selected: visible.find(({ id }) => id === selected?.id) };

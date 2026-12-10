@@ -167,7 +167,7 @@ export function InteractiveMap({ bounds, views, tilesUrl, legend, onClose, tools
     actions[event.key]();
   }
 
-  const view = frame && projectView(content, frame.camera, frame.width, frame.height, frame.maxZoom);
+  const view = frame && projectView(content, frame.camera, frame.width, frame.height, frame.minZoom, frame.maxZoom);
   const pixelsPerKm = frame ? pxPerKm(frame.camera) : 0;
   const scaleKm = [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1].find((km) => km * pixelsPerKm <= space(30));
   const scalePx = (scaleKm ?? 0) * pixelsPerKm;
@@ -244,7 +244,7 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
       {view.tags.filter(({ text }) => text).map(({ id, x, y, text }) =>
         <span key={id} className="map-line-tag" style={{ left: x, top: y }}>{text}</span>)}
       {view.markers.map((marker) => {
-        const { id, x, y, hiddenAt, labelSide, label, secondaryLabel, onSelect, icon, status } = marker;
+        const { id, x, y, hiddenAt, labelSide, label, secondaryLabel, showSecondary, onSelect, icon, status } = marker;
         const isSelected = id === selected?.id;
         return (
           <div key={id} className={cn('mapmk', hiddenAt && 'mapmk-in')} inert={!!hiddenAt} aria-hidden={!!hiddenAt || undefined}
@@ -255,7 +255,7 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
               <span className="map-marker-tile" data-status={status} style={{ '--marker-color': statusColor[status] } as CSSProperties}>{icon}</span>
             </Pressable>
             {labelSide && <span className="map-marker-label" data-side={labelSide} aria-hidden="true">
-              {label}{secondaryLabel && <span>{secondaryLabel}</span>}
+              {label}{showSecondary && <span>{secondaryLabel}</span>}
             </span>}
           </div>
         );
