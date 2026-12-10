@@ -1,355 +1,207 @@
-# Ultrahack
+# Ultrahack data import
 
-Crisis response intelligence workspace with a standalone backend and
-infrastructure foundation. The backend and frontend ship together in one
-container image. Conversational imports require a dedicated bearer token;
-the other demo APIs do not include authentication.
+**Start with [one S1 fact](#read-one-real-s1-fact).** The query shows what a
+source reported about a circuit, when it reported it, and how to find the
+supporting evidence.
 
-## Local development
+## How a file becomes a fact
 
-Requires Node.js 22.12+, npm, Python 3.12+, and a PostgreSQL instance.
-
-```sh
-npm ci
-npm run typecheck
-npm run build
-python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
-export DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack
-alembic upgrade head
-uvicorn backend.app.main:app --host 127.0.0.1 --port 8080
+```mermaid
+flowchart TD
+    Files["Chats, email, spreadsheets and documents"] -->|1. Parse locally| Records["Source records: text, locator and timestamp"]
+    Records -->|2. Register evidence| Store[("PostgreSQL: evidence, attempts and fact history")]
+    Records -->|3. Send text and earlier context| Model["Pinned model via OpenRouter"]
+    Model -->|Return proposals with citations| API["Ultrahack API"]
+    References["Grid CSVs, contact rosters and profile"] -->|Supply asset IDs and rules| API
+    API -->|4. Record what passed or failed validation| Store
+    Store -->|5. Read reported facts| Read["GET /api/facts"]
 ```
 
-Open `http://127.0.0.1:8080`. The API exposes `/healthz` for process health
-and `/readyz` for database and migration readiness.
+1. **Parse the file.** The client splits it into messages, rows, pages or
+   text passages. Each source record has a locator such as `mime:1` for an
+   email part. [File readers](backend/import_dataset.py)
+2. **Register the evidence.** The API saves the file hash, record text,
+   locator and available timestamp. The run tracks missing attachments and
+   unreadable files. Image-only pages need external OCR.
+3. **Propose an interpretation.** The client asks the model for cited
+   observations, plans or corrections. A dated record can include strictly
+   earlier context from the same scenario, channel and conversation.
+   [Import client](backend/import_conversations.py)
+4. **Validate each proposal.** The API checks the citation, value type,
+   timestamp and asset reference. A name must resolve to one asset before
+   its report can update that asset. Plans and drafts stay as evidence.
+   Rejected proposals keep their reasons. [Validation code](backend/app/import_evidence.py)
+5. **Read the timeline.** An eligible report becomes a claim and contributes
+   to a **projection**, the stored fact timeline. A correction can change
+   the value a query returns while preserving the original report.
+   [Claim projection](backend/app/claims.py)
 
-## PostgreSQL and combined application
+See [import examples by source type](docs/import-formats.md) for the source
+data, parser output, model input, and saved model response for each format.
 
-Docker Compose starts an isolated PostgreSQL service and the combined
-application:
+## One call, two facts
 
-```sh
-docker compose up -d db
-docker compose build app
-docker compose run --rm app alembic upgrade head
-docker compose up app
-```
+**Line 8, translated:** “220.142 in service since 18:48. 220.143 out of
+service. Correct the 19:00 public statement.”
 
-Reset the local database with `docker compose down -v`.
+| Step | What goes in or comes out |
+| --- | --- |
+| **Parse the note** | `caller`: Camille, `recipient`: Julien, `logger`: Jolien, `call time`: 19:25 Brussels time. |
+| **Ask the model** | Send the full note and those fields. It proposes `220.142 → in_service since 18:48`, `220.143 → out_of_service`, and `correction_needed`. All three cite line 8. |
+| **Save the result** | The API matches the circuit IDs and saves two reported statuses. It uses **18:48** for the restoration and **19:25** for the outage report. The request to correct the statement stays as evidence. |
 
-## Generic claims backend
+## Pick an environment
 
-The backend stores normalized claims and immutable fact projections in the
-Ultrahack database. Load a versioned declarative profile, then load shared
-references and submit scenario-scoped claims:
+| Use | API base | Access |
+| --- | --- | --- |
+| Read the shared S1 fixture | `https://ultrahack.lockedin.software/env/s1` | Public, read-only |
+| Test imports or write claims | `https://ultrahack.lockedin.software/env/sandbox` | Sandbox token and a separate PostgreSQL database |
 
-```sh
-curl -X POST http://127.0.0.1:8080/api/configurations \
-  -H 'content-type: application/json' \
-  --data '{"yaml":"version: demo-v1\nthings: {}\nproperties:\n  status: {datatype: text}\npolicies:\n  conflict_window_minutes: 15\n  freshness_minutes: {status: 60}\n  tolerances: {}\n  authority: {unmapped_rank: 0, role_ranks: {}, source_roles: {}}"}'
-curl -X POST http://127.0.0.1:8080/api/reference-records \
-  -H 'content-type: application/json' \
-  --data '{"config_version":"demo-v1","records":[{"id":"asset-1","reference":"asset-1","type":"asset"}]}'
-curl -X POST http://127.0.0.1:8080/api/claims \
-  -H 'content-type: application/json' \
-  --data '{"scenario_id":"scenario-a","config_version":"demo-v1","subject_ref":"asset-1","property":"status","value":"ready","source_id":"operator","observed_at":"2026-01-01T00:00:00Z"}'
-curl 'http://127.0.0.1:8080/api/facts/asset-1.status?scenario_id=scenario-a'
-```
+Get the sandbox token through the team’s password manager. The sandbox
+already has the `grid-v1` profile and reference data.
 
-`/api/claims/{id}/retract` records a retraction without deleting evidence. Fact
-reads fall back to the latest surviving observation; historical reads before
-the retraction do not show it.
+## Read one real S1 fact
 
-Fact reads also return `conflicts`, with both reports, their source roles and
-ranks, and any visible operator decision. A conflict records two incompatible
-reports from different `source_id`s. Their observation gap must be at most
-both the configured window and freshness limit; numeric differences must
-exceed the configured tolerance. Set freshness for every property and a
-tolerance for every numeric property. `policies.property_overrides` can
-override window, freshness, tolerance, or authority for one property.
-`authority.source_roles` maps source IDs to roles, `role_ranks` ranks the
-roles, and `unmapped_rank` explicitly ranks unlisted sources. Rank indicates
-preference; it does not change fact selection or close a conflict.
-
-To correct a report, submit another claim with `corrects_claim_id` set to the
-original claim ID. The source, scenario, projected subject and property must
-match. The original remains inspectable but is no longer active when the
-correction is visible at both requested times. Retractions likewise preserve
-evidence. Neither a correction nor a retraction closes a recorded conflict.
-
-To close a conflict, `POST /api/facts/{fact_key}/conflicts/{id}/resolve` with
-`scenario_id`, `projection_id`, `operator_id`, and `reason`. An optional ISO-8601
-`valid_at` sets the decision's observation time; the backend records the
-knowledge time. The decision closes only that pair in that projection, does
-not rewrite the fact, and is hidden from reads before either decision clock.
-
-Registering YAML does not switch existing default fact reads. An unpinned read
-uses the newest projection with evidence for the requested scenario at the
-knowledge cutoff. `/api/rebuild` creates a separate projection from resolved,
-non-retracted source claims compatible with the target profile. Pass its ID
-to inspect the rebuild, including an empty result, or the original ID to
-inspect the old projection. Ambiguous and unmatched references never update
-an asset.
-Older stored profiles without conflict policy remain readable and unchanged;
-rebuild under a new profile to evaluate their evidence for disagreements.
-
-### Synthetic grid profile and replay
-
-From the repository root, with the local Python setup above and `DATABASE_URL`
-pointing at an Ultrahack database:
+Run this public query to read the status of circuit `243-328` at **19:46 UTC**
+on the exercise timeline.
 
 ```sh
-alembic upgrade head
-python -m backend.grid_dataset
+API_BASE=https://ultrahack.lockedin.software/env/s1
+curl -fsSG "$API_BASE/api/facts" \
+  --data-urlencode 'fact_key=circuit:243-328.operating_status' \
+  --data-urlencode 'scenario_id=SYN-2027-S1' \
+  --data-urlencode 'projection_id=cdc6824a-649e-40da-82fa-1d512f20d54e' \
+  --data-urlencode 'valid_at=2027-01-19T19:46:00Z' |
+  jq '{fact_key, fact: (.fact | {value, label, observed_at})}'
 ```
 
-The loader registers `data/ontology/grid-v1.yaml` and imports the supplied
-station, circuit and crisis-contact CSVs under `data/1_dataset_for_teams/`.
-It prints the configuration version, projection ID and reference count. Run
-once per configuration version. To load a revised profile, pass
-`--profile path/to/profile.yaml` with a new `version`. No tables or existing
-records are cleared. The grid and rosters are synthetic.
-
-Use the stable station and branch IDs (`station:<geo_node_id>`,
-`circuit:<branch_uid>`) or exact, unique aliases from the supplied data.
-For example, `Bastogne 220 kV` identifies one node; `Bastogne` is ambiguous
-between voltage levels and is retained as evidence without changing either
-node. Contacts can be referenced by email or unique name; use the roster
-email as the normalized `source_id`. The profile's authority and timing
-values are exercise settings, not operating standards. It creates no tasks
-unless a separate version explicitly declares rules.
-
-With the backend running, submit the manually prepared normalized event and
-status claims for winter icing, the substation fire and the service
-interruption during the cyber/sabotage exercise:
-
-```sh
-curl -fsS http://127.0.0.1:8080/api/claims \
-  -H 'content-type: application/json' \
-  --data-binary @data/ontology/scenario-claims.json
-curl -fsS 'http://127.0.0.1:8080/api/facts/station:328.incident_event?scenario_id=SYN-2027-S1&valid_at=2027-03-01T00:00:00Z&known_at=2027-03-01T00:00:00Z'
+```json
+{
+  "fact_key": "circuit:243-328.operating_status",
+  "fact": {
+    "value": "in_service",
+    "label": "reported",
+    "observed_at": "2027-01-19T18:52:00Z"
+  }
+}
 ```
 
-Each claim retains its source, exercise document reference and both clocks.
-Use the returned `projection_id` to pin fact and task reads when comparing
-results across builds. The loader does not parse the scenario documents.
+The **18:52** report is visible at **19:46**. Remove the `jq` filter to
+see the claim ID, supporting evidence and any visible conflicts.
 
-### Scenario evidence import
+| Parameter | What it controls |
+| --- | --- |
+| `scenario_id` | Which exercise to read. Keep it set to `SYN-2027-S1` for the shared handoff. |
+| `projection_id` | Which timeline to read. Use the ID printed by the import you want to inspect. |
+| `valid_at` | The time in the exercise you want to inspect. Set it explicitly for the January 2027 fixture. |
+| `known_at` | The latest time the API may use recorded evidence. Leave it unset to use the current time, or set it to replay what was recorded by a specific cutoff. |
 
-The synchronous client imports Teams, WhatsApp, Jabber, email, call notes,
-briefing transcripts, Excel logs, EECOMM PDF pages, Word forms and releases,
-HTML press, monitoring/SMS CSVs and notes. It does not send messages,
-generate tasks or require a subsequent rebuild.
+`fact: null` means there is no projected value at those cutoffs. The
+`reported` label tells you the value came from a source report. Access
+instructions and coverage gaps live in [LOCK-34](https://multica.lockedin.software/lockedin-software/issues/LOCK-34).
 
-1. Stop any legacy import worker before upgrading with `alembic upgrade head`.
-   Register the ontology and known references using `python -m backend.grid_dataset`.
-   Select a registered `config_version` with no `task_rules`.
-2. Set the same private `ULTRAHACK_IMPORT_TOKEN` on the server and client.
-   Set `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` and `OPENROUTER_PROVIDER`
-   on the client only, for an authorized run. Use a standard key/workspace with no BYOK,
-   private price overrides, or account-level paid plugins. The provider
-   must be an exact endpoint tag, not a routing fallback.
-   `OPENROUTER_MAX_OUTPUT_TOKENS` defaults to 4096. No model is selected
-   by default; `mistralai/ministral-14b-2512` with `mistral/zdr` is an
-   evaluation candidate, not an accepted production choice.
-3. Run from the repository root. Files are read locally by the client.
-   Use `--dataset-root` to override `data/1_dataset_for_teams`.
+## See what stays out of the timeline
+
+| Proposal | What the import keeps |
+| --- | --- |
+| **Send a public appeal.** The S1 draft email at `mime:1` yielded three planned candidates. | Planned evidence linked to the email. No fact that the appeal was sent. [Source email](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1727_EXERCISE_Proposed_public_call_to_reduce_.eml) |
+| **Use character 53 of a 52-character line.** The citation is outside the source text. | The candidate and its rejection reason. Valid candidates from the same record can still contribute evidence. |
+
+## Run the local replay without model calls
+
+The replay loads shared grid data and submits prepared claims. It exercises
+the claim and fact APIs without parsing files or calling OpenRouter.
+
+1. **Start the app and migrate a local database.**
 
    ```sh
-   python -m backend.import_conversations --api-url http://127.0.0.1:8080 \
-     --dataset elia-exercise --scenario SYN-2027-S1 --config-version grid-v1
+   docker compose build app
+   docker compose up -d --wait db
+   docker compose run --rm app alembic upgrade head
+   docker compose up -d app
+   curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8080/readyz
    ```
 
-   Repeat `--scenario` to include `SYN-2027-S2` or `SYN-2027-S3`.
-   The client registers source evidence and submits grounded extractions through
-   the protected ontology endpoints. Neither the client nor OpenRouter needs
-   database access. The old import start and status endpoints are gone.
+   Continue when `/readyz` reports `ready`. Keep the demo on a trusted
+   network. The general claims and facts endpoints have no application
+   authentication.
 
-The client accounts for each selected scenario file. READMEs and OS metadata
-are excluded; grid files and contact rosters use the shared reference loader.
-Unreadable or unsupported content is reported as incomplete even when other
-passages were recovered. There is no OCR. Drafts and EECOMM snapshots remain
-inspectable evidence, not proof of publication, completion or a new observation.
+2. **Load the grid and prepared claims.**
 
-The client logs progress, unavailable payloads and failures locally and prints
-a final run ID, projection ID, charge totals and completeness result. It
-bounds each call before dispatch against the $1 USD ceiling. Unknown charges
-consume their full bound; it does not retry provider calls or resume
-automatically. A failed or budget-stopped run exits nonzero and keeps the
-evidence already written. Use the reported `projection_id` for fact reads:
-`valid_at` cannot see a report before it was available in exercise time, and
-`known_at` cannot see it before the actual import.
+   ```sh
+   docker compose run --rm -v "$PWD/data:/app/data:ro" app python -m backend.grid_dataset
+   curl -fsS http://127.0.0.1:8080/api/claims \
+     -H 'content-type: application/json' \
+     --data-binary @data/ontology/scenario-claims.json
+   ```
 
-In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
-for the file version, record clock and text, and `import_candidates.extraction_id`
-to `import_extractions.id` for accepted and rejected candidates, citations,
-modality, and optional projected `claim_id`. Absent attachments are not corroboration.
+   The loader registers station and circuit IDs, aliases, contact rosters
+   and the rules in the profile. [Grid profile](data/ontology/grid-v1.yaml)
 
-`import_runs` groups source and extraction receipts by the client run ID; new
-rows are not server jobs. `import_run_sources` holds per-file dispositions,
-partial-read errors and unavailable references. The client prints counts for
-those dispositions and unprocessed sources. Extraction failures and unparsed
-model responses remain in `import_extractions`. Earlier history is preserved.
+3. **Read the icing report for Bastogne 220 kV.**
 
-#### Occurrence grouping and report origins
+   ```sh
+   curl -fsSG http://127.0.0.1:8080/api/facts \
+     --data-urlencode 'fact_key=station:328.incident_event' \
+     --data-urlencode 'scenario_id=SYN-2027-S1' \
+     --data-urlencode 'valid_at=2027-01-19T23:59:59Z' \
+     --data-urlencode 'known_at=2027-01-19T23:59:59Z'
+   ```
 
-The import matches a grounded, unambiguous occurrence or task reference in
-the same scenario. Without an explicit reference, equipment grouping is off
-unless the selected ontology version declares a policy for that occurrence
-type. Example opt-in rule:
+   Expect `fact.value` to be `icing` on a fresh replay. If the database has
+   several S1 projections, add the `projection_id` returned by claim
+   submission. [Prepared claim](data/ontology/scenario-claims.json) · [Source email](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml)
 
-```yaml
-occurrence_grouping:
-  equipment_failure:
-    asset_types: [circuit]
-    window_seconds: 900
-    eligible_states: [open, active, reopened]
-```
+## Import the source files with a model
 
-Inferred matches require the same resolved affected asset, an eligible
-episode and a known event time within the inclusive window from its opening.
-Closed episodes are never reopened in place. Without a task reference, work
-reports require a unique match on work kind, resolved asset and assignee
-against the latest supported assignment. An unresolved or conflicting
-reassignment prevents inference from an older assignment. An unresolved
-completion has no effect. Source-described assignments and completions are import evidence,
-not new entries in the generated tasks API.
+**Use the shared sandbox to skip local setup.** Set `ULTRAHACK_IMPORT_TOKEN`
+to the sandbox token, configure the model variables in step 2, and use
+`--api-url https://ultrahack.lockedin.software/env/sandbox` in step 3.
 
-Normalized source readers can supply `metadata.report_origin` with source
-evidence: `type: copy_of` with `record_id` and `evidence`; `type: independent`
-with `evidence`; or `type: snapshot_entry` with `series`, `entry`, `revision`
-and `evidence`. Use a source-authored stream, entry and occurrence/revision
-identity, not a row number or a hash of the reported value. `evidence`
-describes the source field or reference supporting the classification. A
-snapshot repeat needs a unique earlier origin with that identity and matching
-content. A conversational forward such as `Forwarded from message 123: …`
-links only when the native message ID identifies a unique earlier record and
-the copied passage is cited. A generic forward marker and matching text
-leave the origin unknown. Copies, repeats and unresolved forwards retain
-their citations but do not project another observation or change a lifecycle.
-Evidence-only drafts and exports can link to eligible existing groups, but do
-not start an episode, change its lifecycle, or establish an independent report.
+1. **Start the token-protected API.** Load the grid first using the local
+   replay's loader command. Export `ULTRAHACK_IMPORT_TOKEN` in the server
+   shell and pass it to the app.
 
-Inspect `import_candidates.interpretation->'grouping'` and `->'origin'` for
-policy version, match reason, candidate/target evidence and lifecycle state.
-Group IDs are scoped to the import projection and scenario. The selected
-configuration and extractor/grouping versions are pinned on `import_runs`.
+   ```sh
+   docker compose stop app
+   docker compose run --rm --service-ports -e ULTRAHACK_IMPORT_TOKEN app
+   ```
 
-### Declarative tasks
+2. **Configure the client.** In another shell, set the same
+   `ULTRAHACK_IMPORT_TOKEN`. Set `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`
+   and `OPENROUTER_PROVIDER` on the client. Use an approved model and exact
+   provider endpoint. Install `requirements.txt` with Python 3.12+.
 
-Add `task_rules` to a versioned profile to generate tasks from the projected
-timeline of a resolved subject property. For example:
+3. **Import S1 from the repo root.** This makes paid model calls. The default
+   cap is `--budget-usd 1`. Set an authorized cap if the run needs more.
 
-```yaml
-roles:
-  reviewer: {}
-task_rules:
-  inspect:
-    trigger: {kind: duration, property: status, duration_seconds: 60}
-    condition: {equals: ready}
-    action: {kind: create_task, title: Inspect item, deadline_seconds: 120, assignee_role: reviewer}
-```
+   ```sh
+   python -m backend.import_conversations \
+     --api-url http://127.0.0.1:8080 \
+     --dataset elia-exercise \
+     --scenario SYN-2027-S1 \
+     --config-version grid-v1
+   ```
 
-`occurrence` fires at the start of a matching run and does not take
-`duration_seconds`. `duration` fires when a matching run reaches its required
-duration, including exactly at the boundary. Repeated matching reports do not
-restart a run. `equals` is a typed scalar for the trigger property. The deadline
-is the trigger time plus the required `deadline_seconds`. Both offsets take
-non-negative integer seconds. `assignee_role` is optional and must reference
-a declared role; no messages are sent.
+   The importer reads the scenario files on the client. Repeat `--scenario`
+   to include another exercise. Use `--forced-tool` for native proposals
+   on a supported GPT-5.4 or GPT-5.4 mini Azure zero-data-retention route.
+   [Dataset layout](data/1_dataset_for_teams/README.md)
 
-Set `condition.requires_no_open_conflict: true` to block new tasks while the
-trigger property has an open conflict for that subject, scenario and
-projection at the evaluation's two cutoffs. The default does not gate on
-conflicts. After the operator resolves all visible conflicts for that fact,
-evaluate again. This does not reset the trigger/deadline or revoke a task
-already issued.
+4. **Check the summary.** Save the run ID, projection ID, cost and completeness
+   status. An incomplete run keeps the evidence it already wrote. Inspect
+   missing files and rejected candidates before assuming an empty fact means
+   the source contained no report.
 
-Claim submission evaluates rules for the affected subject and property.
-`POST /api/tasks/evaluate?scenario_id=…&projection_id=…&valid_at=…&known_at=…`
-evaluates a scenario at supplied clocks without needing a new claim (for example
-when a duration elapses). `GET /api/tasks` uses the same query parameters and
-never creates tasks. Add `due_by` for an inclusive deadline cutoff.
-Omitted clocks use the same rules as fact reads.
+## Find a missing fact
 
-Tasks are issued once per matching run, rule, scenario and projection. Each
-task cites the claim that started the run and retains its trigger, knowledge
-and deadline timestamps. Retraction can prevent a new task from being issued
-but does not erase tasks already issued. A rebuild evaluates the new profile
-against its own replayed facts; read either projection explicitly to compare
-results without changing old tasks.
+| Check | Where to look |
+| --- | --- |
+| Was the file read? | `import_run_sources` holds the file disposition and read errors. |
+| Which text did the model see? | `import_records` holds the text, locator and source clock. |
+| Did the model return anything? | `import_extractions` holds attempts and errors. |
+| Why was a proposal kept or rejected? | `import_candidates` holds citations, rejection reasons and any projected claim ID. |
+| Was the report copied or corrected? | Check [grouping](backend/app/import_grouping.py) and [conflict policy](backend/app/conflicts.py). |
 
-Run the focused checks against PostgreSQL as a role that can create schemas:
-
-```sh
-python -m pip install -r requirements.txt pytest httpx
-DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack \
-  python -m pytest -q tests/test_grid_dataset.py tests/test_claims_backend.py tests/test_task_rules.py
-```
-
-The tests migrate an isolated schema per case and drop only that schema.
-
-| Acceptance area | Focused evidence |
-|---|---|
-| Schema readiness, standalone loading, three exercises, attributable events/status, reference resolution and shared identities | `test_supplied_references_and_three_scenario_replay` |
-| Observation/knowledge history, late evidence, retraction, conflict window, freshness and tolerance boundaries | `test_dataset_policy_boundaries_and_bitemporal_retraction` |
-| Equal/higher authority, source correction, operator resolution, task isolation, history and explicit rebuild | `test_operator_gates_exercise_task_and_rebuild_preserves_history` |
-| Missing, invalid, unsupported and executable YAML; invalid conflict gate | `test_claims_backend.py`, `test_task_rules.py`, `test_conflict_gate_rejects_nonboolean_condition` |
-
-Dataset vocabulary, roles, aliases and thresholds live in `data/ontology/`
-and the supplied CSVs. The data importer is separate from the generic
-claims, conflicts and task engines in `backend/app/`.
-
-## Container build and smoke check
-
-Build the image once; its frontend build stage runs the frontend typecheck and
-production build before the backend runtime image is assembled. Then run the
-deterministic disposable-PostgreSQL smoke check:
-
-```sh
-docker build -t ultrahack:local .
-npm run smoke
-```
-
-The smoke check applies the empty infrastructure-only Alembic baseline, starts
-the image, and verifies `/`, `/healthz`, and `/readyz`. It uses only local
-container credentials and removes its containers and network on exit.
-
-## Kubernetes deployment
-
-See the [deployment runbook](deploy/README.md) for pull request validation,
-GHCR releases, and automatic deployment through Argo CD.
-
-## Frontend
-
-`web/` contains the React and TypeScript application, Vite configuration,
-Tailwind CSS theme, local fonts and shared UI components. The `@/` import alias
-resolves to `web/src/`.
-
-The home page opens the Map tab. The `#/design-system` route shows the design
-tokens, components and live examples.
-
-```sh
-cd web
-npm ci                # installs the npm workspace from the root lock file
-npm run dev           # http://127.0.0.1:5173/#/design-system
-npm run typecheck
-npm run check:ds      # design system lint; run it before a push
-npm run build
-```
-
-The design system lives in `web/src/`: tokens and theme in `index.css`,
-components in `components/ui/`, the `cn` config and spacing helpers in `lib/`,
-and the docs page and lint in `design-system/`. See `AGENTS.md` for the rules.
-
-To enable the Belgium basemap, install the `pmtiles` CLI and run these commands
-from the repository root. Serve the resulting file with HTTP range support.
-
-```sh
-mkdir -p web/public/tiles
-pmtiles extract https://build.protomaps.com/20261208.pmtiles web/public/tiles/ultrahack.pmtiles --bbox=2.5,49.45,6.45,51.55 --maxzoom=10
-```
-
-The extract is Git-ignored. When it is absent, the map uses the water colour
-as its background while still drawing the overlays.
+**First check for an empty read:** confirm the scenario, projection and
+`valid_at` match the report you are looking for.
