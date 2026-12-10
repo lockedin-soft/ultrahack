@@ -262,12 +262,13 @@ def fact_query(
     valid_at: str | None = None,
     known_at: str | None = None,
     projection_id: str | None = None,
+    include_press: bool = False,
 ) -> dict[str, Any]:
     valid, known = _read_times(valid_at, known_at)
     if fact_key is None:
         if not projection_id:
             raise HTTPException(422, "projection_id is required to list facts")
-        return read_facts(database(), scenario_id, valid, known, projection_id)
+        return read_facts(database(), scenario_id, valid, known, projection_id, include_press=include_press)
     return read_fact(database(), fact_key, scenario_id, valid, known, projection_id)
 
 

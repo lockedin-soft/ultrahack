@@ -29,6 +29,7 @@ from .import_sources import Record
 from .import_tool import PROFILE, definition as tool_definition, remove_omitted_slots, validate_selectors
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence, pending_resource_row
 from .incident_sources import IncidentSources
+from .press_updates import PRESS_GUIDANCE, press_source
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -378,6 +379,8 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
             )
             if pending:
                 prompt[0]["content"] += " The awaited resource is planned work_update, not delivery."
+            elif press_source(record, config):
+                prompt[0]["content"] += PRESS_GUIDANCE
         else:
             prompt[0]["content"] = prompt[0]["content"].replace("Return only a JSON array ([] if none).", "")
             prompt[0]["content"] += (
@@ -666,6 +669,8 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, histo
         native_tool and document_contract
     ) else ()
     retained_preparations = set()
+    retained_press = False
+    sourced_press = press_source(record, config)
 
     def proposals_with_provenance():
         for candidate in candidates:
@@ -678,6 +683,12 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, histo
             if selector not in retained_preparations:
                 candidate = {"span": selector, "kind": "work", "modality": "planned", "name": "work_update"}
                 yield candidate, candidate, candidate, "explicit-pdf-preparation-v1"
+        if sourced_press and not retained_press:
+            draft = sourced_press["status"] == "draft"
+            candidate = {"kind": "communication", "line": sourced_press["line"],
+                         "name": "proposed_communication" if draft else "source_report",
+                         "modality": "planned" if draft else "asserted"}
+            yield candidate, candidate, candidate, "authored-press-envelope-v1"
 
     for ordinal, (candidate, shaped, part, rule) in enumerate(proposals_with_provenance()):
         count += 1
@@ -702,6 +713,7 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, histo
                 source = sources[citation["record_id"]]
                 citation.update(path=source.path, sha256=source.sha256)
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
+            retained_press |= bool(result.get("press_update"))
             if preparations and result["modality"] == "planned":
                 retained_preparations.add(result["citation"].get("span"))
             if result["projectable"]:
@@ -748,8 +760,10 @@ def _project(engine: Engine, conn: Connection, config: dict, projection: str, re
                  "subject": result["resolved_subject_id"]}).scalars().all()
         if len(targets) != 1:
             result["correction_status"] = "unresolved"
-            return None
-        correction = targets[0]
+            if "dashboard_figure" not in result:
+                return None
+        else:
+            correction = targets[0]
     source_id = source_id or f"unresolved-import:{record.id}"
     if existing := reusable.get((source_id, correction, dumps(result))):
         return existing

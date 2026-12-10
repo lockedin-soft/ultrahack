@@ -184,6 +184,12 @@ projection exposes `isolation_status` and `maintenance_status` through
 over the report time. A maintenance return estimate stays separate from a
 reported completion.
 
+For dashboard figures and press updates, load `data/ontology/grid-v3.yaml`
+and import the exercise sources with `--config-version grid-v3`. The figure
+facts carry their scope and whether they are approximate. Add
+`include_press=true` to the `/api/facts` list query to read the press feed at
+the same replay time. The feed carries draft status separately from sent items.
+
 Use the stable station and branch IDs (`station:<geo_node_id>`,
 `circuit:<branch_uid>`) or exact, unique aliases from the supplied data.
 For example, `Bastogne 220 kV` identifies one node; `Bastogne` is ambiguous

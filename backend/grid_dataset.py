@@ -96,6 +96,17 @@ def _roster_records(inputs: dict[str, bytes]) -> Iterator[dict[str, Any]]:
         yield {**common, "id": f"contact:{email}", "type": "contact", "aliases": aliases, "rosters": rosters}
 
 
+def _dashboard_scope_records(config: dict) -> Iterator[dict[str, Any]]:
+    things = config["things"]
+    if "crisis" in things:
+        for scenario in SCENARIOS:
+            yield {"id": f"crisis:{scenario}", "type": "crisis", "scenario_id": scenario}
+    for scenario, areas in things.get("service_area", {}).get("references", {}).items():
+        for area, aliases in areas.items():
+            yield {"id": f"service_area:{scenario}:{area}", "type": "service_area", "scenario_id": scenario,
+                   "label": aliases[0], "aliases": aliases}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=_DEFAULT_PROFILE, help="versioned ontology YAML (default: grid-v1)")
@@ -104,10 +115,10 @@ def main() -> None:
     try:
         profile = args.profile.read_text(encoding="utf-8")
         inputs = _reference_inputs(_DEFAULT_DATASET)
-        records = [*_grid_records(inputs), *_roster_records(inputs)]
         engine = database()
         config = load_configuration(engine, profile)
         version = config["config_version"]
+        records = [*_grid_records(inputs), *_roster_records(inputs), *_dashboard_scope_records(config["configuration"])]
         references = add_reference_records(engine, {"config_version": version, "records": records})
     except HTTPException as exc:
         parser.exit(1, f"{parser.prog}: {exc.detail}\n")

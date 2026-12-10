@@ -880,6 +880,88 @@ def test_asset_work_status_uses_verified_workbook_scope(client, monkeypatch):
     ]
 
 
+def test_dashboard_figures_and_press_follow_original_source_scope_and_time(client, monkeypatch):
+    from backend.grid_dataset import _dashboard_scope_records, _reference_inputs, _roster_records
+
+    monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "qa-import")
+    version = "grid-v3"
+    profile = (DATA.parent / "ontology" / f"{version}.yaml").read_text()
+    configuration = client.post("/api/configurations", json={"yaml": profile}).raise_for_status().json()["configuration"]
+    refs = [*_roster_records(_reference_inputs(DATA)), *_dashboard_scope_records(configuration)]
+    client.post("/api/reference-records", json={"config_version": version, "records": refs}).raise_for_status()
+
+    def prepare(relative, *locators):
+        path = DATA / SCENARIOS[S1] / relative
+        original = {record.locator: record for record in _sample(S1, relative)}
+        records = []
+        for locator in locators:
+            record = original[locator]
+            records.append({"locator": locator, "conversation": record.conversation, "body": record.body,
+                            "source_time": record.source_time.isoformat(), "source_time_text": record.source_time_text,
+                            "metadata": record.metadata})
+        projection, _, submit = _submit_source_records(client, path.name, S1, records, channel=path.parent.name,
+            version=version, source_digest=sha256(path.read_bytes()).hexdigest())
+        return projection, submit
+
+    def figure(name, value, subject=f"crisis:{S1}", **fields):
+        return {"kind": "property", "name": name, "value": value, "subject": subject,
+                "line": 1, "modality": "asserted", **fields}
+
+    projection, submit = prepare("teams/General.json", "/messages/10", "/messages/37", "/messages/46", "/messages/60")
+    loss, installed = submit(0, [figure("offshore_lost_mw", 1.9), figure("offshore_lost_mw", 2.8)])
+    assert loss.claim_id and not installed.claim_id
+    prepared, activated = submit(1, [figure("load_shedding", "prepared", modality="action_taken"),
+                                     figure("load_shedding", "activated")])
+    assert prepared.claim_id and not activated.claim_id
+    assert submit(2, [figure("imports_mw", 3100, "/messages/46", time_text="17:16")])[0].claim_id
+    assert submit(3, [figure("load_shedding", "released")])[0].claim_id
+
+    _, submit = prepare("whatsapp/WhatsApp Chat - DSO liaison.txt", "L3", "L4", "L6")
+    assert submit(1, [figure("customers_without_power", 38000, "customers")])[0].claim_id
+    assert submit(2, [figure("customers_without_power", 6500, "Herstal-Zoning")])[0].claim_id
+
+    _, submit = prepare("email/1805_EXERCISE_NCCN_situation_update_18_00_ele.eml", "mime:1")
+    original = _sample(S1, "email/1805_EXERCISE_NCCN_situation_update_18_00_ele.eml")[0]
+    activate_line = next(i for i, line in enumerate(original.body.splitlines(), 1) if "activated load-shedding" in line)
+    assert not submit(0, [figure("load_shedding", "activated", line=activate_line)])[0].claim_id
+
+    _, submit = prepare("press/1900_draft_Temp_te_Aurel_point_de_situati.docx", "word/document.xml")
+    assert submit(0, {"candidates": [
+        {"kind": "communication", "name": "proposed_communication", "modality": "planned", "line": 5},
+    ]})[0].interpretation["press_update"]["status"] == "draft"
+    _, submit = prepare("press/1930_published_Temp_te_Aurel_point_de_situati.docx", "word/document.xml")
+    release, = submit(0, [])
+    assert release.interpretation["press_update"]["status"] == "sent"
+    assert release.interpretation["extraction_rule"] == "authored-press-envelope-v1"
+    _, submit = prepare("email/1502_EXERCISE_Elia_statement_storm_Aurel.eml", "mime:1")
+    assert submit(0, [
+        {"kind": "communication", "name": "source_report", "modality": "asserted", "line": 1},
+    ])[0].interpretation["press_update"]["kind"] == "statement"
+    _, submit = prepare("calls/1905_call_Press_to_CCC.txt", "L1-L8")
+    assert submit(0, [
+        {"kind": "communication", "name": "source_report", "modality": "asserted", "line": 8},
+    ])[0].interpretation["press_update"]["kind"] == "answer"
+
+    def snapshot(at, **options):
+        return client.get("/api/facts", params={"scenario_id": S1, "projection_id": projection,
+            "valid_at": at, "known_at": "2027-01-20T00:00:00Z", **options}).raise_for_status().json()
+
+    replay = snapshot("2027-01-19T17:16:00Z", include_press=True)
+    facts = {(fact["property"], fact["scope_label"]): fact for fact in replay["facts"]}
+    assert {(key, fact["value"]) for key, fact in facts.items()} == {
+        (("offshore_lost_mw", None), 1900), (("imports_mw", None), 3100), (("load_shedding", None), "prepared"),
+        (("customers_without_power", "Kempen"), 38000), (("customers_without_power", "Herstal"), 6500),
+    }
+    assert facts[("customers_without_power", "Kempen")]["approximate"]
+    assert [item["kind"] for item in replay["press_updates"]] == ["statement"]
+    later = snapshot("2027-01-19T19:30:00Z", include_press=True)
+    assert [(item["kind"], item["status"]) for item in later["press_updates"]] == [
+        ("release", "sent"), ("answer", "sent"), ("release", "draft"), ("statement", "sent"),
+    ]
+    assert next(fact for fact in later["facts"] if fact["property"] == "load_shedding")["value"] == "released"
+    assert "press_updates" not in snapshot("2027-01-19T19:30:00Z")
+
+
 def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, dataset):
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
         {"id": "station:brussels", "type": "station", "aliases": ["Brussels-Sud"]},
