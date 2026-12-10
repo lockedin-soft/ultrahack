@@ -36,6 +36,7 @@ from .import_evidence import (
     submit_extraction,
 )
 from .import_interpretation import CONTEXT_LIMIT
+from .s1_incidents import SCENARIO_ID as S1_SCENARIO_ID, read_s1_incidents
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
@@ -325,6 +326,13 @@ def projection_get(projection_id: str) -> dict[str, Any]:
     if row is None:
         raise HTTPException(404, "projection not found")
     return {"id": row["id"], "config_version": row["config_version"], "reason": row["reason"], "created_at": row["created_at"].isoformat()}
+
+
+@app.get("/api/workspace/scenarios/{scenario_id}/incidents")
+def workspace_incidents(scenario_id: str) -> dict:
+    if scenario_id != S1_SCENARIO_ID:
+        raise HTTPException(404, "Incident catalog is unavailable for this scenario")
+    return read_s1_incidents()
 
 
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True, check_dir=False), name="frontend")

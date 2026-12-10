@@ -111,7 +111,7 @@ export type ExternalMessage = {
 };
 
 export type Figure = { label: string; points: readonly { at: Clock; value: string }[] };
-export type Phase = { at: Clock; state: StateKey; text: string };
+export type Phase = { at: Clock; state: StateKey; text: string; label?: string };
 
 export type Incident = {
   id: string;

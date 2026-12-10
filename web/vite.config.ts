@@ -10,6 +10,7 @@ const grid = new URL('../data/1_dataset_for_teams/grid/Belgium_synthetic_named.g
 const proxy = {
   '/api/auth/config': 'http://127.0.0.1:8080',
   '/api/facts': 'http://127.0.0.1:8080',
+  '/api/workspace': 'http://127.0.0.1:8080',
   '/env/s1/api/facts': { target: 'https://ultrahack.lockedin.software', changeOrigin: true },
 };
 

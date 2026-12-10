@@ -95,7 +95,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
         </TabsContent>
 
         <TabsContent value="timeline" className="px-4 py-4 narrow:px-6">
-          <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)} now={now} onSeek={onSeek} />
+          <TimelineLog entries={incident.log} phases={incident.phases.filter(({ at }) => known(at, now))} start={seconds(crisis.start)} end={seconds(crisis.end)} now={now} onSeek={onSeek} />
         </TabsContent>
       </Tabs>
     </article>
