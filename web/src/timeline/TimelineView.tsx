@@ -100,7 +100,7 @@ export function TimelineView({
   }
 
   return (
-    <section aria-labelledby={titleId}>
+    <section aria-labelledby={titleId} className="font-display-scope">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h1 id={titleId} className="text-xl">{labels.title}</h1>
         <div className="flex flex-wrap items-center gap-2 rounded-sm border border-line-strong bg-secondary px-2 py-1 text-ui text-text-secondary">
@@ -130,7 +130,7 @@ export function TimelineView({
               <span className="text-xs text-muted-foreground" aria-hidden="true">{labels.speedUnit}</span>
               <Tooltip>
                 <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={labels.helpTitle}><Info /></Button></TooltipTrigger>
-                <TooltipContent side="top">{labels.help}</TooltipContent>
+                <TooltipContent side="top" className="font-display-scope">{labels.help}</TooltipContent>
               </Tooltip>
             </div>
           </div>
@@ -152,7 +152,7 @@ export function TimelineView({
                       {!compact && <span>{milestone.label}</span>}
                     </Pressable>
                   </TooltipTrigger>
-                  {milestone !== selectedMilestone && <TooltipContent>{milestone.detail}</TooltipContent>}
+                  {milestone !== selectedMilestone && <TooltipContent className="font-display-scope">{milestone.detail}</TooltipContent>}
                 </Tooltip>
                 <Separator orientation="vertical" aria-hidden="true"
                   className="pointer-events-none absolute top-7 bottom-7 bg-line-strong"

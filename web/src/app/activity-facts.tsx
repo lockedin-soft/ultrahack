@@ -143,7 +143,7 @@ export function ActivityFacts({ time, onOpen }: { time: string; onOpen: () => vo
               <label htmlFor="activity-report-source" className="text-ui text-text-secondary">Source</label>
               <Select value={activeSource} onValueChange={setSource}>
                 <SelectTrigger id="activity-report-source" size="sm"><SelectValue /></SelectTrigger>
-                <SelectContent position="popper">
+                <SelectContent position="popper" className="font-display-scope">
                   <SelectItem value="all">All sources</SelectItem>
                   {([...availableSources]).sort((a, b) => sourceLabels[a].localeCompare(sourceLabels[b])).map((kind) =>
                     <SelectItem key={kind} value={kind}>{sourceLabels[kind]}</SelectItem>)}
