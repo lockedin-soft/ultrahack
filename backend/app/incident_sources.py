@@ -223,12 +223,13 @@ class IncidentSources:
             return None
         return self._description_scope(row, entry, asset, scope_text)
 
-    def _description_scope(self, row, entry: WorkbookEntry, asset: str, scope_text: str) -> WorkbookStatusScope | None:
+    def _description_scope(self, row, entry: WorkbookEntry, asset: str, scope_text: str,
+                           column: str = "D") -> WorkbookStatusScope | None:
         aliases = self.references.prompt_refs([scope_text])
         subject = max((alias for alias, matches in aliases.items() if set(matches) == {asset}),
                       key=lambda alias: (len(alias), alias), default=None)
         description = next((segment for segment in row["metadata"]["segments"]
-                            if re.fullmatch(r"D\d+", segment["locator"].rsplit("!", 1)[-1])), None)
+                            if re.fullmatch(rf"{column}\d+", segment["locator"].rsplit("!", 1)[-1])), None)
         if not subject or description is None:
             return None
         return WorkbookStatusScope(asset, subject, entry.at, description["start"], description["end"])
@@ -241,6 +242,29 @@ class IncidentSources:
             return []
         return [scope for asset in report.subjects
                 if (scope := self._description_scope(row, entry, asset, entry.description))]
+
+    def workbook_operating_states(self, row) -> list[tuple[WorkbookStatusScope, str]]:
+        if not (entry := self.workbook_entry(row)) or not (report := self.report(row)) or not self.authorize(report):
+            return []
+        if report.restores_supply:
+            return [(scope, "in_service") for asset in report.subjects
+                    if (scope := self._description_scope(row, entry, asset, entry.description))]
+        if report.action != "impact" or report.kind != "operational_impact":
+            return []
+        outages = []
+        for asset in report.subjects:
+            if asset in report.outage_stations:
+                wording = ((entry.description, "D"), (entry.action, "E"))
+                for passage, column in wording:
+                    if asset in self._status_assets(passage, {"start": 0, "end": len(passage)}, _STATION_OUT,
+                                                    kinds={"station"}):
+                        if scope := self._description_scope(row, entry, asset, passage, column):
+                            outages.append((scope, "out_of_service"))
+                            break
+            elif asset.startswith("circuit:"):
+                if scope := self._description_scope(row, entry, asset, entry.description):
+                    outages.append((scope, "out_of_service"))
+        return outages
 
     def _subjects(self, result: dict, row, entry: WorkbookEntry | None) -> tuple[str, ...]:
         grounded = result.get("resolved_subject_id")
@@ -283,7 +307,10 @@ class IncidentSources:
             action, kind = "update", "service_restoration"
         elif (entry.status == "open" and impact and not _RECOVERED_TRIP.search(entry.description)
               and (result.get("kind") == "occurrence" and result.get("name") != "service_restoration"
-                   and result.get("modality") in _FACTUAL and result.get("occurrence_state") in {"open", "active", "reopened"}
+                   and result.get("modality") in _FACTUAL
+                   and (result.get("occurrence_state") in {"open", "active", "reopened"}
+                        or (result.get("occurrence_state") is None
+                            and result.get("resolved_subject_id") in outage_stations))
                    and (result.get("groupable") or outage_stations)
                    or result.get("kind") == "equipment" and result.get("name") == "equipment_restricted"
                    and impact == "restriction")):
