@@ -1,0 +1,225 @@
+"""Turn validated source interpretations into incident decisions."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, time
+from functools import lru_cache
+from hashlib import sha256
+from pathlib import Path
+import re
+from zoneinfo import ZoneInfo
+
+import yaml
+
+from .incident_flow import Evidence, Report
+from .import_interpretation import References, _assertion_clauses, _NEGATION
+
+_ASSETS = {"circuit", "station"}
+_FACTUAL = {"observed", "asserted", "action_taken"}
+_RECOVERED_TRIP = re.compile(
+    r"\b(?:réenclench(?:é|ement)\s+ok|successfully\s+reclosed|reclosed\s+successfully|"
+    r"herinschakeling\s+(?:geslaagd|gelukt|ok))\b", re.I,
+)
+_CAPABILITY_LOSS = re.compile(
+    r"\b(?:pas de man[œo]euvre possible à distance|man[œo]euvre à distance impossible|"
+    r"remote switching (?:is )?(?:unavailable|impossible)|bediening op afstand (?:is )?onmogelijk)\b",
+    re.I,
+)
+_REPORTED_LOSS = re.compile(
+    r"\b(?:déclench(?:é|ée|és|ées)|mislukte\s+(?:wi|herinschakeling)|spanningsloos|"
+    r"hors service|buiten dienst|uitgevallen|out of service|tripped|failed reclos(?:e|ure))\b",
+    re.I,
+)
+_CASE_CLOSED = re.compile(
+    r"\b(?:incident|case|dossier)\s+(?:(?:is|was|est|werd)\s+)?"
+    r"(?:closed|solved|resolved|clos|clôturé|résolu|gesloten|opgelost)\b", re.I,
+)
+_CLOCK = re.compile(r"(?:[01]?\d|2[0-3])[:hu][0-5]\d(?::[0-5]\d)?", re.I)
+
+
+def _workbook_impact(description: str) -> str | None:
+    for _, clause in _assertion_clauses(description, {"start": 0, "end": len(description)}):
+        if _CAPABILITY_LOSS.search(clause):
+            return "restriction"
+        if _REPORTED_LOSS.search(clause) and not _NEGATION.search(clause):
+            return "operational_impact"
+    return None
+
+
+@lru_cache(maxsize=1)
+def _policies() -> dict:
+    return yaml.safe_load(Path(__file__).with_name("incident_policies.yaml").read_text())
+
+
+@dataclass(frozen=True)
+class WorkbookEntry:
+    at: datetime
+    cell: str
+    status: str
+    description: str
+    action: str
+    reference: str
+    closure: bool
+
+
+class IncidentSources:
+    def __init__(self, scenario_id: str, references: References, legacy: dict):
+        self.references = references
+        self.policy = _policies().get(scenario_id, {})
+        self.scenario_id = scenario_id
+        self.legacy = {f"contact:{address}" for address in legacy}
+
+    def _areas(self, subject: str) -> set[str]:
+        entry = self.references.attributes.get(subject, {})
+        if subject.startswith("circuit:"):
+            return {
+                area for endpoint in (entry.get("from_station_id"), entry.get("to_station_id"))
+                if (area := self.references.attributes.get(endpoint, {}).get("region"))
+            }
+        return {entry["region"]} if entry.get("region") else set()
+
+    def authorize(self, report: Report) -> bool:
+        if report.actor.startswith("workbook:"):
+            cell = report.actor.removeprefix("workbook:")
+            areas = self.policy.get("workbook", {}).get("cells", {}).get(cell)
+            if areas is None:
+                return False
+        else:
+            role = self.references.roster_role(self.scenario_id, report.actor)
+            if role in self.policy.get("global_roles", ()):
+                return True
+            areas = self.policy.get("regional_roles", {}).get(role)
+            if areas is None:
+                return report.actor in self.legacy
+        # A corridor can span both operational areas. A regional lead must
+        # cover at least one endpoint of every affected asset.
+        return not areas or all(self._areas(subject).intersection(areas) for subject in report.subjects)
+
+    def workbook_entry(self, row) -> WorkbookEntry | None:
+        workbook = self.policy.get("workbook", {})
+        meta = row["metadata"]
+        if (row["channel"] != "logging" or row["path"] != workbook.get("path")
+                or row["sha256"] != workbook.get("sha256") or meta.get("source_kind") != "workbook"
+                or meta.get("sheet_state") != "visible" or meta.get("row_hidden") or meta.get("parse_error")):
+            return None
+        clock = row["source_time_text"] or ""
+        if not _CLOCK.fullmatch(clock):
+            return None
+        cells = {
+            cell["locator"].rsplit("!", 1)[-1].rstrip("0123456789"): row["body"][cell["start"]:cell["end"]].strip()
+            for cell in meta.get("segments", ())
+        }
+        cell = cells.get("B", "")
+        if cell not in workbook["cells"] or meta.get("formulas"):
+            return None
+        hour, rest = clock.lower().replace("h", ":").replace("u", ":").split(":", 1)
+        local = time.fromisoformat(f"{hour.zfill(2)}:{rest}")
+        point = datetime.combine(workbook["exercise_date"], local, ZoneInfo(workbook["timezone"]))
+        if point.utcoffset() != point.replace(fold=1).utcoffset():
+            return None
+        status = cells.get("C", "").casefold()
+        description = cells.get("D", "")
+        action = cells.get("E", "")
+        reference = f"workbook:{row['path']}:{meta['sheet']}"
+        closure = status == "closed" and action.casefold() in workbook["closure_markers"]
+        return WorkbookEntry(point.astimezone(UTC), cell, status, description, action, reference, closure)
+
+    def _assets(self, phrase: str, *, prefer_circuits=False) -> set[str]:
+        matches = self.references.prompt_refs([phrase])
+        unique = set()
+        for alias, ids in matches.items():
+            if len(ids) != 1:
+                continue
+            subject, kind = next(iter(ids.items()))
+            display_name = self.references.attributes.get(subject, {}).get("display_name", "")
+            if kind == "circuit" or (kind == "station" and alias == display_name.casefold()):
+                unique.add(subject)
+        circuits = {asset for asset in unique if asset.startswith("circuit:")}
+        return circuits if prefer_circuits and circuits else unique
+
+    def _subjects(self, result: dict, row, entry: WorkbookEntry | None) -> tuple[str, ...]:
+        grounded = result.get("resolved_subject_id")
+        subjects = {grounded} if result.get("resolved_subject_type") in _ASSETS and grounded else set()
+        # A compound circuit subject can include several named circuits.
+        # Bare place names in a longer phrase do not establish affected stations.
+        subjects.update(self._assets(result.get("subject") or "", prefer_circuits=True))
+        if entry:
+            subjects.update(self._assets(entry.description, prefer_circuits=True))
+            if not subjects:
+                subjects.update(self._assets(row["metadata"]["sheet"]))
+        return tuple(sorted(subjects))
+
+    def report(self, row) -> Report | None:
+        result = row["interpretation"] or {}
+        meta = row["metadata"]
+        if (row["channel"] == "eecomm" or meta.get("snapshot") or meta.get("draft")
+                or result.get("origin", {}).get("type") in {"copy_of", "snapshot_entry"}
+                or result.get("grouping", {}).get("reason") == "non_original_report"):
+            return None
+        entry = self.workbook_entry(row)
+        if entry:
+            return self._workbook_report(row, result, entry)
+        return self._interpreted_report(row, result)
+
+    def _workbook_report(self, row, result: dict, entry: WorkbookEntry) -> Report | None:
+        impact = _workbook_impact(entry.description) or _workbook_impact(entry.action)
+        if entry.closure:
+            action, kind = "close", "incident_closure"
+        elif (entry.status == "open" and impact and result.get("kind") == "occurrence"
+              and result.get("modality") in _FACTUAL and result.get("occurrence_state") in {"open", "active", "reopened"}
+              and result.get("groupable") and not _RECOVERED_TRIP.search(entry.description)):
+            action, kind = "impact", impact
+        else:
+            return None
+        identity = f"{row['record_id']}\0workbook\0{action}\0{kind}"
+        return Report(
+            id=sha256(identity.encode()).hexdigest(), available_at=entry.at, occurred_at=entry.at,
+            actor=f"workbook:{entry.cell}", action=action, kind=kind,
+            subjects=self._subjects(result if action == "impact" else {}, row, entry),
+            evidence=Evidence(row["path"], row["locator"], row["body"], row["record_id"]),
+            reference=entry.reference,
+        )
+
+    def _interpreted_report(self, row, result: dict) -> Report | None:
+        if not result.get("source_available_at"):
+            return None
+        quote = result["citation"]["quote"]
+        kind = result["name"]
+        state = result.get("occurrence_state")
+        action = None
+        if result["kind"] == "occurrence":
+            if state == "closed":
+                if result.get("groupable"):
+                    action = "close" if _CASE_CLOSED.search(quote) else "update"
+                else:
+                    action = "unclear"
+            elif state in {"open", "active", "reopened"}:
+                if _RECOVERED_TRIP.search(quote):
+                    action = "observe"
+                elif (result.get("modality") in _FACTUAL and not result.get("qualifier")
+                      and any(_CAPABILITY_LOSS.search(clause)
+                              for _, clause in _assertion_clauses(row["body"], result["citation"]))):
+                    action, kind = "impact", "restriction"
+                elif result.get("groupable"):
+                    action, kind = "impact", "operational_impact"
+                else:
+                    action = "unclear"
+            if action and action != "observe" and not result.get("event_at"):
+                action = "unclear"
+        elif result["kind"] == "property" and kind == "operating_status" and row["active_claim"]:
+            action = "update"
+        if action is None:
+            return None
+        attribution = result.get("attribution", {})
+        author_ids = attribution.get("candidate_ids", [])
+        actor = author_ids[0] if attribution.get("status") == "resolved" and len(author_ids) == 1 else ""
+        cite = result["citation"]
+        reference = result.get("occurrence_reference")
+        identity = f"{row['record_id']}\0{cite['start']}\0{cite['end']}\0{action}\0{kind}\0{reference or ''}"
+        return Report(
+            id=sha256(identity.encode()).hexdigest(),
+            available_at=datetime.fromisoformat(result["source_available_at"]),
+            actor=actor, action=action, kind=kind, subjects=self._subjects(result, row, None),
+            evidence=Evidence(row["path"], cite["locator"], quote, row["record_id"]),
+            occurred_at=datetime.fromisoformat(result["event_at"]) if result.get("event_at") else None,
+            reference=reference.casefold() if reference else None,
+        )

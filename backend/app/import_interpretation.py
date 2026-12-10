@@ -163,10 +163,13 @@ class References:
         """), {"version": version}).mappings()
         self.aliases = defaultdict(dict)
         self.contacts = defaultdict(set)
+        self.attributes = {}
         for row in rows:
             record_id = row["record_id"]
             is_contact = row["record_type"] == "contact"
-            rosters = loads(row["attributes_json"], {}).get("rosters", {}) if is_contact else {}
+            attributes = loads(row["attributes_json"], {})
+            self.attributes[record_id] = attributes
+            rosters = attributes.get("rosters", {}) if is_contact else {}
             for alias in {record_id, row["reference_id"], *loads(row["aliases_json"], [])}:
                 if not alias:
                     continue
@@ -182,6 +185,11 @@ class References:
             return {}
         return {alias: self.aliases[alias] for passage in passages
                 for alias in set(self.mentions.findall(passage.casefold()))}
+
+    def roster_role(self, scenario: str, record_id: str) -> str | None:
+        attributes = self.attributes.get(record_id, {})
+        roster = attributes.get("rosters", {}).get(scenario)
+        return roster.get("role", attributes.get("role")) if roster is not None else None
 
     def author(self, record: Any) -> dict:
         labels = record.metadata.get("attribution", {})

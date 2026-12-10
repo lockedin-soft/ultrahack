@@ -1,6 +1,7 @@
 """Create incidents by applying authorized, source-backed reports in report-time order."""
 
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import Literal
@@ -50,9 +51,11 @@ class Decision:
 
 
 def replay(
-    scenario_id: str, reports: list[Report], authorized: frozenset[str], *, as_of: datetime | None = None,
+    scenario_id: str, reports: list[Report], authorized: frozenset[str] | Callable[[Report], bool],
+    *, as_of: datetime | None = None,
 ) -> tuple[list[Incident], list[Decision]]:
     """Project incidents from stored evidence without changing the report ledger."""
+    can_authorize = authorized if callable(authorized) else lambda report: report.actor in authorized
     by_report: dict[str, Incident] = {}
     seen: dict[str, Report] = {}
     incidents: list[Incident] = []
@@ -71,7 +74,7 @@ def replay(
         if report.occurred_at and report.occurred_at > report.available_at:
             decisions.append(Decision(report, "review", "future_occurrence"))
             continue
-        if report.actor not in authorized or report.action == "unclear" or not report.subjects:
+        if report.action == "unclear" or not report.subjects or not can_authorize(report):
             decisions.append(Decision(report, "review", "confirmation_required"))
             continue
 
@@ -97,6 +100,9 @@ def replay(
         if matches:
             incident = matches[0]
             if report.action == "close":
+                if not can_authorize(replace(report, subjects=tuple(sorted(incident.subjects)))):
+                    decisions.append(Decision(report, "review", "closure_authority_required"))
+                    continue
                 incident.closure = report
                 decisions.append(Decision(report, "closed", "authorized_closure", incident.id))
             else:
