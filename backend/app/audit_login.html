@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ultrahack · Import audit</title>
+  <style nonce="__CSP_NONCE__">
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101515; color: #eef4f1; }
+    body { margin: 0; }
+    main { max-width: 46rem; margin: 0 auto; padding: 3rem 1.25rem 1.25rem; }
+    h1 { margin: .35rem 0 1.5rem; font-size: 1.6rem; font-weight: 650; }
+    header { border-bottom: 1px solid #495653; margin-bottom: 1.5rem; }
+    header p { margin: 0; color: #a4d6c6; font: .9rem ui-monospace, monospace; }
+    form { display: grid; gap: .65rem; max-width: 32rem; margin: 0 0 1.25rem; }
+    [hidden] { display: none; }
+    label { color: #c1ccc8; font-size: .9rem; }
+    input, select, button { font: inherit; padding: .6rem .75rem; border: 1px solid #65726d; border-radius: .25rem; }
+    input, select { background: #19201e; color: inherit; }
+    button { justify-self: start; background: #253630; color: #eef4f1; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    :focus-visible { outline: 2px solid #a4d6c6; outline-offset: 3px; }
+    #status { min-height: 1.5rem; }
+    pre { overflow: auto; max-height: 48vh; background: #19201e; border: 1px solid #495653; padding: .75rem; }
+  </style>
+</head>
+<body>
+<main data-origin="__SUPABASE_ORIGIN__" data-key="__SUPABASE_KEY__">
+  <header><p>Ultrahack</p><h1>Import audit</h1></header>
+  <form id="login">
+    <label for="email">Team email</label>
+    <input id="email" type="email" autocomplete="email" required>
+    <button>Send sign-in link</button>
+  </form>
+  <form id="verify" hidden>
+    <label for="code">Email code</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required>
+    <button>Verify code</button>
+  </form>
+  <form id="audit" hidden>
+    <label for="run">Import run ID</label>
+    <input id="run" pattern="[0-9A-Fa-f-]{36}" required>
+    <label for="scenario">Scenario</label>
+    <input id="scenario" value="SYN-2027-S1">
+    <label for="outcome">Outcome</label>
+    <select id="outcome">
+      <option value="all_rejected">All proposals rejected</option>
+      <option value="empty_response">Empty responses</option>
+    </select>
+    <button>Read audit records</button>
+  </form>
+  <button id="copy" type="button" hidden>Copy access token</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <pre id="result" hidden></pre>
+</main>
+<script nonce="__CSP_NONCE__">
+const main = document.querySelector("main")
+const byId = (id) => document.getElementById(id)
+const statusText = byId("status")
+const login = byId("login")
+const verify = byId("verify")
+const audit = byId("audit")
+const result = byId("result")
+const copy = byId("copy")
+const page = new URL(location.href)
+const fragment = new URLSearchParams(page.hash.slice(1))
+let accessToken = fragment.get("access_token")
+let email = ""
+let cursor = null
+let lastQuery = ""
+byId("run").value = page.searchParams.get("run_id") || ""
+page.hash = ""
+if (location.hash) history.replaceState(null, "", page)
+if (accessToken) signedIn()
+if (fragment.has("error")) statusText.textContent = "The sign-in link expired or could not be verified."
+
+function signedIn() {
+  login.hidden = verify.hidden = true
+  audit.hidden = copy.hidden = false
+  statusText.textContent = "Signed in. Choose an import run."
+}
+
+function bind(form, handler) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault()
+    const button = form.querySelector("button")
+    button.disabled = true
+    try {
+      await handler()
+    } catch (error) {
+      statusText.textContent = error.message
+    } finally {
+      button.disabled = false
+    }
+  })
+}
+
+async function auth(path, data) {
+  const response = await fetch(main.dataset.origin + "/auth/v1/" + path, {
+    method: "POST",
+    headers: { "apikey": main.dataset.key, "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  })
+  if (!response.ok) throw new Error("Supabase could not sign you in. Check your email, code, or team invite.")
+  return response.json()
+}
+
+bind(login, async () => {
+  email = byId("email").value.trim()
+  const path = "otp?" + new URLSearchParams({ redirect_to: page.origin + page.pathname })
+  await auth(path, { email, create_user: false })
+  verify.hidden = false
+  statusText.textContent = "Check your email for the link or enter the code."
+  byId("code").focus()
+})
+
+bind(verify, async () => {
+  const session = await auth("verify", { email, token: byId("code").value, type: "email" })
+  if (!session.access_token) throw new Error("Supabase returned no access token.")
+  accessToken = session.access_token
+  signedIn()
+})
+
+bind(audit, async () => {
+  const run = byId("run").value.trim()
+  const query = new URLSearchParams({ outcome: byId("outcome").value })
+  if (byId("scenario").value.trim()) query.set("scenario_id", byId("scenario").value.trim())
+  const queryKey = run + "?" + query
+  if (queryKey !== lastQuery) cursor = null
+  if (cursor) query.set("after", cursor)
+  const endpoint = new URL("api/import-runs/" + encodeURIComponent(run) + "/records", page)
+  endpoint.search = query
+  const response = await fetch(endpoint, { headers: { "Authorization": "Bearer " + accessToken } })
+  if (response.status === 401) {
+    accessToken = null
+    login.hidden = false
+    audit.hidden = copy.hidden = result.hidden = true
+    throw new Error("Your session expired. Sign in again.")
+  }
+  if (response.status === 403) throw new Error("Your email has no audit access.")
+  if (response.status === 404) throw new Error("Import run not found.")
+  if (!response.ok) throw new Error("The audit request failed. Try again.")
+  const data = await response.json()
+  cursor = data.next_after
+  lastQuery = queryKey
+  result.textContent = JSON.stringify(data, null, 2)
+  result.hidden = false
+  statusText.textContent = data.records.length + " records" + (cursor ? ". More records available." : ".")
+  audit.querySelector("button").textContent = cursor ? "Read next page" : "Read audit records"
+})
+
+audit.addEventListener("input", () => {
+  cursor = null
+  audit.querySelector("button").textContent = "Read audit records"
+})
+copy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(accessToken)
+    statusText.textContent = "Access token copied."
+  } catch {
+    statusText.textContent = "Clipboard access is unavailable."
+  }
+})
+</script>
+</body>
+</html>
