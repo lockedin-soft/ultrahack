@@ -343,24 +343,37 @@ def _email_parts(message: EmailMessage):
             pending.extend((f"{number}.{index}", child) for index, child in reversed(children))
 
 
+def _email_header(message: EmailMessage, name: str):
+    try:
+        return message[name]
+    except IndexError as exc:
+        # The stdlib parses structured headers lazily and can raise IndexError
+        # instead of reporting a defect for malformed input (e.g. an open quote).
+        raise ValueError(f"Email has a malformed {name} header") from exc
+
+
 def _email(path: Path, raw: bytes) -> list[Record]:
     message = BytesParser(policy=policy.default).parsebytes(raw)
     # A subject or a guessed reply relationship is not an identity.
     clock = next((value for key, value in message.raw_items() if key.lower() == "date"), None)
     instant, zone = _explicit_time(clock, rfc822=True)
-    from_header = message["From"]
+    from_header = _email_header(message, "From")
     addresses = from_header.addresses if from_header else ()
     sender = addresses[0] if len(addresses) == 1 else None
+    recipient = _email_header(message, "To")
+    cc = _email_header(message, "Cc")
+    subject = _email_header(message, "Subject")
+    message_id = _email_header(message, "Message-ID")
     metadata = {
         "attribution": _attribution(
             sender=(sender.display_name or None) if sender else None,
             sender_email=(sender.addr_spec or None) if sender else None,
             sender_header=str(from_header) if from_header else None,
-            recipient=str(message["To"]) if message["To"] else None,
-            cc=str(message["Cc"]) if message["Cc"] else None,
+            recipient=str(recipient) if recipient else None,
+            cc=str(cc) if cc else None,
         ),
-        "subject": str(message["Subject"]) if message["Subject"] else None,
-        "message_id": str(message["Message-ID"]) if message["Message-ID"] else None,
+        "subject": str(subject) if subject else None,
+        "message_id": str(message_id) if message_id else None,
         **_timing(clock, instant, zone),
     }
     body_part = message.get_body(preferencelist=("plain",))

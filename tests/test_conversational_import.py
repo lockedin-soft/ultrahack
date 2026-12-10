@@ -266,6 +266,39 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset)
     assert call["interpretation"]["event_at"] == "2027-02-11T06:42:00Z"
 
 
+@pytest.mark.parametrize("header", ["From", "To", "Cc"])
+def test_malformed_email_records_failure_and_imports_next_email(client, dataset, header):
+    root = dataset.parents[2]
+    directory = root / SCENARIOS[S1] / "email"
+    directory.mkdir()
+    broken_path = directory / "000-bad.eml"
+    broken_path.write_bytes(f'{header}: "\r\n\r\nBody\r\n'.encode("ascii"))
+    valid_path = directory / "001-good.eml"
+    valid_path.write_bytes(b"From: QA <qa@example.test>\r\n\r\nThe north tie is isolated.\r\n")
+
+    class Model:
+        version = "email-qa"
+
+        def estimate(self, messages):
+            return Decimal(".001")
+
+        def complete(self, messages):
+            return "[]", Decimal("0")
+
+    result = _run(client, Model(), root)
+    assert result["status"] == "incomplete"
+    broken, = _query("""
+        SELECT status, sha256, errors FROM import_run_sources WHERE run_id = :run AND path = :path
+    """, run=result["run_id"], path=broken_path.relative_to(root).as_posix())
+    assert broken["status"] == "failed" and broken["sha256"]
+    assert broken["errors"] == [{"stage": "parse", "reason": f"Email has a malformed {header} header"}]
+    accepted, = _query("""
+        SELECT e.status, r.body FROM import_extractions e JOIN import_records r ON e.record_id = r.id
+        WHERE e.run_id = :run AND r.path = :path
+    """, run=result["run_id"], path=valid_path.relative_to(root).as_posix())
+    assert accepted["status"] == "accepted" and accepted["body"].strip() == "The north tie is isolated."
+
+
 @pytest.mark.parametrize(("bound", "charge", "error", "spent", "unconfirmed", "dispatches"), [
     pytest.param(Decimal(".6"), Decimal(".55"), "budget_stop", ".55", "0", 1, id="known-cost"),
     pytest.param(Decimal(".6"), None, "budget_stop", "0", ".6", 1, id="unknown-cost"),
