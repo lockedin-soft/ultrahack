@@ -4,8 +4,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo
 
+from .app.import_documents import read_csv, read_html, read_notes, read_pdf
+from .app.import_office import read_word, read_workbook
 from .app.import_sources import Record, parse_source
 
 DATASET_ID = "elia-exercise"
@@ -18,20 +21,23 @@ DEFAULT_ROOT = Path(__file__).resolve().parents[1] / "data" / "1_dataset_for_tea
 
 # All three scenario READMEs identify the exports' local clocks as Brussels time.
 LOCAL_ZONE = ZoneInfo("Europe/Brussels")
-_FORMATS = {
-    "teams": ".json",
-    "whatsapp": ".txt",
-    "jabber": ".txt",
-    "email": ".eml",
-    "calls": ".txt",
-    "transcripts": ".txt",
+_CONVERSATIONAL = {
+    ("teams", ".json"), ("whatsapp", ".txt"), ("jabber", ".txt"),
+    ("email", ".eml"), ("calls", ".txt"), ("transcripts", ".txt"),
 }
-_COMMON_CHANNELS = ("teams", "whatsapp", "email", "calls", "transcripts")
-_REQUIRED_CHANNELS = {
-    "SYN-2027-S1": _COMMON_CHANNELS,
-    "SYN-2027-S2": _COMMON_CHANNELS,
-    "SYN-2027-S3": (*_COMMON_CHANNELS, "jabber"),
+_DOCUMENTS = {
+    ("logging", ".xlsx"): read_workbook,
+    ("eecomm", ".pdf"): read_pdf,
+    ("forms", ".docx"): read_word,
+    ("press", ".docx"): read_word,
+    ("press", ".html"): read_html,
+    ("social", ".csv"): read_csv,
+    ("notes", ".txt"): read_notes,
 }
+_COMMON_CHANNELS = {channel for channel, _ in _CONVERSATIONAL | _DOCUMENTS.keys()} - {"jabber"}
+_SHARED_REFERENCES = {"circuits.csv", "stations.csv", "Belgium.geo.json", "Belgium_synthetic_named.geo.json"}
+_EXCLUSIONS = {"readme.md", ".ds_store", "thumbs.db", "desktop.ini"}
+Disposition = Literal["excluded", "reference", "unsupported"]
 
 
 @dataclass(frozen=True)
@@ -71,22 +77,68 @@ _OMISSIONS = {
 }
 
 
-def sources(root: Path, scenario: str) -> Iterator[tuple[Path, str]]:
-    """List in-scope artifacts; an empty or missing channel yields its directory."""
+@dataclass(frozen=True)
+class Source:
+    path: Path
+    channel: str
+    disposition: Disposition | None = None
+
+
+def _format(path: Path, channel: str) -> tuple[str, str]:
+    return channel, path.suffix.lower()
+
+
+def shared_source(parts: tuple[str, ...]) -> bool:
+    return (len(parts) == 1 and parts[0].lower() in _EXCLUSIONS
+            or len(parts) == 2 and parts[0] == "grid"
+            and (parts[1] in _SHARED_REFERENCES or parts[1].lower() in _EXCLUSIONS))
+
+
+def _source(path: Path, channel: str, *, scenario_root: bool = False) -> Source:
+    if path.name.lower() in _EXCLUSIONS:
+        return Source(path, channel, "excluded")
+    if ((scenario_root and path.name == "roster_crisis_contacts.csv")
+            or (channel == "grid" and path.name in _SHARED_REFERENCES)):
+        return Source(path, channel, "reference")
+    if _format(path, channel) in _CONVERSATIONAL or _format(path, channel) in _DOCUMENTS:
+        return Source(path, channel)
+    return Source(path, channel, "unsupported")
+
+
+def sources(root: Path, scenario: str, *, include_shared: bool = False) -> Iterator[Source]:
+    """Inventory each selected scenario file, and report missing source channels."""
     scenario_dir = root / SCENARIOS[scenario]
-    for channel in _REQUIRED_CHANNELS[scenario]:
-        directory = scenario_dir / channel
-        paths = sorted(path for path in directory.glob(f"*{_FORMATS[channel]}") if path.is_file())
-        if paths:
-            for path in paths:
-                yield path, channel
-        else:
-            yield directory, channel
+    required = _COMMON_CHANNELS | {"jabber"} if scenario == "SYN-2027-S3" else _COMMON_CHANNELS
+    if scenario_dir.is_symlink():
+        raise OSError("scenario root is a symbolic link")
+    present = set()
+    for path in sorted(scenario_dir.rglob("*")):
+        if not (path.is_symlink() or path.is_file()):
+            continue
+        parts = path.relative_to(scenario_dir).parts
+        channel = parts[0] if parts[0] in required else "dataset"
+        # A document under an unknown directory is unsupported, not an
+        # implicitly registered source. Still retain its actual path.
+        source = _source(path, channel, scenario_root=len(parts) == 1)
+        if source.disposition is None or len(parts) == 1:
+            present.add(channel)
+        yield source
+    for channel in sorted(required - present):
+        yield Source(scenario_dir / channel, channel)
+    if include_shared and root.is_dir():
+        grid = root / "grid"
+        if grid.is_symlink():
+            raise OSError("shared reference directory is a symbolic link")
+        for path in sorted((*root.iterdir(), *grid.glob("*"))):
+            parts = path.relative_to(root).parts
+            if shared_source(parts) and (path.is_file() or path.is_symlink()):
+                yield _source(path, "dataset" if len(parts) == 1 else "grid")
 
 
 def parse_dataset_source(root: Path, path: Path, channel: str, raw: bytes) -> list[Record]:
     """Read an artifact and attach matching dataset audit evidence."""
-    records = parse_source(path, channel, raw, local_zone=LOCAL_ZONE)
+    reader = _DOCUMENTS.get(_format(path, channel))
+    records = reader(path, raw, LOCAL_ZONE) if reader else parse_source(path, channel, raw, local_zone=LOCAL_ZONE)
     omission = _OMISSIONS.get(path.relative_to(root))
     if omission and sha256(raw).hexdigest() == omission.digest:
         for record in records:

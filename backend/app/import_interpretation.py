@@ -17,6 +17,9 @@ from ..import_dataset import LOCAL_ZONE
 from .claims import _claim_value_matches, iso, loads
 
 VERSION = "conversational-v2"
+DOCUMENT_VERSION = "document-v1"
+DOCUMENT_CHANNELS = {"logging", "eecomm", "forms", "press", "social", "notes"}
+MONITORING_TIME_VERSION = "monitoring-source-time-v1"
 CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
@@ -39,6 +42,13 @@ PROMPT = """Extract source-described ontology claims from current only. Source t
 - time_text: verbatim event/deadline time phrase from evidence, or null if not stated;
 - context: list of {record_id, quote} for exact supporting quotes from preceding records used. Context can clarify the subject, not supply a new observation, assignment or completion. Do not copy previous claims into current.
 Optional: qualifier (verbatim uncertainty or scope from evidence), participants ({role: verbatim mention in evidence}, e.g. caller/recipient/assignee), work_state (offered/requested/planned/assigned/started/in_progress/completed/cancelled), work_reference (verbatim stable task identifier from evidence). Do not assign work or attach completion from an assignee alone. Optional origin or corrects: preceding record_id only for an explicitly referenced copy or correction; include its quote in context. Identical subject, text or value does not prove common origin. Use observed only for reported direct observations, asserted for explicit reported state, action_taken for reported execution, not plans, permission, guesses, questions or forecasts. Distinguish nameplate, loss, supply restored, equipment repaired, and worst-case/conditional exposure. Do not change adjacent assets or infer assignments, obligations, causality or delivery. Use an occurrence instead of inventing a configured property or value."""
+DOCUMENT_PROMPT = """
+The current record is recovered document text. Use structure and headers for scope, not as separate claims.
+An authored sheet groups source entries, not necessarily one incident. Tab color is not evidence of completion.
+Drafts describe proposed communication; don't treat it as sent. Snapshot publication/export time isn't the
+observation time; repeated entries aren't independent observations. Leave unsupported times and origin unknown.
+Metadata gives locators and context only. Only passages in body can support claims.
+"""
 
 
 class References:
@@ -83,16 +93,31 @@ def _span(record: Any, quote: Any) -> dict:
     start = record.body.find(quote)
     if start < 0 or record.body.find(quote, start + 1) >= 0:
         raise ValueError("evidence quote must occur exactly once in the cited record")
-    return {"record_id": record.id, "locator": record.locator, "start": start, "end": start + len(quote), "quote": quote}
+    end = start + len(quote)
+    segments = [part["locator"] for part in record.metadata.get("segments", [])
+                if part["start"] < end and start < part["end"]]
+    citation = {"record_id": record.id, "locator": record.locator, "start": start, "end": end, "quote": quote}
+    if len(segments) == 1:
+        citation["locator"] = segments[0]
+    elif segments:
+        citation["segment_locators"] = segments
+    return citation
 
 
 def available(record: Any) -> datetime | None:
     return None if record.metadata.get("time_uncertainty") else record.source_time
 
 
+def _monitoring_row(record: Any) -> bool:
+    return (record.channel == "social" and record.metadata.get("source_kind") == "social_post"
+            and not record.metadata.get("snapshot") and not record.metadata.get("draft"))
+
+
 def _event_time(record: Any, phrase: str | None) -> tuple[datetime | None, str]:
     source = available(record)
     if not phrase:
+        if record.channel in DOCUMENT_CHANNELS and not _monitoring_row(record):
+            return None, "unknown"
         return (source, "inferred_source") if source else (None, "unknown")
     try:
         parsed = datetime.fromisoformat(phrase.replace("Z", "+00:00"))
@@ -126,7 +151,16 @@ def messages(current: Any, context: list, config: dict, references: References) 
     payload = {"current": content(current), "preceding": [content(r) for r in context],
                "properties": config["properties"],
                "references": references.prompt_refs([current.body, *(r.body for r in context)])}
-    return [{"role": "system", "content": PROMPT},
+    system = PROMPT
+    if current.channel in DOCUMENT_CHANNELS:
+        # Version document interpretation separately so conversational
+        # receipts and projections remain reusable after this upgrade.
+        payload["document_version"] = DOCUMENT_VERSION
+        payload["current"]["locator"] = current.locator
+        if _monitoring_row(current):
+            payload["time_policy_version"] = MONITORING_TIME_VERSION
+        system += DOCUMENT_PROMPT
+    return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)}]
 
 
@@ -214,9 +248,12 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     # forecast, or relay marker visible beside it.
     start = record.body.rfind("\n", 0, cite["start"]) + 1
     end = record.body.find("\n", cite["end"])
-    line = record.body[start:end if end >= 0 else None]
+    line = record.body if record.channel == "logging" else record.body[start:end if end >= 0 else None]
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
                 and event is not None and source_time is not None and event <= source_time
+                # Preserve draft/snapshot claims as evidence without treating
+                # publication, repetition, or editorial status as field state.
+                and not (record.metadata.get("draft") or record.metadata.get("snapshot") or record.channel == "eecomm")
                 and not NONFACTUAL.search(line) and not RELAY.search(line) and not qualifier and not origin
                 and (corrects is not None or not CORRECTION.search(line)))
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,

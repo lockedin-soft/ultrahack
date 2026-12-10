@@ -1,4 +1,4 @@
-"""Import registered conversational sources through the backend HTTP API."""
+"""Import registered crisis scenario sources through the backend HTTP API."""
 
 from __future__ import annotations
 
@@ -6,13 +6,13 @@ import argparse
 import json
 import os
 import sys
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
 from typing import Protocol
@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .app.import_model import CompletionError, OpenRouter, OversizedPrompt
 from .app.import_sources import Record
-from .import_dataset import DATASET_ID, DEFAULT_ROOT, SCENARIOS, parse_dataset_source, sources
+from .import_dataset import DATASET_ID, DEFAULT_ROOT, SCENARIOS, Source, parse_dataset_source, sources
 
 _ZERO = Decimal(0)
 _BUDGET = Decimal(1)
@@ -80,8 +80,21 @@ def _check_text(value: object) -> None:
             _check_text(item)
 
 
-def _read_source(root: Path, path: Path, channel: str) -> tuple[str | None, list[Record], str | None]:
+_SOURCE_REASONS = {
+    "excluded": "dataset README or OS metadata",
+    "reference": "handled by shared reference registration",
+    "unsupported": "no reader for this artifact format in the registered dataset",
+}
+
+
+def _read_source(root: Path, source: Source) -> tuple[str | None, list[Record], str | None]:
+    path = source.path
+    if path.is_symlink():
+        return None, [], "symbolic links are not read as dataset evidence"
     try:
+        if source.disposition is not None:
+            with path.open("rb") as stream:
+                return file_digest(stream, "sha256").hexdigest(), [], _SOURCE_REASONS[source.disposition]
         raw = path.read_bytes()
     except (FileNotFoundError, IsADirectoryError):
         return None, [], "registered source is missing or its channel contains no source files"
@@ -90,7 +103,7 @@ def _read_source(root: Path, path: Path, channel: str) -> tuple[str | None, list
 
     digest = sha256(raw).hexdigest()
     try:
-        records = parse_dataset_source(root, path, channel, raw)
+        records = parse_dataset_source(root, path, source.channel, raw)
         if not records:
             raise ValueError("source did not contain any readable records")
         for record in records:
@@ -178,19 +191,25 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
     spent = unconfirmed = _ZERO
     incomplete = False
     unavailable = 0
+    counts = Counter()
+    selected = 0
     pending: list[_Record] = []
     _progress(f"Import {run_id}: {dataset_id} ({', '.join(scenario_ids)})")
     try:
-        for scenario in scenario_ids:
-            for path, channel in sources(root, scenario):
-                relative = path.relative_to(root).as_posix()
-                digest, records, error = _read_source(root, path, channel)
+        inventory = [(scenario, list(sources(root, scenario, include_shared=index == 0)))
+                     for index, scenario in enumerate(scenario_ids)]
+        selected = sum(len(selection) for _, selection in inventory)
+        for scenario, selection in inventory:
+            for source in selection:
+                relative = source.path.relative_to(root).as_posix()
+                digest, records, error = _read_source(root, source)
+                disposition = source.disposition if digest is not None else None
                 if error is not None:
-                    incomplete = True
-                    _progress(f"{relative!r}: {error}")
+                    incomplete |= disposition not in {"excluded", "reference"}
+                    _progress(f"{relative!r}: {disposition or 'failed'} ({error})")
                 uploaded = _call(api, "POST", "/api/source-evidence", json={
-                    **envelope, "scenario_id": scenario, "path": relative, "channel": channel,
-                    "sha256": digest, "error": error, "records": [
+                    **envelope, "scenario_id": scenario, "path": relative, "channel": source.channel,
+                    "sha256": digest, "disposition": disposition, "error": error, "records": [
                         {"locator": r.locator, "conversation": r.conversation, "body": r.body,
                          "source_time": r.source_time.isoformat() if r.source_time is not None else None,
                          "source_time_text": r.source_time_text, "metadata": r.metadata}
@@ -205,6 +224,7 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                 if projection_id is not None and projection != projection_id:
                     raise _APIError("source-evidence uploads returned different projections")
                 projection_id = projection
+                partial = False
                 if error is None:
                     _progress(f"{relative!r}: uploaded {len(records)} record(s)")
                 for identifier, record in zip(identifiers, records):
@@ -213,13 +233,17 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                         unavailable += 1
                         _progress(f"{relative!r} {record.locator}: unavailable {payload['kind']} "
                                   f"{payload['reference']!r} ({payload['reason']})")
+                    for reason in metadata.get("unsupported_content", []):
+                        partial = incomplete = True
+                        _progress(f"{relative!r} {record.locator}: unsupported content ({reason})")
                     if reason := metadata.get("parse_error"):
-                        incomplete = True
+                        partial = incomplete = True
                         _progress(f"{relative!r} {record.locator}: {reason}")
                     elif metadata.get("record_kind") != "system":
                         available_at = None if metadata.get("time_uncertainty") else record.source_time
                         pending.append(_Record(identifier, relative, record.locator,
-                                               (scenario, channel, record.conversation), available_at))
+                                               (scenario, source.channel, record.conversation), available_at))
+                counts[disposition or ("failed" if error else "partial" if partial else "parsed")] += 1
 
         pending.sort(key=lambda record: (record.available_at is None, record.available_at, record.path))
         histories = defaultdict(lambda: deque(maxlen=_CONTEXT_LIMIT))
@@ -269,11 +293,15 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
     except _APIError as exc:
         incomplete = True
         _progress(str(exc))
+    except OSError:
+        incomplete = True
+        _progress("Source inventory could not be read.")
 
     status = "incomplete" if incomplete or stop is not None else "complete"
     _progress(f"Import {run_id}: {status}" + (f" ({stop})" if stop else ""))
     return {"status": status, "error": stop, "run_id": run_id, "projection_id": projection_id,
-            "spent_usd": str(spent), "unconfirmed_usd": str(unconfirmed), "unavailable_count": unavailable}
+            "spent_usd": str(spent), "unconfirmed_usd": str(unconfirmed), "unavailable_count": unavailable,
+            "source_counts": {**counts, "unprocessed": selected - counts.total()}}
 
 
 def _http_api(base_url: str, token: str) -> _API:
