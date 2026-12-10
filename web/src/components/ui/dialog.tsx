@@ -58,6 +58,8 @@ const dialogContentVariants = cva(
         // No frame: the content draws its own surface (for example a command palette or a media viewer).
         // No radius, fill, padding, ring or shadow. The width fits the content.
         bare: "w-auto max-w-fit bg-transparent p-0",
+        // The whole viewport, for a screen that replaces the app for a while (for example the wall view).
+        fullscreen: "inset-0 size-full max-w-none translate-x-0 translate-y-0 bg-background p-0",
       },
     },
     defaultVariants: {

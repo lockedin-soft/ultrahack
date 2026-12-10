@@ -7,3 +7,4 @@ export { NotificationsButton, type NotificationsButtonProps } from './Notificati
 export { ScreenMenu, ScreenTabs, type Screen, type ScreenNavProps } from './ScreenNav';
 export { SearchButton, type SearchButtonProps } from './SearchButton';
 export { initialsOf, UserMenu, type UserMenuItem, type UserMenuProps } from './UserMenu';
+export { WallViewButton, type WallViewButtonProps } from './WallViewButton';

@@ -97,6 +97,7 @@ export const PLACEHOLDER = {
       onAsk: mockChatAnswer,
     },
   },
+  wall: { label: 'Open wall view' },
   live: { liveLabel: 'Live', offLabel: 'Not live' },
 
   user: {
