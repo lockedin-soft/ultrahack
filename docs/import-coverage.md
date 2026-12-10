@@ -72,16 +72,22 @@ curl -fsSG "$AUDIT_API_BASE/api/import-runs/333e6e96-d722-46af-8c30-d07b377d1a71
   `next_after` from the response as `after` to fetch the next page. A null
   cursor means the page is the last one.
 
-### Team sign-in with Supabase
+### Team sign-in with Google
 
-Set `ULTRAHACK_SUPABASE_URL`, `ULTRAHACK_SUPABASE_PUBLISHABLE_KEY` and
-`ULTRAHACK_AUDIT_ALLOWED_EMAILS` to enable browser sign-in. Use the hosted
-project URL, its publishable key, and a comma-separated list of team emails.
-Add the team users in Supabase Auth and allow this redirect URL:
-`https://ultrahack.lockedin.software/env/audit/login`.
+1. Create a Google OAuth client of type **Web application**. Add
+   `https://<project-ref>.supabase.co/auth/v1/callback` as its authorized
+   redirect URL. Add `https://ultrahack.lockedin.software` as an allowed origin.
+2. In Supabase Auth, enable Google with that client ID and secret. Add
+   `https://ultrahack.lockedin.software/env/audit/login` to **Redirect URLs**.
+   For a Google OAuth app in Testing, add the team to Google's test users.
+3. Set `ULTRAHACK_SUPABASE_URL`, `ULTRAHACK_SUPABASE_PUBLISHABLE_KEY` and
+   `ULTRAHACK_AUDIT_ALLOWED_EMAILS` to the hosted project URL, its publishable
+   key, and a comma-separated list of team emails.
 
-The sign-in page sends a link by default and also accepts an email OTP
-when the project uses an OTP template. Requests use the resulting bearer
-access token. FastAPI checks the token with Supabase Auth and matches the
+Open `/env/audit/login` and sign in with Google. The browser uses a PKCE
+code exchange and sends the resulting bearer access token to the audit
+endpoint. FastAPI checks the token with Supabase Auth and matches the
 confirmed email to the audit allowlist. Service clients can still use
 `ULTRAHACK_AUDIT_TOKEN`.
+
+[Supabase Google setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
