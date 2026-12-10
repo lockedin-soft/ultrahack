@@ -36,21 +36,14 @@ flowchart TD
    the value a query returns while preserving the original report.
    [Claim projection](backend/app/claims.py)
 
-## How one call note becomes two facts
+## One call, two facts
 
-**Call note → parser → model → API**
+[Read line 8 of the 19:25 call](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/calls/1925_call_CCC_to_CC_Sud.txt).
 
-1. **Read the note.** The 19:25 call summary says line 220.142 was back in
-   service at 18:48, line 220.143 was still down, and a public statement needed
-   correcting. [Original call note](data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/calls/1925_call_CCC_to_CC_Sud.txt)
-2. **Parse the header.** The parser saves the note and extracts the caller,
-   recipient, logger, and call time.
-3. **Send it to the model.** The model gets the text and those fields in JSON.
-   It proposes two circuit statuses and one statement correction, all citing
-   line 8.
-4. **Save the result.** The API checks the citation and matches the circuit
-   IDs. It publishes the two statuses to the fact timeline and keeps the
-   requested correction as evidence. [220.142 is in service](https://ultrahack.lockedin.software/env/s1/api/claims/b3e3576b-af04-4fd0-a33b-8d542bea20cf) · [220.143 is out of service](https://ultrahack.lockedin.software/env/s1/api/claims/7164140c-4474-4b43-80aa-224c7fc360d5)
+1. **Parse.** Read the note and pull out who called whom, who logged it, and when.
+2. **Extract.** Send the text and those fields to the model. It cites line 8.
+3. **Save.** The API checks the citation and stores [220.142 back in service](https://ultrahack.lockedin.software/env/s1/api/claims/b3e3576b-af04-4fd0-a33b-8d542bea20cf) and [220.143 still down](https://ultrahack.lockedin.software/env/s1/api/claims/7164140c-4474-4b43-80aa-224c7fc360d5).
+4. **Keep the rest as evidence.** “Correct the public statement” stays attached to the note as a request.
 
 ## Pick an environment
 
