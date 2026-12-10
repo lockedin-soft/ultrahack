@@ -23,6 +23,7 @@ from .import_document_evidence import validate_candidate as validate_document_ca
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
 from .import_interpretation import CONTEXT_LIMIT, DOCUMENT_CHANNELS, VERSION, References, available, candidate_parts, interpret, messages
 from .import_sources import Record
+from .import_tool import PROFILE, definition as tool_definition, validate_selectors
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
@@ -323,10 +324,21 @@ def _extractable(record: InputRecord) -> bool:
     return not record.metadata.get("parse_error") and record.metadata.get("record_kind") != "system"
 
 
+def _tool_run(run) -> bool:
+    return run["extractor_version"].partition("/")[2].startswith(f"{PROFILE}:")
+
+
 def _request(conn: Connection, run, record: InputRecord, context: list[InputRecord]):
     config = _config(conn, run["config_version"])
     refs = References(conn, run["config_version"], [record.scenario])
     prompt = messages(record, context, config, refs)
+    if _tool_run(run):
+        prompt[0]["content"] = (prompt[0]["content"]
+                                .replace("Return only a JSON array ([] if none).", "")
+                                .replace('Return only {"candidates":[...]} (an empty array if none).', ""))
+        prompt[0]["content"] += ("\nUse the required evidence proposal tool once. Put the candidates in its "
+                                 "candidates array (empty only if no passage supports evidence). "
+                                 "Omit fields that are unsupported or not in the tool schema.")
     key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(refs.author(record)))
     return config, refs, prompt, key
 
@@ -342,9 +354,13 @@ def prepare_extraction(engine: Engine, run_id: UUID, record_id: str, context_ids
     with engine.connect() as conn:
         run = _client_run(conn, run_id)
         record, context = _inputs(conn, run_id, record_id, context_ids)
-        _, _, prompt, key = _request(conn, run, record, context)
+        config, _, prompt, key = _request(conn, run, record, context)
         prior = _prior_extraction(conn, key)
-    return dict(prior) if prior else {"status": "pending", "messages": prompt, "interpretation_key": key}
+    if prior:
+        return dict(prior)
+    return {"status": "pending", "messages": prompt, "interpretation_key": key, **(
+        {"tool": tool_definition(config["properties"], evidence_only_source(record))} if _tool_run(run) else {}
+    )}
 
 
 def _reject_constant(_value: str):
@@ -396,16 +412,20 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
         status = "failed" if error is not None else "reused" if prior else "accepted"
         output = body.output
         candidates = None
+        native_tool = _tool_run(run)
         document_contract = False
         if status == "accepted":
             try:
-                fence = _JSON_FENCE.fullmatch(output)
+                fence = None if native_tool else _JSON_FENCE.fullmatch(output)
                 candidates = json.loads(fence[1] if fence else output, parse_constant=_reject_constant,
                                         parse_float=_parse_number, object_pairs_hook=_parse_object)
-                if ((record.channel in DOCUMENT_CHANNELS or evidence_only_source(record))
+                narrow = evidence_only_source(record)
+                if ((native_tool or record.channel in DOCUMENT_CHANNELS or narrow)
                         and isinstance(candidates, dict) and candidates.keys() == {"candidates"}):
-                    document_contract = True
+                    document_contract = not native_tool or narrow
                     candidates = candidates["candidates"]
+                elif native_tool:
+                    raise ValueError("tool arguments require a candidates envelope")
                 if not isinstance(candidates, list):
                     raise ValueError("extraction must return a JSON array")
             except (ValueError, RecursionError) as exc:
@@ -414,10 +434,11 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
             error = prior["error"]
         conn.execute(text("""
             INSERT INTO import_extractions (id, run_id, record_id, interpretation_key, status, context_ids,
-                                            error, invalid_output, max_charge_usd, charged_usd, imported_at)
-            VALUES (:id, :run, :record, :key, :status, CAST(:context AS jsonb), :error, :output, :bound, :cost, now())
+                                            error, invalid_output, max_charge_usd, charged_usd, imported_at, tool_arguments)
+            VALUES (:id, :run, :record, :key, :status, CAST(:context AS jsonb), :error, :output, :bound, :cost, now(), :args)
         """), {"id": attempt, "run": run["id"], "record": record.id, "key": body.interpretation_key, "status": status,
                "context": dumps(body.context_ids), "bound": body.max_charge_usd, "cost": cost, "error": error,
+               "args": json.dumps(output) if native_tool and output is not None else None,
                "output": dumps(output) if status == "failed" and output is not None else None})
         if status == "accepted":
             # Serialize matching and appending history across concurrent client runs.
@@ -427,7 +448,8 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
                          {"id": run["projection_id"]})
             rejected = _submit_candidates(engine, conn, attempt, candidates or fallback, record, context, config, refs,
                                           run["projection_id"], document_contract=document_contract and not fallback,
-                                          fallback_rule=PENDING_RESOURCES_POLICY if fallback else None)
+                                          fallback_rule=PENDING_RESOURCES_POLICY if fallback else None,
+                                          native_tool=native_tool and not fallback)
             if rejected:
                 status, error = "rejected_candidates", f"{rejected} candidate(s) rejected"
                 conn.execute(text("UPDATE import_extractions SET status = :status, error = :error WHERE id = :id"),
@@ -441,7 +463,7 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
 
 
 def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection, *,
-                       document_contract: bool, fallback_rule: str | None) -> int:
+                       document_contract: bool, fallback_rule: str | None, native_tool: bool) -> int:
     rejected = 0
     projected = {}
     parts = ((candidate, part) for candidate in candidates
@@ -451,6 +473,8 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
         encoded = dumps(candidate)
         try:
             _validate_text(candidate)
+            if native_tool:
+                validate_selectors(candidate)
             if document_contract:
                 validate_document_candidate(candidate)
             result = interpret(part, record, context, config, refs)

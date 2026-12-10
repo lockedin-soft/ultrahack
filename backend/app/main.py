@@ -31,7 +31,7 @@ from .import_evidence import SourceEvidence, SourceExtraction, prepare_extractio
 from .import_interpretation import CONTEXT_LIMIT
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0007_import_grouping"
+EXPECTED_MIGRATION_REVISION = "0008_import_tool_arguments"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",

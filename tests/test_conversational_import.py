@@ -34,13 +34,13 @@ def _sample(scenario, relative):
     return parse_dataset_source(DATA, p, p.parent.name, p.read_bytes())
 
 
-def _run(client, model, root, scenarios=(S1,)):
+def _run(client, model, root, scenarios=(S1,), **options):
     def api(method, path, **kwargs):
         response = client.request(method, path, headers=AUTH, **kwargs)
         assert response.is_success, response.text
         return response.json()
 
-    return import_conversations.run_import(api, model, root, DATASET_ID, list(scenarios), "grid-v1")
+    return import_conversations.run_import(api, model, root, DATASET_ID, list(scenarios), "grid-v1", **options)
 
 
 def _query(sql, **params):
@@ -528,13 +528,14 @@ def test_malformed_email_records_failure_and_imports_next_email(client, dataset,
     assert accepted["status"] == "accepted" and accepted["body"].strip() == "The north tie is isolated."
 
 
-@pytest.mark.parametrize(("bound", "charge", "error", "spent", "unconfirmed", "dispatches"), [
-    pytest.param(Decimal(".6"), Decimal(".55"), "budget_stop", ".55", "0", 1, id="known-cost"),
-    pytest.param(Decimal(".6"), None, "budget_stop", "0", ".6", 1, id="unknown-cost"),
-    pytest.param(Decimal("NaN"), None, "unbounded_route", "0", "0", 0, id="unbounded-route"),
-    pytest.param(Decimal(".6"), Decimal(".65"), "charge_outside_bound", ".65", "0", 1, id="outside-bound"),
+@pytest.mark.parametrize(("bound", "charge", "error", "spent", "unconfirmed", "dispatches", "budget"), [
+    pytest.param(Decimal(".6"), Decimal(".55"), "budget_stop", ".55", "0", 1, "1", id="known-cost"),
+    pytest.param(Decimal(".6"), None, "budget_stop", "0", ".6", 1, "1", id="unknown-cost"),
+    pytest.param(Decimal(".6"), None, "budget_stop", "0", "1.2", 2, "1.25", id="configured-budget"),
+    pytest.param(Decimal("NaN"), None, "unbounded_route", "0", "0", 0, "1", id="unbounded-route"),
+    pytest.param(Decimal(".6"), Decimal(".65"), "charge_outside_bound", ".65", "0", 1, "1", id="outside-bound"),
 ])
-def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unconfirmed, dispatches):
+def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unconfirmed, dispatches, budget):
     calls = []
 
     class Model:
@@ -549,7 +550,7 @@ def test_budget_stops_dispatch(client, dataset, bound, charge, error, spent, unc
                 raise ValueError("provider charge unknown")
             return "[]", charge
 
-    run = _run(client, Model(), dataset.parents[2])
+    run = _run(client, Model(), dataset.parents[2], budget=Decimal(budget))
     assert run["status"] == "incomplete" and run["error"] == error
     assert len(calls) == dispatches
     assert Decimal(run["unconfirmed_usd"]) == Decimal(unconfirmed)

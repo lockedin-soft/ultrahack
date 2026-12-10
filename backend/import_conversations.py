@@ -148,9 +148,11 @@ def _valid_usd(amount: object) -> bool:
     return isinstance(amount, Decimal) and amount.is_finite() and amount >= 0
 
 
-def _attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal, unconfirmed: Decimal) -> _Attempt:
+def _attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal, unconfirmed: Decimal,
+             budget: Decimal, tool: dict | None) -> _Attempt:
+    options = {"tool": tool} if tool is not None else {}
     try:
-        bound = model.estimate(messages)
+        bound = model.estimate(messages, **options)
         if not _valid_usd(bound):
             raise ValueError("provider charge cannot be bounded")
     except OversizedPrompt as exc:
@@ -158,27 +160,31 @@ def _attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal, unco
     except (ValueError, OSError) as exc:
         return _Attempt(error=str(exc) or "provider charge cannot be bounded", stop="unbounded_route")
 
-    if bound > _BUDGET or _add_usd(_add_usd(spent, unconfirmed), bound) > _BUDGET:
+    if _add_usd(_add_usd(spent, unconfirmed), bound) > budget:
         return _Attempt(error="next call maximum exceeds remaining budget", stop="budget_stop")
 
     error = None
     try:
-        output, charge = model.complete(messages)
+        output, charge = model.complete(messages, **options)
     except CompletionError as exc:
         output, charge, error = None, exc.cost, str(exc)
     except (ValueError, OSError) as exc:
-        return _Attempt(error=str(exc) or "provider completion failed with unknown charge", bound=bound)
+        return _Attempt(error=str(exc) or "provider completion failed with unknown charge", bound=bound,
+                        stop="unconfirmed_tool_charge" if tool is not None else None)
     if charge is None or not _valid_usd(charge):
-        return _Attempt(error="provider did not report an accountable completion charge", bound=bound)
+        return _Attempt(error="provider did not report an accountable completion charge", bound=bound,
+                        stop="unconfirmed_tool_charge" if tool is not None else None)
     if charge > bound:
-        return _Attempt(error="reported provider charge exceeded the preflight bound", bound=bound,
-                        charge=charge, stop="charge_outside_bound")
+        return _Attempt(output, "reported provider charge exceeded the preflight bound", bound,
+                        charge, "charge_outside_bound")
     return _Attempt(output, error, bound, charge)
 
 
 def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
-               scenarios: Iterable[str], config_version: str) -> dict:
+               scenarios: Iterable[str], config_version: str, *, budget: Decimal = _BUDGET) -> dict:
     """Upload evidence, then synchronously extract under the per-invocation USD cap."""
+    if not _valid_usd(budget) or not budget:
+        raise ValueError("budget must be a positive finite USD amount")
     scenario_ids = sorted(set(scenarios))
     if dataset_id != DATASET_ID or not scenario_ids or any(scenario not in SCENARIOS for scenario in scenario_ids):
         raise ValueError("unknown registered dataset or scenario")
@@ -270,7 +276,10 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                     or not isinstance(interpretation_key, str) or not interpretation_key):
                 raise _APIError("extraction lookup returned an invalid response")
 
-            attempt = _attempt(model, messages, spent, unconfirmed)
+            tool = decision.get("tool")
+            if tool is not None and (not isinstance(model, OpenRouter) or not model.forced_tool):
+                raise _APIError("forced-tool extraction requires the configured forced-tool client")
+            attempt = _attempt(model, messages, spent, unconfirmed, budget, tool)
             stop = attempt.stop
             if attempt.charge is None:
                 unconfirmed = _add_usd(unconfirmed, attempt.bound)
@@ -300,6 +309,7 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
     status = "incomplete" if incomplete or stop is not None else "complete"
     _progress(f"Import {run_id}: {status}" + (f" ({stop})" if stop else ""))
     return {"status": status, "error": stop, "run_id": run_id, "projection_id": projection_id,
+            "budget_usd": str(budget),
             "spent_usd": str(spent), "unconfirmed_usd": str(unconfirmed), "unavailable_count": unavailable,
             "source_counts": {**counts, "unprocessed": selected - counts.total()}}
 
@@ -347,6 +357,8 @@ def main() -> int:
     parser.add_argument("--scenario", required=True, action="append", choices=SCENARIOS)
     parser.add_argument("--config-version", required=True)
     parser.add_argument("--dataset-root", type=Path, default=DEFAULT_ROOT)
+    parser.add_argument("--budget-usd", type=Decimal, default=_BUDGET, help="cap confirmed plus reserved USD for this run")
+    parser.add_argument("--forced-tool", action="store_true", help="use the pinned native evidence proposal tool")
     args = parser.parse_args()
 
     token = os.environ.get("ULTRAHACK_IMPORT_TOKEN")
@@ -354,10 +366,12 @@ def main() -> int:
         parser.error("set ULTRAHACK_IMPORT_TOKEN to the backend import bearer token")
     try:
         api = _http_api(args.api_url, token)
-        model = OpenRouter.from_env()
+        model = OpenRouter.from_env(forced_tool=args.forced_tool)
+        if not _valid_usd(args.budget_usd) or not args.budget_usd:
+            raise ValueError("budget must be a positive finite USD amount")
     except ValueError as exc:
         parser.error(str(exc))
-    result = run_import(api, model, args.dataset_root, args.dataset, args.scenario, args.config_version)
+    result = run_import(api, model, args.dataset_root, args.dataset, args.scenario, args.config_version, budget=args.budget_usd)
     print(json.dumps(result))
     return 0 if result["status"] == "complete" else 1
 
