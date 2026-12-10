@@ -793,17 +793,23 @@ def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, d
         }).raise_for_status().json()["fact"]
 
     base = {"kind": "property", "subject": "Brussels-Sud", "name": "operating_status", "value": "in_service"}
-    planned, = submit(0, [{**base, "modality": "asserted", "evidence": plan.body}])
+    planned, = submit(0, [{**base, "modality": "asserted", "line": 1}])
     assert planned["interpretation"]["resolved_subject_id"] == "station:brussels"
     assert planned["claim_id"] is None and fact("2027-02-11T08:39:59Z") is None
 
-    report, borrowed, wrong_id = submit(1, [
-        {**base, "modality": "asserted", "evidence": completed.body, "time_text": "09u40"},
+    event, report, borrowed, wrong_id, wrong_line = submit(1, [
+        {"kind": "occurrence", "name": "equipment_restoration", "occurrence_state": "invented",
+         "subject": "Brussels-Sud", "modality": "asserted", "line": 1, "time_text": "09u40",
+         "observations": [{"name": "operating_status", "value": "in_service"}]},
         {**base, "modality": "asserted", "evidence": "Brussels-Sud 150 kV terug onder spanning",
          "time_text": "09u40", "context": [{"record_id": ids[0], "quote": "2e poging 09u40"}]},
         {**base, "modality": "asserted", "evidence": completed.body, "time_text": "09u40",
          "context": [{"record_id": plan.metadata["message_id"], "quote": "2e poging 09u40"}]},
+        {**base, "modality": "asserted", "line": 2},
     ])
+    assert event["rejection"] == "unsupported occurrence state"
+    assert wrong_line["rejection"] == "source line is outside the cited record"
+    assert report["interpretation"]["citation"]["quote"] == completed.body
     assert borrowed["rejection"] == "time_text is not grounded in cited evidence"
     assert wrong_id["rejection"] == "context citation does not refer to an available preceding record"
     assert report["interpretation"]["source_available_at"] == "2027-02-11T08:41:00Z"
@@ -811,6 +817,41 @@ def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, d
     assert report["interpretation"]["time_basis"] == "inferred_date"
     assert fact("2027-02-11T08:40:59Z") is None
     assert fact("2027-02-11T08:41:00Z")["value"] == "in_service"
+
+
+def test_indexed_correction_is_evidence_and_independent_report_projects(client, dataset):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "circuit:report", "type": "circuit", "aliases": ["150.1529"]},
+        {"id": "contact:antoine@example.test", "type": "contact", "aliases": ["Antoine Degraeve"],
+         "rosters": {S3: {}}},
+    ]}).raise_for_status()
+
+    def records(scenario, filename, locators):
+        return [
+            {"locator": r.locator, "conversation": r.conversation, "body": r.body, "metadata": r.metadata,
+             "source_time": r.source_time.isoformat(), "source_time_text": r.source_time_text}
+            for r in _sample(scenario, f"teams/{filename}") if r.locator in locators
+        ]
+
+    source = records(S1, "Regions.json", {"/messages/3", "/messages/4"})
+    _, ids, submit = _submit_source_records(client, "Regions.json", S1, source)
+    communication = {"kind": "communication", "name": "fault_location", "subject": "380.141",
+                     "modality": "asserted", "line": 1}
+    original, = submit(0, [communication])
+    amended, = submit(1, [{**communication, "corrects": 1, "context": [{"source": 1, "line": 1}]}])
+    assert original["claim_id"] is None and amended["claim_id"] is None
+    correction = amended["interpretation"]
+    assert correction["corrects_record_id"] == ids[0]
+    assert correction["context"][0]["quote"] == source[0]["body"]
+
+    source = records(S3, "General.json", {"/messages/25"})
+    _, _, submit = _submit_source_records(client, "General.json", S3, source)
+    report, = submit(0, [{"kind": "property", "name": "operating_status", "value": "in_service",
+                           "subject": "150.1529", "modality": "observed", "line": 1}])
+    claim = client.get(f"/api/claims/{report['claim_id']}").raise_for_status().json()
+    assert claim["source_id"] == "antoine@example.test" and claim["value"] == "in_service"
+    assert claim["provenance"]["origin"]["type"] == "independent"
+    assert claim["provenance"]["citation"]["quote"] == source[0]["body"]
 
 
 def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):
@@ -841,8 +882,8 @@ def test_imported_same_source_correction_preserves_history(client, dataset):
             "time_text": "14:00"}
     initial, = submit(0, [{**base, "value": 10, "evidence": original}])
     known_before = datetime.now(UTC).isoformat()
-    amended, = submit(1, [{**base, "value": 12, "evidence": correction, "corrects": ids[0],
-                           "context": [{"record_id": ids[0], "quote": original}]}])
+    amended, = submit(1, [{**base, "value": 12, "line": 1, "corrects": 1,
+                           "context": [{"source": 1, "line": 1}]}])
     known_after = datetime.now(UTC).isoformat()
 
     def read_at(valid, known):
@@ -938,7 +979,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v6+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v7+grouping-v2/grouping-qa"}
     ]
 
 
@@ -1102,6 +1143,8 @@ def test_conversational_forward_preserves_report_without_second_observation(
             request = json.loads(messages[1]["content"])
             body = request["current"]["body"]
             claim = _claim(body)
+            del claim["evidence"]
+            claim["line"] = 1
             claim["modality"] = "observed"
             if body.startswith("Forwarded"):
                 earlier = request["preceding"][0]

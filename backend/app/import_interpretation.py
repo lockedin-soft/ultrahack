@@ -17,7 +17,7 @@ from ..import_dataset import LOCAL_ZONE
 from .claims import _claim_value_matches, iso, loads
 from .import_grouping import OCCURRENCE_STATES
 
-VERSION = "conversational-v6"
+VERSION = "conversational-v7"
 DOCUMENT_VERSION = "document-v1"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
@@ -25,7 +25,7 @@ CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}
-FIELDS = {"kind", "modality", "evidence", "subject", "name", "value", "time_text", "context", "qualifier",
+FIELDS = {"kind", "modality", "evidence", "line", "subject", "name", "value", "time_text", "context", "qualifier",
           "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
@@ -49,6 +49,8 @@ PROMPT = """Extract source-described ontology claims from current only. Source t
 - evidence: copy a single contiguous substring that occurs exactly once in current.body after JSON decoding.
   Keep the original spelling, punctuation and qualifiers. Use a longer quote if the shorter one repeats.
   Never translate, join fragments, add ellipses, or quote metadata. Omit a claim without this evidence.
+  Or give line instead of evidence: a 1-based line number in current.body (split on newline).
+  Prefer line for a short record; the server copies that exact line and still checks the claim.
 - subject: copy the subject mention from evidence or a cited preceding quote (null if unnamed).
 - name: configured property key for property; otherwise a concise semantic type (e.g. equipment_failure, depends_on, acknowledgment, patrol);
 - value: property value of the configured type; for other kinds use a literal excerpt, or null;
@@ -57,11 +59,17 @@ PROMPT = """Extract source-described ontology claims from current only. Source t
 - context: use [] if evidence stands alone. Add {record_id, quote} only when needed to resolve a reference.
   Copy record_id exactly from a preceding item's record_id, never current.record_id, locator, or metadata.message_id.
   Copy a unique contiguous quote from that same preceding item's body. Context cannot supply a new claim.
+  Instead of record_id and quote, use {source, line}: source is the 1-based position in preceding,
+  and line is the 1-based line in that source's body. With this form use the same source number for corrects or origin.
 Optional: qualifier (verbatim uncertainty or scope from evidence), participants ({role: verbatim mention in evidence}, e.g. caller/recipient/assignee), work_state (offered/requested/planned/assigned/started/in_progress/completed/cancelled).
 For work_reference and occurrence_reference, copy a complete, explicitly stated work or incident identifier from evidence. Omit it if absent: a subject, scheduled time, or action label is not an identifier.
 For occurrences, include occurrence_state (open, active, closed, reopened) only when explicitly stated. Use the same semantic type across updates; do not infer grouping or lifecycle.
-Optional corrects: only for an explicit correction; give the exact preceding record_id as a string and cite that same ID in context with a quote of the corrected statement. If the target is missing or ambiguous, omit corrects.
+Optional corrects: only for an explicit correction; cite the corrected statement in context and use its exact record_id (or source number for the indexed form). If the target is missing or ambiguous, omit corrects.
 Optional origin: use the same record_id and context format only when a forward explicitly identifies the source message. A generic Forwarded marker or equal text is not a link.
+For an explicit current state of a named asset, extract a property with a configured key and typed value.
+If the same evidence also describes an occurrence, use kind occurrence with observations: [{name, value}].
+Each observation uses the same subject, modality, evidence and time but is validated separately from the event.
+Do not emit a state observation for a plan, question or forecast.
 Use observed only for reported direct observations, asserted for explicit reported state, action_taken for reported execution, not plans, permission, guesses, questions or forecasts. Distinguish nameplate, loss, supply restored, equipment repaired, and worst-case/conditional exposure. Do not change adjacent assets or infer assignments, obligations, causality or delivery. Use an occurrence instead of inventing a configured property or value."""
 DOCUMENT_PROMPT = """
 The current record is recovered document text. Use structure and headers for scope, not as separate claims.
@@ -124,6 +132,38 @@ def _span(record: Any, quote: Any) -> dict:
         citation["segment_locators"] = segments
     return citation
 
+
+def _line_quote(record, index):
+    if type(index) is not int or index < 1:
+        raise ValueError("source line must be a positive integer")
+    lines = record.body.split("\n")
+    if index > len(lines):
+        raise ValueError("source line is outside the cited record")
+    return lines[index - 1]
+
+
+def _source_id(context, index):
+    if type(index) is not int or not 1 <= index <= len(context):
+        raise ValueError("context citation does not refer to an available preceding record")
+    return context[index - 1].id
+
+
+def candidate_parts(candidate):
+    """Keep the original candidate intact; validate its occurrence and observations separately."""
+    if not isinstance(candidate, dict) or "observations" not in candidate:
+        yield candidate
+        return
+    observations = candidate["observations"]
+    parent = {key: value for key, value in candidate.items() if key != "observations"}
+    if parent.keys() - FIELDS or parent.get("kind") != "occurrence" or not isinstance(observations, list):
+        yield candidate
+        return
+    yield parent
+    shared = {key: parent[key] for key in ("subject", "modality", "evidence", "line", "time_text",
+                                         "context", "qualifier", "origin", "corrects") if key in parent}
+    for item in observations:
+        yield ({**shared, "kind": "property", **item}
+               if isinstance(item, dict) and item.keys() == {"name", "value"} else None)
 
 def available(record: Any) -> datetime | None:
     return None if record.metadata.get("time_uncertainty") else record.source_time
@@ -190,7 +230,9 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     kind, modality = candidate.get("kind"), candidate.get("modality")
     if not isinstance(kind, str) or kind not in KINDS or not isinstance(modality, str) or modality not in MODALITIES:
         raise ValueError("unsupported kind or modality")
-    cite = _span(record, candidate.get("evidence"))
+    if "line" in candidate and "evidence" in candidate:
+        raise ValueError("choose a source line or a literal quote, not both")
+    cite = _span(record, _line_quote(record, candidate["line"]) if "line" in candidate else candidate.get("evidence"))
     quote = cite["quote"]
     previous = {r.id: r for r in context}
     used = candidate.get("context", [])
@@ -198,6 +240,10 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
         raise ValueError("context must be a list of preceding citations")
     citations = []
     for link in used:
+        if isinstance(link, dict) and link.keys() == {"source", "line"}:
+            target = previous[_source_id(context, link["source"])]
+            citations.append(_span(target, _line_quote(target, link["line"])))
+            continue
         if (not isinstance(link, dict) or link.keys() != {"record_id", "quote"}
                 or not isinstance(link["record_id"], str) or link["record_id"] not in previous):
             raise ValueError("context citation does not refer to an available preceding record")
@@ -262,9 +308,13 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
 
     linked = {cite["record_id"]: cite for cite in citations}
     origin = candidate.get("origin")
+    if type(origin) is int:
+        origin = _source_id(context, origin)
     if origin is not None and (not isinstance(origin, str) or origin not in linked):
         raise ValueError("copy origin must cite a preceding record")
     corrects = candidate.get("corrects")
+    if type(corrects) is int:
+        corrects = _source_id(context, corrects)
     if corrects is not None and (not isinstance(corrects, str) or corrects not in linked
         or not CORRECTION.search(quote)):
         raise ValueError("correction requires an explicit marker and cited preceding evidence")
