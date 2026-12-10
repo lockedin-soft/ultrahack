@@ -135,11 +135,12 @@ Each claim retains its source, exercise document reference and both clocks.
 Use the returned `projection_id` to pin fact and task reads when comparing
 results across builds. The loader does not parse the scenario documents.
 
-### Conversational batch import
+### Scenario evidence import
 
-The synchronous client imports Teams, WhatsApp, Jabber, email, call notes
-and briefing transcripts. It does not import documents or workbooks, send
-messages, generate tasks or require a subsequent rebuild.
+The synchronous client imports Teams, WhatsApp, Jabber, email, call notes,
+briefing transcripts, Excel logs, EECOMM PDF pages, Word forms and releases,
+HTML press, monitoring/SMS CSVs and notes. It does not send messages,
+generate tasks or require a subsequent rebuild.
 
 1. Stop any legacy import worker before upgrading with `alembic upgrade head`.
    Register the ontology and known references using `python -m backend.grid_dataset`.
@@ -165,6 +166,12 @@ messages, generate tasks or require a subsequent rebuild.
    the protected ontology endpoints. Neither the client nor OpenRouter needs
    database access. The old import start and status endpoints are gone.
 
+The client accounts for each selected scenario file. READMEs and OS metadata
+are excluded; grid files and contact rosters use the shared reference loader.
+Unreadable or unsupported content is reported as incomplete even when other
+passages were recovered. There is no OCR. Drafts and EECOMM snapshots remain
+inspectable evidence, not proof of publication, completion or a new observation.
+
 The client logs progress, unavailable payloads and failures locally and prints
 a final run ID, projection ID, charge totals and completeness result. It
 bounds each call before dispatch against the $1 USD ceiling. Unknown charges
@@ -182,9 +189,10 @@ unresolved claims remain inspectable evidence; they do not update a candidate
 asset or close a job. Absent attachments are not corroboration.
 
 `import_runs` groups source and extraction receipts by the client run ID; new
-rows are not server jobs. `import_run_sources` holds file-read outcomes and
-unavailable references, while extraction failures and unparsed model responses
-remain in `import_extractions`. Earlier import history is preserved.
+rows are not server jobs. `import_run_sources` holds per-file dispositions,
+partial-read errors and unavailable references. The client prints counts for
+those dispositions and unprocessed sources. Extraction failures and unparsed
+model responses remain in `import_extractions`. Earlier history is preserved.
 
 ### Declarative tasks
 

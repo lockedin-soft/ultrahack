@@ -1,4 +1,4 @@
-"""Persistence operations for conversational source evidence and grounded claims."""
+"""Persistence operations for crisis source evidence and grounded claims."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy import Connection, Engine, text
 
-from ..import_dataset import DATASET_ID, SCENARIOS
+from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, dumps, iso, submit_claim, utc_now
 from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, interpret, messages
 from .import_sources import Record
@@ -38,7 +38,7 @@ class SourceRecord(BaseModel):
 
     @field_validator("metadata")
     @classmethod
-    def interpretation_metadata(cls, value: dict) -> dict:
+    def interpretation_metadata(cls, value: dict, info: ValidationInfo) -> dict:
         attribution = value.get("attribution", {})
         if not isinstance(attribution, dict) or any(
             item is not None and not isinstance(item, str) for item in attribution.values()
@@ -46,6 +46,20 @@ class SourceRecord(BaseModel):
             raise ValueError("invalid source attribution metadata")
         if not isinstance(value.get("unavailable", []), list):
             raise ValueError("unavailable payloads must be a list")
+        unsupported = value.get("unsupported_content", [])
+        if not isinstance(unsupported, list) or any(not isinstance(item, str) or not item for item in unsupported):
+            raise ValueError("unsupported content must be a list of reasons")
+        segments = value.get("segments", [])
+        if not isinstance(segments, list):
+            raise ValueError("source segments must be a list")
+        end = 0
+        length = len(info.data.get("body", ""))
+        for segment in segments:
+            if (not isinstance(segment, dict) or not isinstance(segment.get("locator"), str)
+                    or not segment["locator"] or type(segment.get("start")) is not int
+                    or type(segment.get("end")) is not int or not end <= segment["start"] < segment["end"] <= length):
+                raise ValueError("source segments must have ordered, non-overlapping offsets within the evidence body")
+            end = segment["end"]
         return value
 
 
@@ -63,6 +77,7 @@ class SourceEvidence(BaseModel):
     sha256: RecordID | None
     records: list[SourceRecord]
     error: str | None
+    disposition: Disposition | None = None
 
 
 class SourceExtraction(BaseModel):
@@ -138,7 +153,7 @@ def _projection(conn: Connection, version: str, extractor: str) -> str:
     params["projection"] = projection = str(uuid4())
     conn.execute(text("""
         INSERT INTO projections (id, config_version, reason, created_at)
-        VALUES (:projection, :version, 'conversational import', now())
+        VALUES (:projection, :version, 'scenario source import', now())
     """), params)
     conn.execute(text("""
         INSERT INTO import_projections (config_version, extractor_version, projection_id)
@@ -153,13 +168,18 @@ def register_evidence(engine: Engine, body: SourceEvidence) -> dict:
     if (body.dataset_id != DATASET_ID or any(s not in SCENARIOS for s in scenarios)
             or body.scenario_id not in scenarios):
         raise HTTPException(422, "unknown registered dataset or scenario")
-    if (path.as_posix() != body.path or ".." in path.parts or len(path.parts) < 2
-            or path.parts[:2] != (SCENARIOS[body.scenario_id], body.channel)
+    parts = path.parts
+    in_scenario = (len(parts) >= 2 and parts[0] == SCENARIOS[body.scenario_id]
+                   and (parts[1] == body.channel or (body.channel == "dataset" and not body.records)))
+    shared = (not body.records and body.channel == ("dataset" if len(parts) == 1 else "grid") and shared_source(parts))
+    if (path.as_posix() != body.path or ".." in parts or not (in_scenario or shared)
             or not re.fullmatch(r"[a-z][a-z0-9_-]*", body.channel)):
         raise HTTPException(422, "path must identify source evidence within the selected scenario and channel")
     if ((body.error and body.records) or (not body.error and (not body.sha256 or not body.records))
             or len({record.locator for record in body.records}) != len(body.records)):
-        raise HTTPException(422, "supply unique source records with a file digest, or a read failure")
+        raise HTTPException(422, "supply unique source records with a file digest, or a file outcome")
+    if body.disposition and (not body.error or not body.sha256):
+        raise HTTPException(422, "an explicit disposition requires a digest and reason")
     try:
         _validate_text(body.model_dump())
     except (ValueError, RecursionError) as exc:
@@ -195,17 +215,21 @@ def _register_source(conn: Connection, body: SourceEvidence, run_id: str) -> lis
     shared = {"run": run_id, "dataset": body.dataset_id, "scenario": body.scenario_id, "path": body.path,
               "sha": body.sha256, "channel": body.channel}
     prior = conn.execute(text("""
-        SELECT sha256, record_ids, errors FROM import_run_sources WHERE run_id = :run AND path = :path
+        SELECT sha256, record_ids, errors, status FROM import_run_sources WHERE run_id = :run AND path = :path
     """), shared).mappings().one_or_none()
-    errors = ([{"stage": "parse", "reason": body.error}] if body.error else [
-        {"stage": "parse", "locator": record.locator, "reason": record.metadata["parse_error"]}
-        for record in body.records if record.metadata.get("parse_error")
+    errors = ([{"stage": body.disposition or "parse", "reason": body.error}] if body.error else [
+        {"stage": stage, "locator": record.locator, "reason": reason}
+        for record in body.records
+        for stage, reasons in (("parse", [record.metadata.get("parse_error")]),
+                               ("unsupported", record.metadata.get("unsupported_content", [])))
+        for reason in reasons if reason
     ])
+    status = body.disposition or ("failed" if body.error else "partial" if errors else "parsed")
     ids = []
     if body.records:
         ids = _register_records(conn, body, shared)
     if prior:
-        if (prior["sha256"], prior["record_ids"], prior["errors"]) != (body.sha256, ids, errors):
+        if (prior["sha256"], prior["record_ids"], prior["errors"], prior["status"]) != (body.sha256, ids, errors, status):
             raise HTTPException(409, "source evidence already registered differently for this run")
         return ids
     unavailable = [{"locator": record.locator, "payload": item} for record in body.records
@@ -215,7 +239,7 @@ def _register_source(conn: Connection, body: SourceEvidence, run_id: str) -> lis
                                         record_ids, unavailable, errors)
         VALUES (:run, :path, :scenario, :channel, :sha, :status, :count,
                 CAST(:ids AS jsonb), CAST(:unavailable AS jsonb), CAST(:errors AS jsonb))
-    """), {**shared, "status": "failed" if body.error else "parsed", "count": len(ids), "ids": dumps(ids),
+    """), {**shared, "status": status, "count": len(ids), "ids": dumps(ids),
            "unavailable": dumps(unavailable), "errors": dumps(errors)})
     return ids
 

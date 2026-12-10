@@ -4,12 +4,15 @@ import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from shutil import copyfile
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from openpyxl import Workbook
+from pypdf import PdfWriter
 from sqlalchemy import text
 
 from backend import import_conversations
@@ -264,6 +267,153 @@ def test_representative_files_from_all_scenarios_reach_postgres(client, dataset)
     assert call["metadata"]["attribution"]["logger"] == "Kim Vermeiren"
     assert call["interpretation"]["attribution"]["status"] == "unresolved"
     assert call["interpretation"]["event_at"] == "2027-02-11T06:42:00Z"
+
+
+def test_document_import_preserves_structure_clocks_and_file_outcomes(client, dataset):
+    root = dataset.parents[2]
+    scenario = root / SCENARIOS[S1]
+    original = DATA / SCENARIOS[S1]
+    copied = {
+        "calls": "1408_call_KMI_to_CCP.txt",
+        "email": "1418_EXERCISE_Request_for_emergency_import_ma.eml",
+        "transcripts": "1400_transcript_Main_crisis_room.txt",
+        "teams": "CCC.json",
+        "logging": "Crisis_Logging_SYN-2027-S1.xlsx",
+        "eecomm": "EECOMM_SYN-2027-S1_v02_1500.pdf",
+        "forms": "1656_Notification_form_NCCN_Elia_16.docx",
+        "notes": "1650_Handgeschreven_notitie_whitebo.txt",
+        "social": "sms_broadcast_log.csv",
+    }
+
+    def copy(relative):
+        destination = scenario / relative
+        destination.parent.mkdir(exist_ok=True)
+        copyfile(original / relative, destination)
+        return destination
+
+    for channel, filename in copied.items():
+        copy(f"{channel}/{filename}")
+    copy("press/1900_draft_Temp_te_Aurel_point_de_situati.docx")
+    copy("press/1655_news_De_Dagelijkse_Stroom.html")
+    copy("roster_crisis_contacts.csv")
+    copy("README.md")
+    (root / ".DS_Store").write_bytes(b"not evidence")
+    (scenario / "social" / "monitor.csv").write_text(
+        "timestamp,platform,account,lang,text,label\n"
+        '2027-01-19T13:20:00+01:00,LocalWire,QA,en,"220.142 restored at 13:15.",test\n'
+    )
+    repeat_snapshot = scenario / "eecomm" / "renamed-copy.pdf"
+    copyfile(scenario / "eecomm" / copied["eecomm"], repeat_snapshot)
+    mixed_pdf = scenario / "eecomm" / "mixed.pdf"
+    with PdfWriter() as writer:
+        writer.append(scenario / "eecomm" / copied["eecomm"])
+        writer.add_blank_page(width=100, height=100)
+        writer.write(mixed_pdf)
+    unknown = scenario / "forms" / "unsupported.rtf"
+    unknown.write_text("Do not treat as evidence.")
+    broken = scenario / "logging" / "broken.xlsx"
+    broken.write_bytes(b"not a workbook")
+    quotes = {
+        "workbook_log": "canons à chaleur toujours attendus",
+        "word_form": "multiple grid incidents due to storm (wind + freezing rain)",
+        "draft_press": "La liaison à haute tension Arlon-Bastogne reste hors service suite au givre.",
+        "html_press": "Een auto werd geraakt en vatte vuur.",
+        "note": "aarding 16u57?? wie belt brandweer??",
+        "sms": "Switching agents to critical substations per emergency plan list.",
+    }
+    calls = []
+
+    class Model:
+        version = "document-qa"
+
+        def estimate(self, messages):
+            return Decimal(0)
+
+        def complete(self, messages):
+            current = json.loads(messages[1]["content"])["current"]
+            calls.append(current["record_id"])
+            body = current["body"]
+            candidate = None
+            for name, quote in quotes.items():
+                if quote in body:
+                    candidate = {"kind": "occurrence", "name": name, "modality": "asserted", "evidence": quote}
+                    break
+            if "220.142 tripped and reclosed 14:39" in body:
+                candidate = {**_claim("220.142 tripped and reclosed 14:39"), "time_text": "14:39"}
+            if "220.142 restored at 13:15." in body:
+                candidate = {**_claim("220.142 restored at 13:15."), "time_text": "13:15"}
+            return json.dumps([candidate] if candidate else []), Decimal(0)
+
+    model = Model()
+    run = _run(client, model, root)
+    assert run["status"] == "incomplete" and run["unavailable_count"] == 1
+    counts = run["source_counts"]
+    assert (counts["excluded"], counts["reference"], counts["failed"], counts["unsupported"],
+            counts["partial"], counts["unprocessed"]) == (2, 1, 1, 1, 1, 0)
+    sources = _query("SELECT path, sha256, status, errors, record_count FROM import_run_sources WHERE run_id = :run",
+                     run=run["run_id"])
+    assert len(sources) == sum(counts.values())
+    by_name = {Path(row["path"]).name: row for row in sources}
+    for file in ("README.md", ".DS_Store", "roster_crisis_contacts.csv", "unsupported.rtf"):
+        assert by_name[file]["record_count"] == 0 and by_name[file]["sha256"]
+    partial = by_name["mixed.pdf"]
+    assert partial["status"] == "partial" and partial["record_count"] == 2
+    assert partial["errors"][0]["locator"] == "page:2"
+
+    candidates = _query("""
+        SELECT r.path, r.sha256, r.metadata, c.interpretation, c.claim_id
+        FROM import_records r JOIN import_extractions e ON e.record_id = r.id
+        JOIN import_candidates c ON c.extraction_id = e.id WHERE c.rejection IS NULL
+    """)
+    occurrences = {row["interpretation"]["name"]: row for row in candidates if not row["claim_id"]}
+    assert quotes.keys() <= occurrences.keys()
+    workbook_row = occurrences["workbook_log"]
+    assert workbook_row["interpretation"]["citation"]["locator"].endswith("!D11")
+    assert workbook_row["metadata"]["row_hidden"]
+    assert occurrences["word_form"]["interpretation"]["citation"]["locator"].startswith("word/document.xml#tbl")
+    assert occurrences["draft_press"]["metadata"]["draft"]
+    assert occurrences["note"]["interpretation"]["citation"]["locator"] == "L4"
+    assert occurrences["html_press"]["interpretation"]["citation"]["locator"] == "paragraph:5"
+    snapshots = [row for row in candidates if row["path"].split("/")[-2] == "eecomm"]
+    assert len({row["path"] for row in snapshots}) == 3
+    assert all(row["sha256"] and row["interpretation"]["origin"] == {"type": "unknown"} and not row["claim_id"]
+               for row in snapshots)
+    assert all(row["interpretation"]["citation"]["locator"] == "page:1"
+               and row["interpretation"]["event_at"] == "2027-01-19T13:39:00Z"
+               and row["interpretation"]["source_available_at"] == "2027-01-19T14:00:00Z" for row in snapshots)
+    fact, = [row for row in candidates if row["claim_id"]]
+    assert fact["interpretation"]["citation"]["quote"] == "220.142 restored at 13:15."
+    assert fact["interpretation"]["citation"]["locator"] == "row:2"
+    assert fact["interpretation"]["event_at"] == "2027-01-19T12:15:00Z"
+    assert fact["interpretation"]["source_available_at"] == "2027-01-19T12:20:00Z"
+    before = len(calls)
+    for path in (broken, unknown, mixed_pdf):
+        path.unlink()
+    rerun = _run(client, model, root)
+    assert rerun["status"] == "complete" and rerun["projection_id"] == run["projection_id"]
+    assert len(calls) == before
+    assert _query("SELECT count(*) AS n FROM claims") == [{"n": 1}]
+    versions, = _query("SELECT count(*) AS n FROM fact_versions")
+    assert versions["n"] == 1
+
+
+def test_renamed_workbook_preserves_hidden_row_and_cell_coordinates(tmp_path):
+    path = tmp_path / SCENARIOS[S1] / "logging/shift-log.xlsx"
+    path.parent.mkdir(parents=True)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "West crew's log"
+    sheet.sheet_properties.tabColor = "00CC00"
+    sheet["B4"] = "Runner awaiting permission"
+    sheet.row_dimensions[4].hidden = True
+    workbook.save(path)
+
+    record, = parse_dataset_source(tmp_path, path, "logging", path.read_bytes())
+    assert record.locator == "'West crew''s log'!4:4"
+    assert record.metadata["row_hidden"] and record.source_time is None
+    segment, = record.metadata["segments"]
+    assert segment["locator"] == "'West crew''s log'!B4"
+    assert record.body[segment["start"]:segment["end"]] == "Runner awaiting permission"
 
 
 @pytest.mark.parametrize("header", ["From", "To", "Cc"])
