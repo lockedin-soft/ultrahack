@@ -1,0 +1,10 @@
+@reference "../index.css";
+
+.replay-timeline-bar { background: color-mix(in srgb, var(--muted-foreground) 16%, var(--map-water)); }
+.replay-timeline-bar[data-elapsed="true"] { background: color-mix(in srgb, var(--primary) 75%, var(--map-water)); }
+
+@media (width <= theme(--breakpoint-narrow)) {
+  .replay-timeline { flex-wrap: wrap; row-gap: calc(var(--spacing) * 2); padding-right: calc(var(--spacing) * 2); }
+  .replay-timeline-end { margin-left: auto; gap: calc(var(--spacing) * 2); }
+  .replay-timeline-scrub { order: 1; flex-basis: 100%; padding-inline: var(--spacing); }
+}

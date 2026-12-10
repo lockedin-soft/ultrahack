@@ -7,6 +7,16 @@ import type { IncidentData } from '@/incident/IncidentScreen';
 import type { Screen } from '@/navigation';
 
 export const PLACEHOLDER = {
+  replay: {
+    region: 'Replay',
+    play: 'Play replay',
+    pause: 'Pause replay',
+    seek: 'Replay time',
+    end: 'End',
+    speed: 'Replay speed in minutes per second',
+    speedUnit: 'min/s',
+    speedOption: (speed: number) => speed + ' minutes per second',
+  },
   homeHref: '#/',
 
   screensLabel: 'Screens',
