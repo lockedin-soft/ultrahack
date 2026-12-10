@@ -28,10 +28,13 @@ def _strict_parameters(node: dict) -> None:
 
 
 def definition(properties: dict, evidence_only: bool, *, pending_resource=False, proposal_lines=(),
-               other_lines=(), links=(), occurrence_refs=(), line_ids=None, spans=(), preparations=()) -> dict:
+               other_lines=(), links=(), occurrence_refs=(), line_ids=None, spans=(), preparations=(),
+               context_sources=()) -> dict:
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
+    if context_sources:
+        fields["context"]["items"]["properties"]["source"] = {"type": "integer", "enum": list(context_sources)}
     flat = {key: fields[key] for key in (*item["required"], "value")}
     required = item["required"]
     if pending_resource:

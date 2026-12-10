@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from .incident_flow import Evidence, Report
-from .import_interpretation import References, _assertion_clauses, _NEGATION
+from .import_interpretation import References, WorkbookStatusScope, _assertion_clauses, _NEGATION
 
 _ASSETS = {"circuit", "station"}
 _FACTUAL = {"observed", "asserted", "action_taken"}
@@ -135,6 +135,28 @@ class IncidentSources:
                 unique.add(subject)
         circuits = {asset for asset in unique if asset.startswith("circuit:")}
         return circuits if prefer_circuits and circuits else unique
+
+    def workbook_status_scope(self, row) -> WorkbookStatusScope | None:
+        entry = self.workbook_entry(row)
+        if not entry or not entry.description:
+            return None
+        sheet = row["metadata"]["sheet"]
+        scope_text = entry.description if self._assets(entry.description) else sheet
+        subjects = self._assets(scope_text, prefer_circuits=True)
+        if len(subjects) != 1:
+            return None
+        asset, = subjects
+        areas = self.policy["workbook"]["cells"][entry.cell]
+        if areas and not self._areas(asset).intersection(areas):
+            return None
+        aliases = self.references.prompt_refs([scope_text])
+        subject = max((alias for alias, matches in aliases.items() if set(matches) == {asset}),
+                      key=lambda alias: (len(alias), alias))
+        description = next((segment for segment in row["metadata"]["segments"]
+                            if re.fullmatch(r"D\d+", segment["locator"].rsplit("!", 1)[-1])), None)
+        if description is None:
+            return None
+        return WorkbookStatusScope(asset, subject, entry.at, description["start"], description["end"])
 
     def _subjects(self, result: dict, row, entry: WorkbookEntry | None) -> tuple[str, ...]:
         grounded = result.get("resolved_subject_id")

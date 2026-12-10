@@ -759,12 +759,13 @@ class _DocumentImport:
         return result
 
 
-def _submit_source_records(client, path, scenario, records, *, channel="teams", with_context=True):
+def _submit_source_records(client, path, scenario, records, *, channel="teams", with_context=True, version="grid-v1",
+                           source_digest=None):
     run = str(uuid4())
     registered = client.post("/api/source-evidence", headers=AUTH, json={
-        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [scenario], "config_version": "grid-v1",
+        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [scenario], "config_version": version,
         "model_version": "manual-qa", "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/{channel}/{path}",
-        "channel": channel, "sha256": sha256(json.dumps(records).encode()).hexdigest(),
+        "channel": channel, "sha256": source_digest or sha256(json.dumps(records).encode()).hexdigest(),
         "error": None, "records": records,
     }).raise_for_status().json()
     ids = registered["record_ids"]
@@ -791,6 +792,92 @@ def _submit_source_records(client, path, scenario, records, *, channel="teams", 
         """, run=run, record=record)
 
     return registered["projection_id"], ids, submit
+
+
+def test_asset_work_status_requires_reported_state_and_resolved_assets(client, monkeypatch):
+    monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "qa-import")
+    version = "grid-v2"
+    profile = (DATA.parent / "ontology" / f"{version}.yaml").read_text()
+    client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
+    client.post("/api/reference-records", json={"config_version": version, "records": [
+        {"id": "circuit:north", "type": "circuit", "aliases": ["North Circuit"]},
+        {"id": "circuit:south", "type": "circuit", "aliases": ["South Circuit"]},
+    ]}).raise_for_status()
+    messages = [
+        "North Circuit is out for planned maintenance.",
+        "Which circuits in maintenance can return before the evening peak?",
+        "North Circuit and South Circuit can return by 16:00.",
+        "South Circuit is out of service. Isolation requested.",
+        "South Circuit is isolated.",
+        "South Circuit isolation released.",
+        "North Circuit maintenance completed.",
+    ]
+    records = [{"locator": f"/messages/{minute}", "conversation": "dispatch", "body": body,
+                "source_time": f"2027-01-19T13:{minute:02}:00Z", "source_time_text": None, "metadata": {}}
+               for minute, body in enumerate(messages)]
+    projection, _, submit = _submit_source_records(client, "Operations.json", S1, records, version=version)
+
+    def property_claim(subject, name, value, **fields):
+        return {"kind": "property", "modality": "asserted", "subject": subject, "name": name,
+                "value": value, "line": 1, **fields}
+
+    assert submit(0, [property_claim("North Circuit", "maintenance_status", "in_maintenance")])[0].claim_id
+    reply = submit(2, [
+        property_claim("South Circuit", "maintenance_status", "in_maintenance", time_text="16:00",
+                       context=[{"source": 1, "line": 1}]),
+        property_claim("South Circuit", "maintenance_status", "maintenance_ended", time_text="16:00"),
+        property_claim("North Circuit", "maintenance_status", "in_maintenance"),
+    ], context_indexes=[1])
+    assert [row.claim_id is not None for row in reply] == [True, False, False]
+    assert reply[0].interpretation["event_at"] == "2027-01-19T13:02:00Z"
+    assert not submit(3, [property_claim("South Circuit", "isolation_status", "isolated")])[0].claim_id
+    assert submit(4, [property_claim("South Circuit", "isolation_status", "isolated")])[0].claim_id
+    assert submit(5, [property_claim("South Circuit", "isolation_status", "isolation_released")])[0].claim_id
+    assert submit(6, [property_claim("North Circuit", "maintenance_status", "maintenance_ended")])[0].claim_id
+
+    def status_at(clock):
+        response = client.get("/api/facts", params={"scenario_id": S1, "projection_id": projection,
+            "valid_at": f"2027-01-19T13:{clock}:00Z", "known_at": "2027-01-20T00:00:00Z"}).raise_for_status()
+        return {(fact["subject_id"], fact["property"]): fact["value"] for fact in response.json()["facts"]}
+
+    assert status_at("03") == {("circuit:north", "maintenance_status"): "in_maintenance",
+                               ("circuit:south", "maintenance_status"): "in_maintenance"}
+    assert status_at("04")[("circuit:south", "isolation_status")] == "isolated"
+    assert status_at("06")[("circuit:south", "isolation_status")] == "isolation_released"
+    assert status_at("06")[("circuit:north", "maintenance_status")] == "maintenance_ended"
+
+
+def test_asset_work_status_uses_verified_workbook_scope(client, monkeypatch):
+    monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "qa-import")
+    version = "grid-v2"
+    profile = (DATA.parent / "ontology" / f"{version}.yaml").read_text()
+    client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
+    client.post("/api/reference-records", json={"config_version": version, "records": [
+        {"id": "station:bastogne", "type": "station", "region": "Wallonia"},
+        {"id": "circuit:test", "type": "circuit", "aliases": ["220.135"], "from_station_id": "station:bastogne"},
+    ]}).raise_for_status()
+    filename = "Crisis_Logging_SYN-2027-S1.xlsx"
+    raw = (DATA / SCENARIOS[S1] / "logging" / filename).read_bytes()
+    row, = [r for r in _sample(S1, f"logging/{filename}") if r.locator == "'SUD 220.135 La Roche'!8:8"]
+    assert row.source_time is None
+    records = [{"locator": row.locator, "conversation": row.conversation, "body": row.body,
+                "source_time": None, "source_time_text": row.source_time_text, "metadata": row.metadata}]
+    candidate = {"kind": "property", "modality": "asserted", "subject": "220.135", "name": "isolation_status",
+                 "value": "isolated", "line": 1}
+    _, _, submit = _submit_source_records(client, filename, S1, records, channel="logging", version=version)
+    assert not submit(0, [candidate])[0].claim_id
+    projection, _, submit = _submit_source_records(client, filename, S1, records, channel="logging",
+        version=version, source_digest=sha256(raw).hexdigest())
+    result, = submit(0, [{**candidate, "subject": "CC-Sud"}])
+    assert result.claim_id
+    assert result.interpretation["event_at"] == "2027-01-19T19:10:00Z"
+    params = {"scenario_id": S1, "projection_id": projection, "known_at": "2027-01-20T00:00:00Z"}
+    early = client.get("/api/facts", params={**params, "valid_at": "2027-01-19T19:09:00Z"}).raise_for_status().json()
+    assert early["facts"] == []
+    visible = client.get("/api/facts", params={**params, "valid_at": "2027-01-19T19:11:00Z"}).raise_for_status().json()
+    assert [(fact["subject_id"], fact["property"], fact["value"]) for fact in visible["facts"]] == [
+        ("circuit:test", "isolation_status", "isolated"),
+    ]
 
 
 def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, dataset):
@@ -1622,8 +1709,8 @@ def test_combined_interpretation_does_not_reuse_either_v9_receipt(client, datase
             self.calls += 1
             return json.dumps(self.candidates), Decimal(0)
 
-    def alternate_prompt(*args):
-        messages = render(*args)
+    def alternate_prompt(*args, **kwargs):
+        messages = render(*args, **kwargs)
         payload = json.loads(messages[1]["content"])
         messages[1]["content"] = json.dumps({**payload, "legacy_shape": True})
         return messages

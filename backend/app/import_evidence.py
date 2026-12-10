@@ -18,16 +18,17 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationInfo
 from sqlalchemy import Connection, Engine, text
 
 from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
-from .claims import _config, _retract_claims, dumps, iso, submit_claim, utc_now
+from .claims import _config, _retract_claims, dumps, iso, parse_time, submit_claim, utc_now
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
-from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS,
+from .import_interpretation import (ASSET_WORK_STATE_GUIDANCE, CONTEXT_LIMIT, DOCUMENT_CHANNELS,
                                     VERSION, CORRECTION, RELAY, References, available, candidate_parts,
                                     email_proposal_lines, interpret, messages)
 from .import_pdf_spans import pdf_spans
 from .import_sources import Record
 from .import_tool import PROFILE, definition as tool_definition, remove_omitted_slots, validate_selectors
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence, pending_resource_row
+from .incident_sources import IncidentSources
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
 RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -352,7 +353,14 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
     config = _config(conn, run["config_version"])
     refs = References(conn, run["config_version"], [record.scenario])
     attribution = refs.author(record)
-    prompt = messages(record, context, config, refs)
+    workbook = None
+    if record.channel == "logging" and config["properties"].keys() & ASSET_WORK_STATE_GUIDANCE.keys():
+        workbook = IncidentSources(record.scenario, refs, {}).workbook_status_scope({
+            "body": record.body, "channel": record.channel, "metadata": record.metadata, "path": record.path,
+            "sha256": record.sha256, "source_time_text": record.record.source_time_text,
+        })
+    history = _registered_history(conn, run["id"], record, context)
+    prompt = messages(record, context, config, refs, workbook, history=history)
     tool = None
     pending = False
     proposals = ()
@@ -415,14 +423,15 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                                            if context and marker.search(record.body)),
                                occurrence_refs=occurrence_refs, line_ids=line_ids,
                                spans=tuple(key for key, clause in clauses.items() if not clause.preparation),
-                               preparations=tuple(key for key, clause in clauses.items() if clause.preparation))
-    history = _registered_history(conn, run["id"], record, context)
+                               preparations=tuple(key for key, clause in clauses.items() if clause.preparation),
+                               context_sources=tuple(range(1, len(context) + 1))
+                               if config["properties"].keys() & ASSET_WORK_STATE_GUIDANCE.keys() else ())
     history_ids = [item["id"] for item in history]
     history_refs = refs.prompt_refs([item["body"] for item in history])
 
     key = _digest(run["projection_id"], run["extractor_version"], dumps(prompt), dumps(tool),
                   dumps(attribution), dumps(history_ids), dumps(history_refs))
-    return config, refs, prompt, history, key, tool, pending, proposals
+    return config, refs, prompt, history, key, tool, pending, proposals, workbook
 
 
 def _prior_extraction(conn: Connection, key: str):
@@ -452,7 +461,7 @@ def prepare_extraction(engine: Engine, run_id: UUID, record_id: str, context_ids
     with engine.connect() as conn:
         run = _client_run(conn, run_id)
         record, context = _inputs(conn, run_id, record_id, context_ids)
-        _, _, prompt, _, key, tool, _, _ = _request(conn, run, record, context)
+        _, _, prompt, _, key, tool, _, _, _ = _request(conn, run, record, context)
         prior = _prior_extraction(conn, key)
         if prior:
             outcome = _outcome(prior)
@@ -545,7 +554,7 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
         # Serialize interpretations of the same immutable record (including
         # independent CLI runs), not jobs or calls to the model.
         conn.execute(text("SELECT id FROM import_records WHERE id = :id FOR NO KEY UPDATE"), {"id": record.id})
-        config, refs, _, history, key, tool, pending, proposals = _request(conn, run, record, context)
+        config, refs, _, history, key, tool, pending, proposals, workbook = _request(conn, run, record, context)
         rows = conn.execute(text("""
             SELECT e.status, e.error,
                    (SELECT count(*) FROM import_candidates c WHERE c.extraction_id = e.id) AS candidate_count
@@ -615,7 +624,7 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
                 run["projection_id"], complete=not reconcile or prior["status"] == "accepted",
                 document_contract=document_contract and not fallback,
                 fallback_rule=PENDING_RESOURCES_POLICY if fallback else None,
-                native_tool=native_tool, pending=pending, proposals=proposals,
+                native_tool=native_tool, pending=pending, proposals=proposals, workbook=workbook,
             )
             if rejected:
                 status = "rejected_candidates" if status == "accepted" else status
@@ -635,7 +644,7 @@ def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
 
 def _submit_candidates(engine, conn, attempt, candidates, record, context, history, config, refs,
                        projection, *, complete: bool, document_contract: bool, fallback_rule: str | None,
-                       native_tool: bool, pending: bool, proposals: tuple[int, ...]) -> tuple[int, int]:
+                       native_tool: bool, pending: bool, proposals: tuple[int, ...], workbook) -> tuple[int, int]:
     rejected = count = 0
     projected = {}
     at = utc_now()
@@ -686,7 +695,7 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, histo
                 validate_document_candidate(part)
                 if (part["kind"], part["modality"], part["name"]) != ("communication", "planned", "proposed_communication"):
                     raise ValueError("draft wording requires planned communication evidence")
-            result = interpret(part, record, context, history, config, refs)
+            result = interpret(part, record, context, history, config, refs, workbook)
             if rule:
                 result["extraction_rule"] = rule
             for citation in (result["citation"], *result["context"]):
@@ -749,5 +758,6 @@ def _project(engine: Engine, conn: Connection, config: dict, projection: str, re
                                   "property": result["name"], "value": result["value"], "observed_at": result["event_at"],
                                   "recorded_at": iso(at), "source_id": source_id,
                                   "provenance": result, "corrects_claim_id": correction},
-                         connection=conn, source_available_at=available(record), config=config)
+                         connection=conn, source_available_at=parse_time(result["source_available_at"], "source_available_at"),
+                         config=config)
     return saved["claim"]["id"]
