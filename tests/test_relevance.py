@@ -58,6 +58,7 @@ class StubDecisions:
         self.calls = []
         self.failure = None
         self.input_tokens = 1_000
+        self.cases = CASES
 
     def create(self, **request):
         self.calls.append(request)
@@ -66,7 +67,7 @@ class StubDecisions:
         assert request["api_version"] == "v1beta"
         item = json.loads(request["input"])["item"]
         body = item["body"]
-        levels, shared, scope, safety, _ = next(case[1:] for case in CASES if case[0] == body)
+        levels, shared, scope, safety, _ = next(case[1:] for case in self.cases if case[0] == body)
         choices = dict(zip(TEAMS, levels, strict=True))
         choices.update(affected_scope=scope, shared_high_impact="yes" if shared else "no",
                        cross_region_safety="yes" if safety else "no")
@@ -346,30 +347,37 @@ def register_item(client, metadata, *, body=CASES[5][0]):
     return api(client, "POST", "/api/source-evidence", json=upload)
 
 
-@pytest.mark.parametrize(("field", "unsupported"), [
-    ("affected_scope", "both_confirmation_status"),
-    ("cross_region_safety", "yes_confirmation_status"),
+def select(answer, choice):
+    answer.update(choice=choice, probabilities=dict.fromkeys(answer["probabilities"], 0.0) | {choice: 1.0})
+
+
+@pytest.mark.parametrize(("metadata", "field", "unsupported"), [
+    ({}, "affected_scope", "both_confirmation_status"),
+    ({}, "cross_region_safety", "yes_confirmation_status"),
+    ({"affected_scope": "noord"}, "affected_scope", "both_affected_scope"),
+    ({"affected_scope": "noord"}, "cross_region_safety", "yes_affected_scope"),
+    ({"asset": "station:north"}, "cross_region_safety", "yes_asset"),
+    ({"location": "Noord"}, "cross_region_safety", "yes_location"),
+    ({"assigned_centre": "CC Noord"}, "cross_region_safety", "yes_assigned_centre"),
+    ({"impact": 2500}, "cross_region_safety", "yes_impact"),
 ])
-def test_ingestion_rejects_confirmation_only_support_and_allows_retry(client, relevance_env, field, unsupported):
-    metadata = {"confirmation_status": "unconfirmed"}
+def test_ingestion_rejects_unsupported_scope_or_safety_and_allows_retry(
+    client, relevance_env, metadata, field, unsupported,
+):
+    metadata = {**metadata, "confirmation_status": "unconfirmed"}
     uploaded = register_item(client, metadata)
     [identifier] = uploaded["record_ids"]
     path = route(identifier)
     params = {"input_revision": uploaded["relevance"][identifier]}
 
-    def choose_confirmation(_, answers):
-        answer = answers[field]
-        answer["choice"] = unsupported
-        answer["probabilities"] = dict.fromkeys(answer["probabilities"], 0.0) | {unsupported: 1.0}
-
-    relevance_env.failure = choose_confirmation
+    relevance_env.failure = lambda _, answers: select(answers[field], unsupported)
     failed = api(client, "POST", path, params=params)
     assert failed["status"] == "failed"
     assert failed["error"] == "invalid_decisions_response"
     assert failed["result"] is None
     [request] = relevance_env.calls
     assert json.loads(request["input"])["item"]["metadata"] == metadata
-    assert all(unsupported not in option["criteria"] for option in request["questions"].values())
+    assert unsupported not in request["questions"][field]["criteria"]
     stored = api(client, "GET", path)
     assert stored["item"]["metadata"] == metadata
     [assessment] = stored["assessments"]
@@ -387,13 +395,33 @@ def test_ingestion_rejects_confirmation_only_support_and_allows_retry(client, re
     assert len(relevance_env.calls) == 2
 
 
-@pytest.mark.parametrize(("index", "scope"), [(10, "noord"), (13, "unknown")])
-def test_ingestion_retains_unconfirmed_safety_alert_with_source_evidence(client, relevance_env, index, scope):
+@pytest.mark.parametrize(("index", "scope", "hazard_evidence"), [
+    (10, "noord", "e1"),
+    (10, "noord", "impact"),
+    (13, "unknown", "e1"),
+])
+def test_ingestion_retains_unconfirmed_safety_alert_with_source_evidence(
+    client, relevance_env, index, scope, hazard_evidence,
+):
     metadata = {"confirmation_status": "unconfirmed"}
-    body = CASES[index][0]
+    if scope == "noord":
+        metadata["affected_scope"] = scope
+    if hazard_evidence == "impact":
+        metadata["impact"] = "Reported fallen conductor across a public road. Keep people away."
+    original_body, *expected = CASES[index]
+    body = original_body.replace(" in Noord", "") if scope == "noord" else original_body
+    if body != original_body:
+        relevance_env.cases += ((body, *expected),)
     uploaded = register_item(client, metadata, body=body)
     [identifier] = uploaded["record_ids"]
     path = route(identifier)
+
+    def choose_evidence(_, answers):
+        if scope == "noord":
+            select(answers["affected_scope"], "noord_affected_scope")
+        select(answers["cross_region_safety"], f"yes_{hazard_evidence}")
+
+    relevance_env.failure = choose_evidence
     completed = api(client, "POST", path, params={"input_revision": uploaded["relevance"][identifier]})
     assert completed["status"] == "completed"
 
@@ -410,11 +438,34 @@ def test_ingestion_retains_unconfirmed_safety_alert_with_source_evidence(client,
     assert result["affected_scope"] == scope
     assert result["cross_region_safety"] is True
     assert result["effective_regional"] == {"noord": "direct", "sud": "direct"}
-    assert result["cross_region_safety_support"]["evidence"] == [payload["evidence"]["e1"]]
+    assert result["cross_region_safety_support"]["evidence"] == [payload["evidence"][hazard_evidence]]
     if scope == "noord":
-        assert result["affected_scope_support"]["evidence"] == [payload["evidence"]["e1"]]
+        choices = request["questions"]["affected_scope"]["criteria"]
+        assert [choice for choice in choices if choice.endswith("_affected_scope")] == ["noord_affected_scope"]
+        assert result["affected_scope_support"]["evidence"] == [{"metadata_field": "affected_scope", "value": "noord"}]
     else:
         assert result["affected_scope_support"] is None
+
+
+def test_ingestion_with_only_scope_metadata_has_no_positive_safety_choice(client, relevance_env):
+    metadata = {"affected_scope": "noord"}
+    relevance_env.cases += (("", ("none",) * 4, False, "unknown", False, ("none", "none")),)
+    uploaded = register_item(client, metadata, body="")
+    [identifier] = uploaded["record_ids"]
+
+    def choose_evidence(_, answers):
+        select(answers["affected_scope"], "noord_affected_scope")
+        select(answers["cross_region_safety"], "no-insufficient")
+
+    relevance_env.failure = choose_evidence
+    completed = api(client, "POST", route(identifier), params={"input_revision": uploaded["relevance"][identifier]})
+    assert completed["status"] == "completed"
+    result = completed["result"]
+    assert result["affected_scope"] == "noord"
+    assert result["cross_region_safety"] is False
+    assert result["cross_region_safety_support"] is None
+    [request] = relevance_env.calls
+    assert set(request["questions"]["cross_region_safety"]["criteria"]) == {"no", "no-insufficient"}
 
 
 @pytest.mark.parametrize(("field", "label", "reference"), [

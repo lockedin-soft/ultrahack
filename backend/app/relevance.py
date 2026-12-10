@@ -12,7 +12,7 @@ from google import genai
 
 from .claims import dumps
 
-POLICY_VERSION = "lock-71-r3-v2"
+POLICY_VERSION = "lock-71-r3-v3"
 MODEL = "gemini-decision-1"
 # Standard Gemini Decision 1 pricing. The context limit includes all question text.
 # https://aistudio.google.com/docs/decisions-api#limits
@@ -21,6 +21,7 @@ _USD_PER_INPUT_TOKEN = Decimal("0.0000001")
 MAX_CHARGE_USD = 262_144 * _USD_PER_INPUT_TOKEN
 _TIMEOUT_SECONDS = 20.0
 _MAX_EXCERPTS = 32
+_INSUFFICIENT_SUFFIX = "-insufficient"
 
 PROFILES = {
     "ccp": "CCP transmission operations: power balance, generation loss, imports and reserves, switching, "
@@ -61,16 +62,23 @@ def _evidence(item: dict) -> dict[str, dict]:
     return evidence
 
 
-def _question(instructions: str, values: dict[str, str], unsupported: tuple[str, str], evidence: dict) -> dict:
+def _question(instructions: str, values: dict[str, str], unsupported: tuple[str, str], evidence: dict,
+              *, evidence_values: dict[str, tuple[str, ...]] | None = None) -> dict:
     key, label = unsupported
+    restrictions = evidence_values or {}
+    criteria = {key: label} | {
+        f"{value}_{evidence_id}": f"{description} Supported by evidence {evidence_id}."
+        for value, description in values.items() for evidence_id in evidence
+        if value in restrictions.get(evidence_id, values)
+    }
+    # Decisions requires two choices. With no eligible evidence, both outcomes remain unsupported.
+    if len(criteria) == 1:
+        criteria[key + _INSUFFICIENT_SUFFIX] = "There is no eligible supporting evidence available."
     return {
         "type": "choice",
         "instructions": instructions + " For a supported choice select the smallest evidence excerpt that "
                         "grounds the answer. Use whole_item only when the evidence is spread across excerpts.",
-        "criteria": {key: label} | {
-            f"{value}_{evidence_id}": f"{description} Supported by evidence {evidence_id}."
-            for value, description in values.items() for evidence_id in evidence
-        },
+        "criteria": criteria,
     }
 
 
@@ -92,6 +100,8 @@ def _questions(evidence: dict) -> dict:
         {"yes": "The described impact warrants awareness across all three central rooms."},
         ("no", "There is no such shared impact."), evidence,
     )
+    scope_value = evidence.get("affected_scope", {}).get("value")
+    structured_scopes = (scope_value.strip().casefold(),) if isinstance(scope_value, str) else ()
     result["affected_scope"] = _question(
         "Identify affected operational scope from affected assets or locations, explicit incident impact or "
         "the centre assigned to a task. CC Noord (CCNO) covers Noord and CC Sud (CC-Sud) covers Sud. "
@@ -102,14 +112,19 @@ def _questions(evidence: dict) -> dict:
         {"noord": "Impact is established for Noord only.", "sud": "Impact is established for Sud only.",
          "both": "Impact is established for both Noord and Sud."},
         ("unknown", "The affected operational scope is unresolved."), evidence,
+        evidence_values={"affected_scope": structured_scopes},
     )
+    safety_evidence = {key: snippet for key, snippet in evidence.items() if "quote" in snippet}
+    impact = evidence.get("impact")
+    if impact and isinstance(impact["value"], str) and impact["value"].strip():
+        safety_evidence["impact"] = impact
     result["cross_region_safety"] = _question(
         "Is this an explicit alert about an immediate or imminent risk to people or safe field operations? "
         "An unconfirmed fallen conductor in a road or a dangerous site requiring crews to stand clear can qualify. "
         "A broad outage count or routine repair does not suffice. Apply this rule regardless of location "
         "and independently of shared impact. Preserve the source's confirmation status.",
         {"yes": "The item describes an immediate or imminent safety risk."},
-        ("no", "There is no explicit immediate or imminent safety alert."), evidence,
+        ("no", "There is no explicit immediate or imminent safety alert."), safety_evidence,
     )
     return result
 
@@ -151,6 +166,7 @@ def _assessment(response, questions: dict, evidence: dict) -> dict:
     values, support, confidence = {}, {}, {}
     for key, question in questions.items():
         choice, confidence[key] = _selection(answers[key], question["criteria"])
+        choice = choice.removesuffix(_INSUFFICIENT_SUFFIX)
         values[key] = choice.split("_", 1)[0]
         support[key] = _support(question, choice, evidence)
     return {
