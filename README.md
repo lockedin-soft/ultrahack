@@ -304,10 +304,10 @@ Extraction runs first. The importer submits Decisions requests only when the
 remaining `--budget-usd` covers the $0.0262144 maximum charge for the next request.
 The importer adds reported Decisions token usage at the standard rate to
 `spent_usd`. When usage is unavailable, the maximum charge counts against
-the budget in `unconfirmed_usd`. When the remaining budget is too low for
-another evaluation, the importer reads each assessment for the exact input
-revision and current policy. Completed assessments are reused at zero cost.
-Items that still need evaluation cause a budget stop. Saved extraction replay
+the budget in `unconfirmed_usd`. If extraction stops or the remaining budget
+cannot cover another evaluation, the importer reads each assessment for the
+exact input revision and current policy. Completed assessments are reused at zero cost.
+The report retains the extraction stop reason if extraction stopped. Saved extraction replay
 with `--replay-responses` makes zero Decisions calls. [Gemini Decision 1 pricing](https://aistudio.google.com/docs/pricing#gemini-decision) · [Request limits](https://aistudio.google.com/docs/decisions-api#limits)
 
 Use `GET /api/source-evidence/{record_id}/relevance` with the import bearer

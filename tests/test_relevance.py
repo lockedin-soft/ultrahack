@@ -458,17 +458,35 @@ def test_extraction_and_decisions_share_run_budget(
     [file] = result["files"]
     for entry in file["records"][decisions:]:
         [assessment] = api(client, "GET", route(entry["record_id"]))["assessments"]
-        assert assessment["status"] == "pending"
+        assert entry["relevance"]["status"] == assessment["status"] == "pending"
 
 
-@pytest.mark.parametrize("second_run", ["cached", "mixed", "new_policy"])
+@pytest.mark.parametrize(("second_run", "retry_budget"), [
+    ("cached", "0.01"),
+    ("mixed", "0.01"),
+    ("new_policy", "0.01"),
+    ("extraction_stop", "0.01"),
+    ("extraction_stop", "0.05"),
+])
 def test_cached_relevance_reimport_with_budget_below_reservation(
-    client, relevance_env, tmp_path, monkeypatch, second_run,
+    client, relevance_env, tmp_path, monkeypatch, second_run, retry_budget,
 ):
     folder = tmp_path / SCENARIOS[S1] / "teams"
     folder.mkdir(parents=True)
     digests = {}
     relevance_methods = []
+    extraction_estimates = []
+    extraction_calls = []
+    estimate = Decimal("0.10") if second_run == "extraction_stop" else Decimal(0)
+
+    class Extractor(EmptyExtractor):
+        def estimate(self, messages):
+            extraction_estimates.append(estimate)
+            return estimate
+
+        def complete(self, messages):
+            extraction_calls.append(messages)
+            return "[]", Decimal("0.08") if estimate else Decimal(0)
 
     def request(method, path, **kwargs):
         if "/relevance" in path:
@@ -483,7 +501,7 @@ def test_cached_relevance_reimport_with_budget_below_reservation(
 
     def run(budget):
         return import_conversations.run_import(
-            request, EmptyExtractor(), tmp_path, DATASET_ID, [S1], "grid-v1",
+            request, Extractor(), tmp_path, DATASET_ID, [S1], "grid-v1",
             manifest=CorpusManifest("cached-budget", "cached-budget", digests), budget=Decimal(budget),
         )
 
@@ -497,10 +515,17 @@ def test_cached_relevance_reimport_with_budget_below_reservation(
 
     if second_run == "mixed":
         add_item("00-pending.json", 0)
+    if second_run == "extraction_stop":
+        add_item("02-pending.json", 0)
     if second_run == "new_policy":
         monkeypatch.setattr(relevance_store, "POLICY_VERSION", "next-policy")
     relevance_methods.clear()
-    retry = run("0.01")
+    extraction_estimates.clear()
+    extraction_calls.clear()
+    retry = run(retry_budget)
+    if second_run == "extraction_stop":
+        assert extraction_estimates == [Decimal("0.10")]
+        assert extraction_calls == []
     assert relevance_methods == ["GET"] * len(digests)
     assert len(relevance_env.calls) == 1
     assert Decimal(retry["spent_usd"]) == Decimal(retry["unconfirmed_usd"]) == 0
@@ -518,6 +543,8 @@ def test_cached_relevance_reimport_with_budget_below_reservation(
         assert receipt["policy_version"] == current["policy_version"]
         if record["record_id"] == identifier:
             assert record["status"] == "reused"
+        if second_run == "extraction_stop" and record["record_id"] != identifier:
+            assert record["status"] == "unattempted"
         if current["status"] == "completed":
             assert Decimal(receipt["charged_usd"]) == 0
         else:

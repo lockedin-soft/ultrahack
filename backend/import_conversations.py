@@ -401,25 +401,24 @@ def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset
             if stop is not None:
                 break
 
-        if stop is None:
-            for identifier, receipt in pending_relevance:
-                can_evaluate = _add_usd(_add_usd(spent, unconfirmed), MAX_DECISIONS_CHARGE_USD) <= budget
-                charge = _request_relevance(api, identifier, receipt, allow_evaluation=can_evaluate)
-                if not can_evaluate:
-                    if receipt["status"] == "completed":
-                        receipt.update(max_charge_usd="0", charged_usd="0")
-                    else:
-                        stop = "budget_stop"
-                    continue
-                receipt.update(max_charge_usd=str(MAX_DECISIONS_CHARGE_USD),
-                               charged_usd=str(charge) if charge is not None else None)
-                if charge is None:
-                    unconfirmed = _add_usd(unconfirmed, MAX_DECISIONS_CHARGE_USD)
-                else:
-                    spent = _add_usd(spent, charge)
-                    if charge > MAX_DECISIONS_CHARGE_USD:
-                        stop = "charge_outside_bound"
-                        break
+        # Reconcile receipts after an extraction stop with read-only requests.
+        for identifier, receipt in pending_relevance:
+            can_evaluate = stop is None and _add_usd(_add_usd(spent, unconfirmed), MAX_DECISIONS_CHARGE_USD) <= budget
+            charge = _request_relevance(api, identifier, receipt, allow_evaluation=can_evaluate)
+            if not can_evaluate:
+                if receipt["status"] == "completed":
+                    receipt.update(max_charge_usd="0", charged_usd="0")
+                elif stop is None:
+                    stop = "budget_stop"
+                continue
+            receipt.update(max_charge_usd=str(MAX_DECISIONS_CHARGE_USD),
+                           charged_usd=str(charge) if charge is not None else None)
+            if charge is None:
+                unconfirmed = _add_usd(unconfirmed, MAX_DECISIONS_CHARGE_USD)
+            else:
+                spent = _add_usd(spent, charge)
+                if charge > MAX_DECISIONS_CHARGE_USD:
+                    stop = "charge_outside_bound"
     except _APIError as exc:
         incomplete = True
         error_message = str(exc)
