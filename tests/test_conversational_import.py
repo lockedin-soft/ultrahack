@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 
 from backend.app import import_model, imports, main
+from backend.app.import_interpretation import available
 from backend.app.import_sources import parse_source
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "1_dataset_for_teams"
@@ -298,6 +299,43 @@ def test_audited_payloads_are_reported_unavailable(scenario, path, kind):
     records = _sample(scenario, path)
     metadata = [p for r in records for p in r.metadata.get("unavailable", [])]
     assert len(metadata) == 1 and metadata[0]["kind"] == kind and metadata[0]["reason"]
+
+
+@pytest.mark.parametrize("message_id", ["180355044000017", "qa-other-id"])
+@pytest.mark.parametrize(("clock", "body", "event_clock"), [
+    ("11:14", "NCCN and CCB notified 11:18 by phone + mail.", "11:18"),
+    ("11:19", "NCCN and CCB notified 11:18 by phone + mail.", None),
+    ("11:14", "The response team arrived at 11:16.", "11:16"),
+    ("11:14", "NCCN and CCB will be notified at 11:18.", None),
+    ("11:14", "Were NCCN and CCB notified at 11:18?", None),
+])
+def test_teams_availability_uses_reported_chronology(message_id, clock, body, event_clock):
+    authored = f"2027-02-25T{clock}:00+01:00"
+    raw = json.dumps({"messages": [{"id": message_id, "createdDateTime": authored, "body": {"content": body}}]}).encode()
+    record, = parse_source(Path("renamed.json"), "teams", raw)
+    assert record.source_time_text == authored
+    assert record.source_time == datetime.fromisoformat(authored)
+    if event_clock:
+        assert record.metadata["time_uncertainty"] == "source_event_clock_conflict"
+        assert record.metadata["reported_event_time_text"] == event_clock
+        assert available(record) is None
+    else:
+        assert available(record) == record.source_time
+
+
+@pytest.mark.parametrize("clock", ["09:30", "10:30"])
+@pytest.mark.parametrize(("sections", "missing"), [
+    ("", "NL/FR"),
+    ("[NL]\nHerstel is bezig.\n", "FR"),
+    ("[NL]\n[FR]\nLe rétablissement est en cours.\n", "NL"),
+    ("NL: Herstel is bezig.\nFR: Le rétablissement est en cours.\n", None),
+])
+def test_email_accounts_for_promised_inline_translations(clock, sections, missing):
+    body = (f"Press release {clock} (EN; NL/FR attached in mail body below).\n"
+            f"technical failure.\n{sections}--\n[SYNTHETIC EXERCISE]\n")
+    raw = ("Content-Type: text/plain; charset=utf-8\n\n" + body).encode()
+    record, = parse_source(Path("renamed.eml"), "email", raw)
+    assert [item["reference"] for item in record.metadata.get("unavailable", [])] == ([missing] if missing else [])
 
 
 def test_openrouter_preflight_rejects_unknown_fee_and_pins_request(monkeypatch):

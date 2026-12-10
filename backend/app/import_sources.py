@@ -32,7 +32,24 @@ _JABBER = re.compile(r"^\[(?P<clock>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] (?P<t
 _TURN = re.compile(r"^\[(?P<clock>\d{2}:\d{2}:\d{2})\] (?P<text>.*)")
 _PHOTO = re.compile(r"^\[photo: (?P<name>[^\r\n\]]+)\]\r?$", re.MULTILINE)
 _ATTACHMENT_REFERENCES = ("Notification form attached.", "IOCs attached (hashes, IPs, domains).")
-_INLINE_REFERENCE = "NL/FR attached in mail body below"
+_COMPLETED_EVENT_CLOCK = re.compile(
+    r"\b(?:notified|informed|called|reported|confirmed|started|completed|restored|reopened|closed|arrived)"
+    r"\s+(?:at\s+)?(?P<clock>(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?![\d:])",
+    re.IGNORECASE,
+)
+_NON_ACTUAL_EVENT = re.compile(
+    r"\b(?:not|never|will|would|should|could|might|may|must|to be|planned|expected|scheduled|if)\b|\?",
+    re.IGNORECASE,
+)
+_INLINE_REFERENCE = re.compile(
+    r"\b(?P<languages>(?:NL|FR)(?:\s*/\s*(?:NL|FR))?)\s+attached in (?:the )?mail body below\b",
+    re.IGNORECASE,
+)
+_TRANSLATION_SECTION = re.compile(
+    r"^[ \t]*(?:\[(?P<bracketed>NL|FR)\]|(?P<label>NL|FR)[ \t]*[:–—-])(?=\s|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_MAIL_FOOTER = re.compile(r"^[ \t]*--[ \t]*\r?$", re.MULTILINE)
 
 
 def _local_time(text: str | None, fmt: str) -> datetime | None:
@@ -85,6 +102,22 @@ def _payload(kind: str, reference: str, evidence: str, reason: str) -> dict:
     return {"kind": kind, "reference": reference, "evidence": evidence, "reason": reason}
 
 
+def _later_completed_clock(body: str, authored_at: datetime) -> str | None:
+    # Compare clock-only reports on the authored local day. A later clock
+    # does not establish a date or a corrected publication time.
+    day = authored_at.astimezone(_BRUSSELS).date().isoformat()
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", body):
+        if _NON_ACTUAL_EVENT.search(sentence):
+            continue
+        for match in _COMPLETED_EVENT_CLOCK.finditer(sentence):
+            clock = match["clock"]
+            fmt = "%H:%M:%S" if clock.count(":") == 2 else "%H:%M"
+            reported = _local_time(f"{day} {clock}", f"%Y-%m-%d {fmt}")
+            if reported is not None and reported > authored_at:
+                return clock
+    return None
+
+
 def _teams(path: Path, raw: bytes) -> list[Record]:
     try:
         export = json.loads(raw.decode("utf-8-sig"))
@@ -115,13 +148,8 @@ def _teams(path: Path, raw: bytes) -> list[Record]:
             # Keep the addressed item inspectable even when it contains no usable text.
             metadata["parse_error"] = "Teams message has no text body"
             body = json.dumps(value, ensure_ascii=False)
-        if (
-            identifier == "180355044000017"
-            and clock == "2027-02-25T11:14:00+01:00"
-            and "NCCN and CCB notified 11:18 by phone + mail." in body
-        ):
-            # Reviewed LOCK-30 anomaly: the authored source clock predates the reported event.
-            metadata.update(time_uncertainty="source_event_clock_conflict", reported_event_time_text="11:18")
+        elif instant is not None and (event_clock := _later_completed_clock(body, instant)) is not None:
+            metadata.update(time_uncertainty="source_event_clock_conflict", reported_event_time_text=event_clock)
         records.append(Record(locator, conversation, body, instant, clock, metadata))
     return records
 
@@ -323,11 +351,17 @@ def _email(path: Path, raw: bytes) -> list[Record]:
         for reference in _ATTACHMENT_REFERENCES:
             if reference in body:
                 unavailable.append(_payload("attachment", reference, reference, "not_in_message"))
-    if (
-        "Press release 09:30 (EN; NL/FR attached in mail body below)." in body
-        and re.search(r"technical failure\.\s+--\s+\[SYNTHETIC[^\]]+\]\s*\Z", body)
-    ):
-        unavailable.append(_payload("inline_translation", "NL/FR", _INLINE_REFERENCE, "not_in_message_body"))
+    if reference := _INLINE_REFERENCE.search(body):
+        promised = re.findall(r"NL|FR", reference["languages"].upper())
+        remainder = _MAIL_FOOTER.split(body[reference.end():], maxsplit=1)[0]
+        sections = list(_TRANSLATION_SECTION.finditer(remainder))
+        supplied = {
+            (section["bracketed"] or section["label"]).upper()
+            for section, end in zip(sections, [*(s.start() for s in sections[1:]), len(remainder)])
+            if remainder[section.end():end].strip()
+        }
+        if missing := [language for language in promised if language not in supplied]:
+            unavailable.append(_payload("inline_translation", "/".join(missing), reference[0], "not_in_message_body"))
     if unavailable:
         metadata["unavailable"] = unavailable
     return [Record(locator, path.stem, body, instant, clock, metadata)]
