@@ -31,6 +31,14 @@ async function mockChatAnswer(question: string, signal: AbortSignal): Promise<Ch
     signal.addEventListener('abort', abort, { once: true });
   });
 
+  if (/hand[ -]?over/i.test(question)) {
+    return { sources: chatSources, sentences: [
+      { text: 'Shift handover · Winter storm exercise log through 17:45', refs: [] },
+      { text: 'Nevele–Waarschoot: At 16:08 a patrol reported the downed conductor at the E40 crossing, 1.8 km from Nevele. At 16:57 the line was earthed at both ends, allowing firefighters to begin extinguishing the vehicle fire.', refs: ['crossing', 'earthing'] },
+      { text: 'Bastogne: At 16:02 a technician reported 3 cm of ice on the 220 kV disconnectors. By 17:30 two fire brigade heat guns were in service.', refs: ['icing', 'heaters'] },
+      { text: 'For the incoming shift: Confirm the status of the vehicle fire and whether de-icing is complete before reporting either incident resolved.', refs: ['earthing', 'heaters'] },
+    ] };
+  }
   if (/what changed|latest|updates?/i.test(question)) {
     return { sources: chatSources, sentences: [
       { text: 'At 16:57 the Nevele–Waarschoot line was earthed at both ends, and firefighters could begin extinguishing the vehicle fire.', refs: ['earthing'] },
@@ -93,7 +101,10 @@ export const PLACEHOLDER = {
         error: 'Could not answer. Try again.',
         sources: 'Sources',
       },
-      suggestions: ['What do we know about Nevele?', 'What happened at Bastogne?', 'What changed?'],
+      suggestions: [
+        'Can you generate a C trap report for one of the groups room leads?',
+        'Can you generate a handover report for someone starting their shift?',
+      ],
       onAsk: mockChatAnswer,
     },
   },
