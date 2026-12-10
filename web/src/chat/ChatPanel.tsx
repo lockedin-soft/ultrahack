@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
-import { SendIcon, SparkleIcon, XIcon } from 'lucide-react';
+import { FileTextIcon, SendIcon, SparkleIcon, XIcon } from 'lucide-react';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -11,10 +11,16 @@ import {
 } from '@/components/ui/message-scroller';
 import { Separator } from '@/components/ui/separator';
 
-export type ChatAnswer = {
-  sentences: readonly { text: string; refs: readonly string[] }[];
+type CitedText = { text: string; refs: readonly string[] };
+
+type TextAnswer = {
   sources: Readonly<Record<string, { label: string; time: string }>>;
-};
+} & (
+  | { sentences: readonly CitedText[] }
+  | { report: { title: string; context: string; sections: readonly (CitedText & { title: string })[] } }
+);
+
+export type ChatAnswer = TextAnswer | { file: { name: string; description: string } };
 
 export type ChatPanelProps = {
   id: string;
@@ -137,7 +143,6 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
 
 function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels'] }) {
   const { answer } = turn;
-  const order = answer ? [...new Set(answer.sentences.flatMap(({ refs }) => refs))] : [];
   return (
     <MessageGroup>
       <Message align="end">
@@ -149,35 +154,73 @@ function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels
         <MessageContent className="gap-2">
           {!answer && !turn.failed && <p role="status" className="text-xs leading-normal text-muted-foreground">{labels.loading}</p>}
           {turn.failed && <p role="alert" className="text-ui leading-normal text-op-out-foreground">{labels.error}</p>}
-          {answer && (
-            <>
-              <Bubble variant="ghost">
-                <BubbleContent aria-live="polite" className="text-ui text-foreground">
-                  {answer.sentences.map(({ text, refs }, index) => (
-                    <span key={index}>{text}{refs.map((ref) => (
-                      <sup key={ref} className="t ml-0.5 text-3xs text-muted-foreground">[{order.indexOf(ref) + 1}]</sup>
-                    ))}{' '}</span>
-                  ))}
-                </BubbleContent>
-              </Bubble>
-              {order.length > 0 && (
-                <>
-                  <Separator />
-                  <ol aria-label={labels.sources} className="m-0 flex list-none flex-col gap-1 p-0">
-                    {order.map((ref, index) => (
-                      <li key={ref} className="flex gap-2 text-xs leading-normal text-muted-foreground">
-                        <span className="t w-5.5 flex-none">[{index + 1}]</span>
-                        <span className="t flex-none">{answer.sources[ref].time}</span>
-                        <span className="min-w-0 wrap-anywhere">{answer.sources[ref].label}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              )}
-            </>
-          )}
+          {answer && ('file' in answer ? (
+            <Bubble variant="outline" className="max-w-full">
+              <BubbleContent role="status" className="flex items-center gap-2.5">
+                <FileTextIcon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+                <div className="min-w-0">
+                  <p className="text-ui font-medium wrap-anywhere">{answer.file.name}</p>
+                  <p className="text-xs text-muted-foreground">{answer.file.description}</p>
+                </div>
+              </BubbleContent>
+            </Bubble>
+          ) : <TextReply answer={answer} sourcesLabel={labels.sources} />)}
         </MessageContent>
       </Message>
     </MessageGroup>
+  );
+}
+
+function TextReply({ answer, sourcesLabel }: { answer: TextAnswer; sourcesLabel: string }) {
+  const passages = 'report' in answer ? answer.report.sections : answer.sentences;
+  const order = [...new Set(passages.flatMap(({ refs }) => refs))];
+
+  function citedText({ text, refs }: CitedText) {
+    return <>{text}{refs.map((ref) => (
+      <sup key={ref} className="t ml-0.5 text-3xs text-muted-foreground">[{order.indexOf(ref) + 1}]</sup>
+    ))}</>;
+  }
+
+  return (
+    <>
+      {'report' in answer ? (
+        <article className="overflow-hidden rounded-xl border border-border">
+          <header className="border-b border-border bg-muted px-3 py-2.5">
+            <h3 className="text-sm font-semibold text-foreground">{answer.report.title}</h3>
+            <p className="text-xs text-muted-foreground">{answer.report.context}</p>
+          </header>
+          <div className="flex flex-col gap-3 px-3 py-3">
+            {answer.report.sections.map((section) => (
+              <section key={section.title} className="flex flex-col gap-1">
+                <h4 className="text-ui font-semibold text-foreground">{section.title}</h4>
+                <p className="text-ui leading-relaxed text-foreground">{citedText(section)}</p>
+              </section>
+            ))}
+          </div>
+        </article>
+      ) : (
+        <Bubble variant="ghost">
+          <BubbleContent aria-live="polite" className="text-ui text-foreground">
+            {answer.sentences.map((sentence, index) => (
+              <span key={index}>{citedText(sentence)}{' '}</span>
+            ))}
+          </BubbleContent>
+        </Bubble>
+      )}
+      {order.length > 0 && (
+        <>
+          <Separator />
+          <ol aria-label={sourcesLabel} className="m-0 flex list-none flex-col gap-1 p-0">
+            {order.map((ref, index) => (
+              <li key={ref} className="flex gap-2 text-xs leading-normal text-muted-foreground">
+                <span className="t w-5.5 flex-none">[{index + 1}]</span>
+                <span className="t flex-none">{answer.sources[ref].time}</span>
+                <span className="min-w-0 wrap-anywhere">{answer.sources[ref].label}</span>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </>
   );
 }

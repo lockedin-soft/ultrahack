@@ -31,13 +31,34 @@ async function mockChatAnswer(question: string, signal: AbortSignal): Promise<Ch
     signal.addEventListener('abort', abort, { once: true });
   });
 
+  if (/\bc[ -]?trap\b/i.test(question)) {
+    return { file: { name: 'C-trap-report.pdf', description: 'Mock PDF' } };
+  }
   if (/hand[ -]?over/i.test(question)) {
-    return { sources: chatSources, sentences: [
-      { text: 'Shift handover · Winter storm exercise log through 17:45', refs: [] },
-      { text: 'Nevele–Waarschoot: At 16:08 a patrol reported the downed conductor at the E40 crossing, 1.8 km from Nevele. At 16:57 the line was earthed at both ends, allowing firefighters to begin extinguishing the vehicle fire.', refs: ['crossing', 'earthing'] },
-      { text: 'Bastogne: At 16:02 a technician reported 3 cm of ice on the 220 kV disconnectors. By 17:30 two fire brigade heat guns were in service.', refs: ['icing', 'heaters'] },
-      { text: 'For the incoming shift: Confirm the status of the vehicle fire and whether de-icing is complete before reporting either incident resolved.', refs: ['earthing', 'heaters'] },
-    ] };
+    return {
+      sources: chatSources,
+      report: {
+        title: 'Shift handover',
+        context: 'Winter storm exercise log through 17:45',
+        sections: [
+          {
+            title: 'Nevele–Waarschoot',
+            text: 'At 16:08 a patrol reported a downed conductor at the E40 crossing, 1.8 km from Nevele. At 16:57 the line was earthed at both ends, allowing firefighters to begin extinguishing the vehicle fire.',
+            refs: ['crossing', 'earthing'],
+          },
+          {
+            title: 'Bastogne',
+            text: 'At 16:02 a technician reported 3 cm of ice on the 220 kV disconnectors. By 17:30 two fire brigade heat guns were in service.',
+            refs: ['icing', 'heaters'],
+          },
+          {
+            title: 'For the incoming shift',
+            text: 'Confirm the status of the vehicle fire and whether de-icing is complete before reporting either incident resolved.',
+            refs: ['earthing', 'heaters'],
+          },
+        ],
+      },
+    };
   }
   if (/what changed|latest|updates?/i.test(question)) {
     return { sources: chatSources, sentences: [
@@ -102,8 +123,8 @@ export const PLACEHOLDER = {
         sources: 'Sources',
       },
       suggestions: [
-        'Can you generate a C trap report for one of the groups room leads?',
-        'Can you generate a handover report for someone starting their shift?',
+        'Generate a C trap report for one of the groups room leads',
+        'Generate a handover report for someone starting their shift',
       ],
       onAsk: mockChatAnswer,
     },
