@@ -17,11 +17,31 @@ import { analyze, type AnalysisReference, type AnalysisResult } from './analysis
 import { ResultView } from './ResultView';
 import { AnalysisAnswer, ReferenceDialog, toolLabels, type OpenReference } from './References';
 
-const suggestions = [
-  'Compare the two Arlon–Bastogne circuits at 16:00 and at this playhead.',
-  'Map the circuits reported out of service and show the reports behind them.',
-  'Chart the counts of reported operating statuses.',
-  'What did operators report about remote switching at Bastogne?',
+const examples = [
+  {
+    label: 'Chart reported operating statuses',
+    playhead: '17:45',
+    question: 'Chart the counts of reported operating statuses.',
+  },
+  {
+    label: 'Map circuits out of service',
+    playhead: '17:45',
+    question: 'At 17:45, use the operating-status facts to make a map of circuits out of service. '
+      + 'Use the out-of-service query_facts rows directly as the map rows so the lines are colored by their reported status. '
+      + 'Leave out the station rows and topology rows. Cite the source for each circuit.',
+  },
+  {
+    label: 'Compare Arlon–Bastogne circuits',
+    playhead: '20:30',
+    question: 'Compare circuits 220.142 and 220.143 at 16:00 versus 20:30. Read operating_status facts at each time without a value filter. '
+      + 'Use a comparison view and cite each status.',
+  },
+  {
+    label: 'Trace the Arlon–Bastogne outage',
+    playhead: '20:30',
+    question: 'Find the Arlon–Bastogne outage in the incident replay, then look up that incident’s full history. '
+      + 'Build a timeline of the outage and partial restoration. Cite each phase marker and identify the circuit that stayed out.',
+  },
 ];
 
 type Turn = { id: number; question: string; playhead: string; result: AnalysisResult };
@@ -57,19 +77,21 @@ export function AnalysisWorkspace({ account }: { account: WorkspaceAccount | nul
     resultHeading.current?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
 
-  async function run(question: string) {
+  async function run(question: string, examplePlayhead?: string) {
     const prompt = question.trim();
     if (!prompt || request.current) return;
+    const requestedPlayhead = examplePlayhead ?? playhead;
     const controller = new AbortController();
     request.current = controller;
+    if (examplePlayhead) setTime(minutes(examplePlayhead));
     setError(undefined);
     setPending(prompt);
     try {
-      const previous = turns.filter((item) => item.playhead === playhead).slice(-4).map((item) => item.question);
-      const result = await analyze(prompt, playhead, previous, account?.accessToken, controller.signal);
+      const previous = examplePlayhead ? [] : turns.filter((item) => item.playhead === requestedPlayhead).slice(-4).map((item) => item.question);
+      const result = await analyze(prompt, requestedPlayhead, previous, account?.accessToken, controller.signal);
       if (controller.signal.aborted) return;
       const id = nextId.current++;
-      setTurns((current) => [...current, { id, question: prompt, playhead, result }]);
+      setTurns((current) => [...current, { id, question: prompt, playhead: requestedPlayhead, result }]);
       setSelected(id);
       setInput('');
     } catch (failure) {
@@ -132,19 +154,19 @@ export function AnalysisWorkspace({ account }: { account: WorkspaceAccount | nul
                 </form>
               </CardContent>
             </Card>
-            {turns.length === 0 && (
-              <Card size="sm">
-                <CardHeader><CardTitle><h2>Try a question</h2></CardTitle></CardHeader>
-                <CardContent className="grid gap-1">
-                  {suggestions.map((question) => (
-                    <Pressable key={question} disabled={Boolean(pending)} onClick={() => void run(question)}
-                      className="flex items-start gap-2 rounded-md p-2 text-left text-ui text-text-secondary hover:bg-accent hover:text-foreground disabled:opacity-50">
-                      <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{question}
-                    </Pressable>
-                  ))}
-                </CardContent>
-              </Card>
-            )}
+            <Card size="sm">
+              <CardHeader><CardTitle><h2>Examples</h2></CardTitle></CardHeader>
+              <CardContent className="grid gap-1">
+                {examples.map((example) => (
+                  <Pressable key={example.label} disabled={Boolean(pending)} onClick={() => void run(example.question, example.playhead)}
+                    className="flex items-start gap-2 rounded-md p-2 text-left text-ui text-text-secondary hover:bg-accent hover:text-foreground disabled:opacity-50">
+                    <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 flex-1">{example.label}</span>
+                    <time dateTime={example.playhead} className="shrink-0 text-xs tabular-nums text-muted-foreground">{example.playhead}</time>
+                  </Pressable>
+                ))}
+              </CardContent>
+            </Card>
             {turns.length > 0 && (
               <Card size="sm">
                 <CardHeader><CardTitle><h2>Investigations</h2></CardTitle></CardHeader>
