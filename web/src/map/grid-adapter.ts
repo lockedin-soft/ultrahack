@@ -140,10 +140,10 @@ export function situationAt(scenario: ResolvedScenario, minute: number) {
   return situation;
 }
 
-export function incidentLines(connections: GridConnection[], situation: globalThis.Map<string, AssetSituation>): MapLine[] {
+export function incidentLines(connections: GridConnection[], situation: globalThis.Map<string, AssetSituation>, selectedCircuit?: string): MapLine[] {
   const lines = connections.map(({ voltage, circuit, ...line }): MapLine => {
     const asset = situation.get(line.id);
-    const width = voltageWidth(voltage);
+    const width = voltageWidth(voltage) + (selectedCircuit && circuit === selectedCircuit ? INVOLVED_EXTRA : 0);
     if (!asset) return { ...line, status: 'unknown', width, muted: true };
     const look = stateLook[asset.state];
     const { label, disputed } = asset.change;

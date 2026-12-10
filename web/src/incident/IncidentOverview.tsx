@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { ComparisonCards } from '@/overview/ComparisonCards';
 import { ExpandableRow } from '@/overview/ExpandableRow';
-import { NetworkMap } from './NetworkMap';
+import { BelgiumGridMap, gridScenarios } from '@/map/BelgiumGridMap';
+import { minutes } from '@/map/grid-adapter';
 import type { IncidentData } from './IncidentScreen';
 import type { RecordEntry } from './RecordList';
 
@@ -35,6 +36,10 @@ export function IncidentOverview({ incident, selectedAsset, onAssetSelect }: {
   const otherWork = incident.actions.filter(({ id }) => !overview.priorityActionIds.includes(id));
   const asset = incident.map.assets.find(({ id }) => id === selectedAsset);
   const circuit = incident.map.circuits.find(({ id }) => id === selectedAsset);
+  const scenario = gridScenarios.find(({ id }) => id === incident.map.scenarioId) ?? gridScenarios[0];
+  const snapshotTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: incident.timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date(incident.asOf));
   const mapEvidence = selectedAsset ? overview.mapEvidence[selectedAsset] : undefined;
 
   function rows(entries: readonly RecordEntry[], group: string, emptyLabel: string) {
@@ -80,7 +85,24 @@ export function IncidentOverview({ incident, selectedAsset, onAssetSelect }: {
           <h2 className="scroll-mt-4 font-medium" ref={mapHeading} tabIndex={-1}>{labels.gridMap}</h2>
         </CardHeader>
         <CardContent className="overview-map-layout grid items-start gap-3">
-          <NetworkMap data={incident.map} selected={selectedAsset} onSelect={onAssetSelect} />
+          <div className="min-w-0 overflow-hidden rounded-lg border bg-background">
+            <div className="h-96">
+              <BelgiumGridMap scenario={scenario} minute={minutes(snapshotTime)}
+                selectedId={selectedAsset} selectedCircuit={circuit?.id} onSelect={onAssetSelect} />
+            </div>
+            <div aria-label={incident.map.labels.network} className="flex flex-wrap gap-1 border-t p-2">
+              {incident.map.circuits.map(({ id, label, status }) => (
+                <Button key={id} size="xs" variant="outline" aria-label={`${label}, ${status}`}
+                  aria-pressed={selectedAsset === id} onClick={() => onAssetSelect(id)}>{label}</Button>
+              ))}
+            </div>
+            <div aria-label={incident.map.labels.assets} className="flex flex-wrap gap-1 border-t p-2">
+              {incident.map.assets.map(({ id, label }) => (
+                <Button key={id} size="xs" variant="ghost" aria-pressed={selectedAsset === id}
+                  onClick={() => onAssetSelect(id)}>{label}</Button>
+              ))}
+            </div>
+          </div>
           <div className="grid min-w-0 gap-2">
             {asset || circuit ? (
               <>
@@ -88,7 +110,7 @@ export function IncidentOverview({ incident, selectedAsset, onAssetSelect }: {
                 <p className="text-sm text-muted-foreground">{asset?.detail ?? circuit?.status}</p>
                 {mapEvidence && <ComparisonCards entries={mapEvidence} />}
               </>
-            ) : <p className="text-sm text-muted-foreground">{labels.mapSelectionHint}</p>}
+            ) : !selectedAsset && <p className="text-sm text-muted-foreground">{labels.mapSelectionHint}</p>}
           </div>
         </CardContent>
       </Card>

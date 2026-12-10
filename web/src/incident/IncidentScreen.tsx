@@ -4,7 +4,6 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ComparisonEntry } from '@/overview/ComparisonCards';
 import { IncidentOverview } from './IncidentOverview';
-import type { MapData } from './NetworkMap';
 import { RecordList, type RecordEntry } from './RecordList';
 import { SiteDiagram, type DiagramStage } from './SiteDiagram';
 import { formatTime, TimelineLog, type LogEntry } from './TimelineLog';
@@ -20,7 +19,12 @@ export type IncidentData = {
   asOf: string;
   status: string;
   timeline: readonly LogEntry[];
-  map: MapData;
+  map: {
+    scenarioId: string;
+    assets: readonly { id: string; label: string; detail: string }[];
+    circuits: readonly { id: string; label: string; status: string }[];
+    labels: { network: string; assets: string };
+  };
   site: { title: string; stages: readonly DiagramStage[] };
   actions: readonly RecordEntry[];
   people: readonly RecordEntry[];
