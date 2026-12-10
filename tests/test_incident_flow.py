@@ -56,7 +56,7 @@ def test_partial_recovery_keeps_incident_out_until_remaining_circuit_returns():
     markers = display_fields(incident, {})["phase_markers"]
     assert [(marker["state"], marker["text"]) for marker in markers] == [
         ("out", "Incident opened. Circuit a, Circuit b went out."),
-        ("out", "Circuit a returned to service."),
+        ("out", "Circuit a returned to service. Circuit b remains out of service."),
         ("restored", "Circuit b returned to service."),
     ]
 

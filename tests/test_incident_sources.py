@@ -161,6 +161,14 @@ def test_original_workbook_closure_uses_exercise_date_and_explicit_marker():
     second_loss["interpretation"]["groupable"] = False
     second_loss["interpretation"]["qualifier"] = "overbelasting na 157 + ijsafzetting"
     assert scope.report(second_loss) == confirmed
+    second_loss["interpretation"]["occurrence_state"] = None
+    assert scope.report(second_loss) == confirmed
+    states = scope.workbook_operating_states(second_loss)
+    assert {(item.asset_id, state) for item, state in states} == {
+        ("circuit:north", "out_of_service"), ("station:north", "out_of_service"),
+    }
+    station_scope, _ = next(pair for pair in states if pair[0].asset_id == "station:north")
+    assert second_loss["body"][station_scope.start:station_scope.end] == "Balen-Noord spanningsloos"
     recovered = row(kempen["18u52"])
     closed = row(kempen["19u10"])
     assert scope.report(recovered) is None

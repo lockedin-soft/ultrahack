@@ -68,7 +68,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
 
   const kpis = [
     { label: 'Open incidents', value: incidentStatus === 'ready' ? String(open.length) : '—',
-      note: incidentStatus === 'ready' ? `${closed.length} solved` : 'Awaiting incident reports', tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
+      note: incidentStatus === 'ready' ? `${closed.length} closed` : 'Awaiting incident reports', tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
     { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
     { label: 'Customers without power', value: figure('Customers without power'),
       note: crisis.figures.find(({ label }) => label === 'Customers without power')?.note ?? 'Crisis-wide total', tone: 'text-foreground' },
@@ -112,7 +112,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
             </p>}
             {closed.length > 0 && (
               <>
-                <h2 className="mt-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">Solved · {closed.length}</h2>
+                <h2 className="mt-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">Closed · {closed.length}</h2>
                 <ul className="grid gap-3 compact:grid-cols-2">
                   {closed.map((incident) => (
                     <li key={incident.id}><IncidentCard incident={incident} now={now} onOpen={() => onOpen(incident.id)} /></li>

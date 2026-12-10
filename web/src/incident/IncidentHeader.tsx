@@ -32,7 +32,7 @@ export function IncidentHeader({ incident, crisisTitle, now, onBack }: {
           </nav>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {phase && <StateBadge state={phase.state} />}
-            {isSolved && <Badge variant="normal" shape="square" size="tag"><CircleCheck />Solved {incident.solvedAt}</Badge>}
+            {isSolved && <Badge variant="outline" shape="square" size="tag"><CircleCheck />Closed {incident.solvedAt}</Badge>}
             {incident.region && <Badge variant="outline" shape="square" size="tag">{incident.region}</Badge>}
             {incident.tab && <span>Logging tab “{incident.tab}”</span>}
           </div>

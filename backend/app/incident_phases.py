@@ -76,6 +76,10 @@ def display_fields(incident: Incident, references: dict) -> dict:
         states.update(dict.fromkeys(changed, state))
         if state == "restored":
             description = _restoration_text(report, changed, references)
+            still_out = [_asset_label(asset, references) for asset, current in sorted(states.items()) if current == "out"]
+            if still_out:
+                verb = "remains" if len(still_out) == 1 else "remain"
+                description += f" {', '.join(still_out)} {verb} out of service."
         else:
             description = _impact_text(report, changed, references)
             if report.id == incident.trigger.id:
