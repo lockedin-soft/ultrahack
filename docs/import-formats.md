@@ -1,90 +1,1013 @@
-# What each exercise file produces
+# Import data examples
 
-**Read each example in two steps.** The parser turns a source excerpt into a
-record. The model reads that record and proposes a result. Excerpts and
-fields are shortened. Times shown here are Brussels time.
+[Call note](#call-note-txt) · [EEComm PDF](#eecomm-pdf)
 
-## Messages and speech
+Each example shows a source excerpt, the parser's record, the JSON built
+for the model, and the saved model response. Only the relevant fields,
+text, and candidates are shown. For PDF, Word, and Excel, the source blocks
+show the text or cells from the file.
 
-### Call note (.txt)
+## Call note (.txt)
 
-- `CALL NOTE — 2027-01-19 19:25` and `220.142 en service depuis 18h48, 220.143 hors service. Communiqué 19h00 à corriger.` → **parser** → one note, call time **19:25**, summary on line 8, caller Camille, recipient Julien, logger Jolien.
-- Full note + parsed call fields → **model** → line **220.142 back since 18:48**, line **220.143 still down**, and a request to correct the public statement. The API saved two statuses and kept the request as evidence.
+**1. Parser input · `1925_call_CCC_to_CC_Sud.txt`**
 
-### Teams (.json)
+```text
+CALL NOTE  —  2027-01-19 19:25
+From: Camille Renard (Spokesperson FR, Elia)
+To:   Julien Lambotte (Regional crisis cell lead South, Elia)
+Medium: phone
+Logged by: Jolien Van Acker
+------------------------------------------------------------
+CCC vérifie avec CC-Sud: 220.142 en service depuis 18h48, 220.143 hors service. Communiqué 19h00 à corriger.
+```
 
-- `220.135: tripped 16:42, patrol on its way.` → **parser** → message `/messages/10`, sender Mathieu, message time **16:47**.
-- Message text + sender and time + earlier messages from the conversation → **model** → `220.135 out_of_service` with a reported trip time of **16:42**.
+**2. Parser output**
 
-### WhatsApp (.txt)
+```json
+{
+  "locator": "L1-L8",
+  "body": "[SYNTHETIC – EXERCISE // OEFENING // EXERCICE]\nCALL NOTE  —  2027-01-19 19:25\nFrom: Camille Renard (Spokesperson FR, Elia)\nTo:   Julien Lambotte (Regional crisis cell lead South, Elia)\nMedium: phone\nLogged by: Jolien Van Acker\n------------------------------------------------------------\nCCC vérifie avec CC-Sud: 220.142 en service depuis 18h48, 220.143 hors service. Communiqué 19h00 à corriger.\n",
+  "source_time": "2027-01-19T18:25:00Z",
+  "metadata": {
+    "attribution": {
+      "caller": "Camille Renard (Spokesperson FR, Elia)",
+      "recipient": "Julien Lambotte (Regional crisis cell lead South, Elia)",
+      "logger": "Jolien Van Acker",
+      "status": "source_reported"
+    },
+    "summary_locator": "L8"
+  }
+}
+```
 
-- `19/01/2027, 18:49 - Amélie Masson: 220.142 en service! Merci à tous.` → **parser** → message text at `L18`, sender Amélie, message time **18:49**.
-- `220.142 en service! Merci à tous.` + chat metadata + earlier messages → **model** → `220.142 in_service`, marked as `observed`.
+**3. Model input**
 
-### Jabber (.txt)
+```json
+{
+  "current": {
+    "locator": "L1-L8",
+    "body": "[SYNTHETIC – EXERCISE // OEFENING // EXERCICE]\nCALL NOTE  —  2027-01-19 19:25\nFrom: Camille Renard (Spokesperson FR, Elia)\nTo:   Julien Lambotte (Regional crisis cell lead South, Elia)\nMedium: phone\nLogged by: Jolien Van Acker\n------------------------------------------------------------\nCCC vérifie avec CC-Sud: 220.142 en service depuis 18h48, 220.143 hors service. Communiqué 19h00 à corriger.\n",
+    "metadata": {
+      "source_time": "2027-01-19T18:25:00Z",
+      "attribution": {
+        "caller": "Camille Renard (Spokesperson FR, Elia)",
+        "logger": "Jolien Van Acker",
+        "recipient": "Julien Lambotte (Regional crisis cell lead South, Elia)",
+        "status": "source_reported"
+      },
+      "summary_locator": "L8"
+    }
+  },
+  "preceding": []
+}
+```
 
-- `[2027-02-25 11:22:00] <Lars Dewaele> Jabber room open. Teams/SharePoint/Pulse are down. Use this + phones.` → **parser** → message text at `L2`, sender Lars, time **11:22**, room **SYN-S3 crisis**.
-- Message text + room, sender, and time → **model** → no saved output for this S3 example.
+**4. Model output**
 
-### Briefing transcript (.txt)
+```json
+{
+  "candidates": [
+    {
+      "kind": "property",
+      "modality": "asserted",
+      "name": "operating_status",
+      "line": 8,
+      "subject": "220.142",
+      "time_text": "18h48",
+      "value": "in_service"
+    },
+    {
+      "kind": "property",
+      "modality": "asserted",
+      "name": "operating_status",
+      "line": 8,
+      "subject": "220.143",
+      "value": "out_of_service"
+    },
+    {
+      "kind": "communication",
+      "modality": "asserted",
+      "name": "correction_needed",
+      "line": 8,
+      "value_span": [
+        71,
+        97
+      ],
+      "subject": "Communiqué 19h00",
+      "time_text": "19h00"
+    }
+  ]
+}
+```
 
-- `[14:01:15] Koenraad Verbist: All planned works are postponed.` → **parser** → one turn at `L7`, speaker Koenraad, turn clock **14:01:15**. The excerpt leaves the transcript’s availability time unknown.
-- `All planned works are postponed.` + speaker and turn clock → **model** → `planned_works_postponed`, kept as a work report.
+## Teams (.json)
 
-### Email (.eml)
+**1. Parser input · `CCP_CCI.json`**
 
-- `Suite à la perte des liaisons 220.142 et 220.143 Arlon-Bastogne (15h12)` → **parser** → plain-text body at `mime:1`, sender Julien, email time **15:31**, subject and recipient fields.
-- Numbered email text + headers → **model** → two outage reports, **220.142** and **220.143**, both dated **15:12**.
+```json
+{
+  "id": "180037362000011",
+  "createdDateTime": "2027-01-19T16:47:00+01:00",
+  "body": {
+    "contentType": "text",
+    "content": "220.135: tripped 16:42, patrol on its way."
+  }
+}
+```
 
-## Logs, snapshots, and broadcasts
+**2. Parser output**
 
-### EEComm (.pdf)
+```json
+{
+  "locator": "/messages/10",
+  "body": "220.135: tripped 16:42, patrol on its way.",
+  "source_time": "2027-01-19T15:47:00Z",
+  "metadata": {
+    "message_id": "180037362000011",
+    "attribution": {
+      "sender": "Mathieu Collard",
+      "status": "source_reported"
+    }
+  }
+}
+```
 
-- `Evening peak shortfall up to 700 MW: tranches 7+8 PREPARED (not activated)` → **parser** → extracted text from `page:1`, snapshot time **17:55**, author **CCP secretary**.
-- Numbered page text + the passage tagged `p2` + snapshot metadata → **model** → `planned work_update` citing `p2`. The API kept the passage as evidence of preparation.
+**3. Model input**
 
-### Excel log (.xlsx)
+```json
+{
+  "current": {
+    "locator": "/messages/10",
+    "body": "220.135: tripped 16:42, patrol on its way.",
+    "metadata": {
+      "source_time": "2027-01-19T15:47:00Z",
+      "message_id": "180037362000011",
+      "attribution": {
+        "sender": "Mathieu Collard",
+        "status": "source_reported"
+      }
+    }
+  },
+  "preceding": [
+    {
+      "locator": "/messages/8",
+      "body": "Can Fluvius take Balen load via MV loops? How much?"
+    }
+  ]
+}
+```
 
-- `18u53 CCNO open schatting: over ca. 40 min 1 rijstrook vrij (CCI)` → **parser** → sheet `380-141 Nevele`, row 20, cell locations, clock text `18u53`.
-- Numbered row text + sheet and cell details → **model** → `lane_reopening` with modality `forecast`. The estimate is **one lane free in about 40 minutes**.
+**4. Model output**
 
-### Social posts (.csv)
+```json
+{
+  "candidates": [
+    {
+      "kind": "occurrence",
+      "modality": "asserted",
+      "name": "trip",
+      "line": 1,
+      "value_span": [
+        0,
+        23
+      ],
+      "subject": "220.135",
+      "time_text": "16:42",
+      "observations": [
+        {
+          "name": "operating_status",
+          "value": "out_of_service"
+        }
+      ]
+    },
+    {
+      "kind": "property",
+      "modality": "asserted",
+      "name": "operating_status",
+      "line": 1,
+      "subject": "220.135",
+      "value": "out_of_service"
+    }
+  ]
+}
+```
 
-- `Code oranje voor windstoten tot 110 km/u aan de kust en ijzel in de Ardennen vanaf 14u. #stormAurel` → **parser** → post text at `row:2`, account `@KMI_synthetic`, platform X, time **14:12**.
-- Numbered post text + account, platform, and time → **model** → `weather_warning` covering **coastal gusts and Ardennes icing**.
+## WhatsApp (.txt)
 
-### SMS broadcast (.csv)
+**1. Parser input · `WhatsApp Chat - CC Sud terrain.txt`**
 
-- `Crisis staff on standby report to crisis rooms.` → **parser** → SMS text at `row:2`, system **Actito**, audience **All crisis staff**, time **14:03**.
-- Numbered SMS text + system and audience → **model** → `report_to_crisis_rooms` with modality `planned`. It records the instruction to report.
+```text
+19/01/2027, 18:49 - Amélie Masson: 220.142 en service! Merci à tous.
+```
 
-## Documents and notes
+**2. Parser output**
 
-### Word form (.docx)
+```json
+{
+  "locator": "L18",
+  "body": "220.142 en service! Merci à tous.",
+  "source_time": "2027-01-19T17:49:00Z",
+  "metadata": {
+    "attribution": {
+      "sender": "Amélie Masson",
+      "status": "source_reported"
+    }
+  }
+}
+```
 
-- `evening peak shortfall up to 700 MW 18:00-19:00` → **parser** → text from a cell in the notification form, with its Word table locator.
-- Numbered form text + document metadata → **model** → `interrupted_load_mw: 700`. The source gives an estimate. The API kept the proposal as evidence without creating a grid fact.
+**3. Model input**
 
-### Word press release (.docx)
+```json
+{
+  "current": {
+    "locator": "L18",
+    "body": "220.142 en service! Merci à tous.",
+    "metadata": {
+      "source_time": "2027-01-19T17:49:00Z",
+      "attribution": {
+        "sender": "Amélie Masson",
+        "status": "source_reported"
+      }
+    }
+  },
+  "preceding": [
+    {
+      "locator": "L17",
+      "body": "Sectionneurs dégelés et testés. Prêt pour manoeuvres."
+    }
+  ]
+}
+```
 
-- `Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar.` → **parser** → text from paragraph 6, with the release's **15:40** date marker.
-- Numbered release text + document metadata → **model** → `generation_outage` citing paragraph 6, which reports about **1,900 MW** temporarily unavailable.
+**4. Model output**
 
-### HTML press article (.html)
+```json
+{
+  "candidates": [
+    {
+      "kind": "property",
+      "modality": "observed",
+      "name": "operating_status",
+      "line": 1,
+      "subject": "220.142",
+      "value": "in_service"
+    }
+  ]
+}
+```
 
-- `Op de E40 in Nevele is een hoogspanningskabel op de rijbaan gevallen.` → **parser** → visible text at `paragraph:5`, outlet **De Dagelijkse Stroom**, published at **16:55**.
-- Numbered article text + outlet and publication time → **model** → `line_fell_on_roadway`, labeled `hearsay`.
+## Jabber (.txt)
 
-### Whiteboard or synoptic notes (.txt)
+**1. Parser input · `SYN_S3_crisis.txt`**
 
-- `Nevele 380.141: geleider op E40, 1,8 km.` → **parser** → one note at `L1-L6`, author Eline, note time **16:50**.
-- Numbered note text + title, author, and time → **model** → `line_contact_with_roadway` citing line 4. The useful link is **circuit 380.141 → conductor on the E40**.
+```text
+[2027-02-25 11:22:00] <Lars Dewaele> Jabber room open. Teams/SharePoint/Pulse are down. Use this + phones.
+```
 
-## Data loaded directly
+**2. Parser output**
 
-- Grid CSVs and rosters → **reference loader** → circuits, stations, and contacts. Example: `220.142` resolves to `circuit:243-328`.
-- Ontology YAML → **configuration loader** → fields such as `operating_status` and rules for validating their values.
-- Grid GeoJSON → **web build** → station and line geometry for the map.
-- Prepared claims JSON → **API** → an existing claim, such as `station:328 → incident_event: icing`.
+```json
+{
+  "locator": "L2",
+  "body": "Jabber room open. Teams/SharePoint/Pulse are down. Use this + phones.",
+  "source_time": "2027-02-25T10:22:00Z",
+  "metadata": {
+    "attribution": {
+      "sender": "Lars Dewaele",
+      "status": "source_reported"
+    }
+  }
+}
+```
 
-[Dataset files](../data/1_dataset_for_teams) · [Source routing](../backend/import_dataset.py)
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "L2",
+    "body": "Jabber room open. Teams/SharePoint/Pulse are down. Use this + phones.",
+    "metadata": {
+      "source_time": "2027-02-25T10:22:00Z",
+      "attribution": {
+        "sender": "Lars Dewaele",
+        "status": "source_reported"
+      }
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+No saved model response for this S3 message.
+
+## Briefing transcript (.txt)
+
+**1. Parser input · `1400_transcript_Main_crisis_room.txt`**
+
+```text
+[14:01:15] Koenraad Verbist: All planned works are postponed. Two elements can come back, I'll confirm. We pre-positioned patrollers in the Ardennes.
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "L7",
+  "body": "All planned works are postponed. Two elements can come back, I'll confirm. We pre-positioned patrollers in the Ardennes.",
+  "source_time": null,
+  "metadata": {
+    "attribution": {
+      "speaker": "Koenraad Verbist",
+      "status": "source_reported"
+    },
+    "transcript_time_text": "14:01:15"
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "L7",
+    "body": "All planned works are postponed. Two elements can come back, I'll confirm. We pre-positioned patrollers in the Ardennes.",
+    "metadata": {
+      "source_time": null,
+      "attribution": {
+        "speaker": "Koenraad Verbist",
+        "status": "source_reported"
+      },
+      "transcript_time_text": "14:01:15"
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "work",
+      "modality": "asserted",
+      "name": "planned_works_postponed",
+      "line": 1,
+      "subject": "All planned works",
+      "work_state": "cancelled"
+    }
+  ]
+}
+```
+
+## Email (.eml)
+
+**1. Parser input · `1531_EXERCISE_Situation_N_0_Sud_Luxembourg.eml`**
+
+```text
+Date: Tue, 19 Jan 2027 15:31:00 +0100
+From: Julien Lambotte <julien.lambotte@elia.example>
+Subject: [EXERCISE] Situation N-0 Sud-Luxembourg
+
+Suite à la perte des liaisons 220.142 et 220.143 Arlon-Bastogne (15h12), la région Arlon / Sud-Luxembourg est alimentée en N-0 via 220.149/150. Un incident supplémentaire entraînerait une perte totale d'alimentation de la région.
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "mime:1",
+  "body": "Suite à la perte des liaisons 220.142 et 220.143 Arlon-Bastogne (15h12), la région Arlon / Sud-Luxembourg est alimentée en N-0 via 220.149/150. Un incident supplémentaire entraînerait une perte totale d'alimentation de la région.",
+  "source_time": "2027-01-19T14:31:00Z",
+  "metadata": {
+    "attribution": {
+      "sender": "Julien Lambotte",
+      "sender_email": "julien.lambotte@elia.example",
+      "sender_header": "Julien Lambotte <julien.lambotte@elia.example>",
+      "recipient": "Luc Weber <luc.weber@creos_luxembourg.example>, Nathalie Pirard <nathalie.pirard@ores.example>",
+      "cc": "Thomas Lemaire <thomas.lemaire@elia.example>",
+      "status": "source_reported"
+    },
+    "subject": "[EXERCISE] Situation N-0 Sud-Luxembourg"
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "mime:1",
+    "lines": [
+      {
+        "line_id": 3,
+        "text": "Suite à la perte des liaisons 220.142 et 220.143 Arlon-Bastogne (15h12), la région Arlon / Sud-Luxembourg est alimentée en N-0 via 220.149/150. Un incident supplémentaire entraînerait une perte totale d'alimentation de la région."
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T14:31:00Z",
+      "attribution": {
+        "cc": "Thomas Lemaire <thomas.lemaire@elia.example>",
+        "recipient": "Luc Weber <luc.weber@creos_luxembourg.example>, Nathalie Pirard <nathalie.pirard@ores.example>",
+        "sender": "Julien Lambotte",
+        "sender_email": "julien.lambotte@elia.example",
+        "sender_header": "Julien Lambotte <julien.lambotte@elia.example>",
+        "status": "source_reported"
+      },
+      "subject": "[EXERCISE] Situation N-0 Sud-Luxembourg"
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "property",
+      "modality": "asserted",
+      "name": "operating_status",
+      "line": 3,
+      "subject": "220.142",
+      "time_text": "15h12",
+      "value": "out_of_service"
+    },
+    {
+      "kind": "property",
+      "modality": "asserted",
+      "name": "operating_status",
+      "line": 3,
+      "subject": "220.143",
+      "time_text": "15h12",
+      "value": "out_of_service"
+    }
+  ]
+}
+```
+
+## EEComm (.pdf)
+
+**1. Parser input · `EECOMM_SYN-2027-S1_v04_1755.pdf`**
+
+```text
+Updated Tuesday, 19 January 2027 17:55:00 by CCP secretary
+Federal coordination: NCCN notified 16:58. Evening peak shortfall up to 700 MW: tranches 7+8 PREPARED (not
+activated), call to reduce consumption published 17:48.
+NCCN notified 16:58. FOD Economie update v2 17:00. Call for consumption reduction published 17:48 (Powerindicator
+orange).
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "page:1",
+  "body": "Federal coordination: NCCN notified 16:58. Evening peak shortfall up to 700 MW: tranches 7+8 PREPARED (not\nactivated), call to reduce consumption published 17:48.",
+  "source_time": "2027-01-19T16:55:00Z",
+  "metadata": {
+    "snapshot": "EECOMM_SYN-2027-S1_v04_1755.pdf",
+    "page": 1,
+    "attribution": {
+      "sender": "CCP secretary",
+      "status": "source_reported"
+    }
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "page:1",
+    "clauses": [
+      {
+        "span": "p2",
+        "text": "Evening peak shortfall up to 700 MW: tranches 7+8 PREPARED (not\nactivated)"
+      },
+      {
+        "span": "p5",
+        "text": "Call for consumption reduction published 17:48 (Powerindicator\norange)"
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T16:55:00Z",
+      "snapshot": "EECOMM_SYN-2027-S1_v04_1755.pdf",
+      "page": 1,
+      "attribution": {
+        "sender": "CCP secretary",
+        "status": "source_reported"
+      }
+    }
+  },
+  "preceding": [],
+  "evidence_only": true
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "communication",
+      "modality": "asserted",
+      "name": "source_report",
+      "span": "p5"
+    }
+  ]
+}
+```
+
+The PDF also contains “tranches 7+8 PREPARED (not activated).” The backend added the `planned work_update` for that passage with its preparation rule. That item is absent from the model response.
+
+## Excel log (.xlsx)
+
+**1. Parser input · `Crisis_Logging_SYN-2027-S1.xlsx`**
+
+```json
+{
+  "A20": "18u53",
+  "B20": "CCNO",
+  "C20": "open",
+  "D20": "schatting: over ca. 40 min 1 rijstrook vrij (CCI)"
+}
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "'380-141 Nevele'!20:20",
+  "body": "18u53\tCCNO\topen\tschatting: over ca. 40 min 1 rijstrook vrij (CCI)",
+  "source_time": null,
+  "metadata": {
+    "sheet": "380-141 Nevele",
+    "row": 20
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "'380-141 Nevele'!20:20",
+    "lines": [
+      {
+        "line_id": 1,
+        "text": "18u53\tCCNO\topen\tschatting: over ca. 40 min 1 rijstrook vrij (CCI)"
+      }
+    ],
+    "metadata": {
+      "source_time": null,
+      "sheet": "380-141 Nevele",
+      "row": 20
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "occurrence",
+      "modality": "forecast",
+      "name": "lane_reopening",
+      "line": 1,
+      "value_span": [
+        28,
+        65
+      ],
+      "subject": "1 rijstrook",
+      "qualifier": "schatting"
+    }
+  ]
+}
+```
+
+## Social post (.csv)
+
+**1. Parser input · `social_media_export.csv`**
+
+```csv
+timestamp,platform,account,lang,text,label
+2027-01-19T14:12:00+01:00,X,@KMI_synthetic,nl,Code oranje voor windstoten tot 110 km/u aan de kust en ijzel in de Ardennen vanaf 14u. #stormAurel,[SYNTHETIC – EXERCISE // OEFENING // EXERCICE]
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "row:2",
+  "body": "Code oranje voor windstoten tot 110 km/u aan de kust en ijzel in de Ardennen vanaf 14u. #stormAurel",
+  "source_time": "2027-01-19T13:12:00Z",
+  "metadata": {
+    "account": "@KMI_synthetic",
+    "platform": "X"
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "row:2",
+    "lines": [
+      {
+        "line_id": 1,
+        "text": "Code oranje voor windstoten tot 110 km/u aan de kust en ijzel in de Ardennen vanaf 14u. #stormAurel"
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T13:12:00Z",
+      "account": "@KMI_synthetic",
+      "platform": "X"
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "communication",
+      "modality": "asserted",
+      "name": "weather_warning",
+      "line": 1,
+      "value_span": [
+        0,
+        87
+      ],
+      "subject": "Code oranje",
+      "time_text": "vanaf 14u"
+    }
+  ]
+}
+```
+
+## SMS broadcast (.csv)
+
+**1. Parser input · `sms_broadcast_log.csv`**
+
+```csv
+timestamp,system,audience,lang,text,label
+2027-01-19T14:03:00+01:00,Actito,All crisis staff,en,[EXERCISE] Storm Aurel: crisis cells activated 14:00. Crisis staff on standby report to crisis rooms. Teams channel SYN-2027-S1.,[SYNTHETIC – EXERCISE // OEFENING // EXERCICE]
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "row:2",
+  "body": "[EXERCISE] Storm Aurel: crisis cells activated 14:00. Crisis staff on standby report to crisis rooms. Teams channel SYN-2027-S1.",
+  "source_time": "2027-01-19T13:03:00Z",
+  "metadata": {
+    "system": "Actito",
+    "audience": "All crisis staff"
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "row:2",
+    "lines": [
+      {
+        "line_id": 1,
+        "text": "[EXERCISE] Storm Aurel: crisis cells activated 14:00. Crisis staff on standby report to crisis rooms. Teams channel SYN-2027-S1."
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T13:03:00Z",
+      "system": "Actito",
+      "audience": "All crisis staff"
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "work",
+      "modality": "planned",
+      "name": "report_to_crisis_rooms",
+      "line": 1,
+      "value_span": [
+        73,
+        96
+      ],
+      "subject": "Crisis staff on standby",
+      "participants": {
+        "actor": "Crisis staff on standby",
+        "assignee": "Crisis staff on standby",
+        "requester": null,
+        "reporter": null,
+        "resource": null,
+        "recipient": null,
+        "team": null
+      },
+      "work_state": "planned"
+    }
+  ]
+}
+```
+
+## Word form (.docx)
+
+**1. Parser input · `1656_Notification_form_NCCN_Elia_16.docx`**
+
+```text
+evening peak shortfall up to 700 MW 18:00-19:00
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "word/document.xml",
+  "body": "evening peak shortfall up to 700 MW 18:00-19:00",
+  "source_time": null
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "word/document.xml",
+    "lines": [
+      {
+        "line_id": 16,
+        "text": "evening peak shortfall up to 700 MW 18:00-19:00"
+      }
+    ],
+    "metadata": {
+      "source_time": null
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "property",
+      "modality": "asserted",
+      "name": "interrupted_load_mw",
+      "line": 16,
+      "subject": "evening peak shortfall",
+      "qualifier": "up to",
+      "time_text": "18:00-19:00",
+      "value": 700
+    }
+  ]
+}
+```
+
+## Word press release (.docx)
+
+**1. Parser input · `1540_published_Storm_Aurel_windparken_op_zee_.docx`**
+
+```text
+Door storm Aurel zijn de windparken in het Belgische deel van de Noordzee automatisch stilgelegd. Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar.
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "word/document.xml",
+  "body": "Door storm Aurel zijn de windparken in het Belgische deel van de Noordzee automatisch stilgelegd. Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar.",
+  "source_time": "2027-01-19T14:40:00Z"
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "word/document.xml",
+    "lines": [
+      {
+        "line_id": 6,
+        "text": "Door storm Aurel zijn de windparken in het Belgische deel van de Noordzee automatisch stilgelegd. Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar."
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T14:40:00Z"
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "occurrence",
+      "modality": "asserted",
+      "name": "generation_outage",
+      "line": 6,
+      "value_span": [
+        23,
+        93
+      ],
+      "subject": "de windparken in het Belgische deel van de Noordzee",
+      "qualifier": "tijdelijk",
+      "observations": [
+        {
+          "name": "operating_status",
+          "value": "out_of_service"
+        }
+      ]
+    }
+  ]
+}
+```
+
+## HTML press article (.html)
+
+**1. Parser input · `1655_news_De_Dagelijkse_Stroom.html`**
+
+```html
+<p>Op de E40 in Nevele is een hoogspanningskabel op de rijbaan gevallen. Een auto werd geraakt en vatte vuur. De brandweer is ter plaatse.</p>
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "paragraph:1",
+  "body": "Op de E40 in Nevele is een hoogspanningskabel op de rijbaan gevallen. Een auto werd geraakt en vatte vuur. De brandweer is ter plaatse.",
+  "source_time": "2027-01-19T15:55:00Z",
+  "metadata": {
+    "outlet": "De Dagelijkse Stroom"
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "paragraph:1",
+    "lines": [
+      {
+        "line_id": 5,
+        "text": "Op de E40 in Nevele is een hoogspanningskabel op de rijbaan gevallen. Een auto werd geraakt en vatte vuur. De brandweer is ter plaatse."
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T15:55:00Z",
+      "outlet": "De Dagelijkse Stroom"
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "occurrence",
+      "modality": "hearsay",
+      "name": "line_fell_on_roadway",
+      "line": 5,
+      "value_span": [
+        27,
+        78
+      ],
+      "subject": "een hoogspanningskabel",
+      "observations": [
+        {
+          "name": "incident_event",
+          "value": "service_interruption"
+        }
+      ]
+    }
+  ]
+}
+```
+
+## Whiteboard note (.txt)
+
+**1. Parser input · `1650_Handgeschreven_notitie_whitebo.txt`**
+
+```text
+Nevele 380.141: geleider op E40, 1,8 km. Brandweer: NIET geaard (16u10) -> aarding 16u57?? wie belt brandweer??
+```
+
+**2. Parser output**
+
+```json
+{
+  "locator": "L1-L6",
+  "body": "Nevele 380.141: geleider op E40, 1,8 km. Brandweer: NIET geaard (16u10) -> aarding 16u57?? wie belt brandweer??",
+  "source_time": "2027-01-19T15:50:00Z",
+  "metadata": {
+    "attribution": {
+      "sender": "Eline Moerman",
+      "status": "source_reported"
+    }
+  }
+}
+```
+
+**3. Model input**
+
+```json
+{
+  "current": {
+    "locator": "L1-L6",
+    "lines": [
+      {
+        "line_id": 4,
+        "text": "Nevele 380.141: geleider op E40, 1,8 km. Brandweer: NIET geaard (16u10) -> aarding 16u57?? wie belt brandweer??"
+      }
+    ],
+    "metadata": {
+      "source_time": "2027-01-19T15:50:00Z",
+      "attribution": {
+        "sender": "Eline Moerman",
+        "status": "source_reported"
+      }
+    }
+  },
+  "preceding": []
+}
+```
+
+**4. Model output**
+
+```json
+{
+  "candidates": [
+    {
+      "kind": "occurrence",
+      "modality": "asserted",
+      "name": "line_contact_with_roadway",
+      "line": 4,
+      "value_span": [
+        15,
+        28
+      ],
+      "subject": "Nevele 380.141"
+    }
+  ]
+}
+```
+
+## Inputs that skip the model
+
+```text
+Grid CSVs, rosters and profile YAML → reference records and rules
+Grid GeoJSON                       → map geometry
+Prepared claims JSON               → claims submitted directly to the API
+```
+
+[Dataset files](../data/1_dataset_for_teams) · [Parser routing](../backend/import_dataset.py)

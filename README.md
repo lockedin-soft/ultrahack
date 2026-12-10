@@ -36,8 +36,8 @@ flowchart TD
    the value a query returns while preserving the original report.
    [Claim projection](backend/app/claims.py)
 
-See [real examples by source type](docs/import-formats.md) for the
-original excerpts and what the import kept from each one.
+See [import examples by source type](docs/import-formats.md) for the source
+data, parser output, model input, and saved model response for each format.
 
 ## One call, two facts
 
