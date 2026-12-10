@@ -325,5 +325,18 @@ GHCR releases, and automatic deployment through Argo CD.
 Tailwind CSS theme, local fonts and shared UI components. The `@/` import alias
 resolves to `web/src/`.
 
-The initial workspace is an empty state without connected incident sources,
-authentication or outbound integrations.
+The app has no product screens yet. The home page and `#/design-system` show
+the design system reference: tokens, components and a live example of each.
+
+```sh
+cd web
+npm ci                # installs the npm workspace from the root lock file
+npm run dev           # http://127.0.0.1:5173/#/design-system
+npm run typecheck
+npm run check:ds      # design system lint; run it before a push
+npm run build
+```
+
+The design system lives in `web/src/`: tokens and theme in `index.css`,
+components in `components/ui/`, the `cn` config and spacing helpers in `lib/`,
+and the docs page and lint in `design-system/`. See `AGENTS.md` for the rules.
