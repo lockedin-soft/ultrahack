@@ -12,7 +12,7 @@ fi
 
 rendered="$(helm template ultrahack "$chart" --namespace ultrahack \
   "${image_values[@]}" \
-  --set-string image.pullSecret=ultrahack-registry,database.secretName=ultrahack-db,supabase.secretName=ultrahack-supabase \
+  --set-string image.pullSecret=ultrahack-registry,database.secretName=ultrahack-db \
   --set ingress.enabled=true \
   --set-string ingress.className=smoke-ingress,ingress.host=ultrahack.example.invalid,ingress.tlsSecretName=ultrahack-tls)"
 if [[ $# -gt 0 ]]; then

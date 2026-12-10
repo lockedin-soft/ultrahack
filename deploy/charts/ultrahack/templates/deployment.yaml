@@ -42,6 +42,7 @@ spec:
         - name: supabase
           secret:
             secretName: {{ .Values.supabase.secretName | quote }}
+            optional: true
             items:
               - key: project_url
                 path: project_url

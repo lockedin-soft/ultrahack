@@ -106,11 +106,11 @@ helm upgrade --install ultrahack oci://ghcr.io/lockedin-soft/charts/ultrahack --
 
 For Google sign-in, provision a namespace-local Secret with two keys,
 `project_url` and `publishable_key`, from the Google-enabled Supabase
-project. Set `supabase.secretName` in the operator's Helm values or Argo CD
-`valuesObject` to that Secret's name. The app deployment mounts those
-settings for both workspace sign-in and import audit. Add the ingress root
-URL (with its trailing slash) and the ingress `/audit-login` URL to the
-project's Supabase Auth Redirect URLs.
+project. The chart mounts `ultrahack-supabase` by default. Override
+`supabase.secretName` in Helm or Argo CD if the Secret uses another name.
+The deployment uses the settings for both workspace sign-in and import
+audit. Add the ingress root URL (with its trailing slash) and the ingress
+`/audit-login` URL to the project's Supabase Auth Redirect URLs.
 
 Argo CD `PreSync` and Helm pre-install/pre-upgrade hooks run `alembic upgrade head` from the exact application image before applying the new workload. If the Job fails, fix the cause and retry the full sync or upgrade; inspect `kubectl -n ultrahack logs job/ultrahack-migrate` before retrying. Do not bypass the hook. `/healthz` measures process health; `/readyz` checks that the database is reachable and at the revision expected by that app image.
 
