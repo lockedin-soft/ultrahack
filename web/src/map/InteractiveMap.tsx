@@ -10,7 +10,7 @@ import { space } from '@/lib/layout';
 import { cn } from '@/lib/utils';
 import { cssDuration } from './css';
 import { fitCamera, pxPerKm, type Camera, type LonLatBox } from './map-camera';
-import { basemapStyle, hasExtract, registerPmtiles } from './map-style';
+import { BASEMAP_SOURCE, basemapStyle, hasExtract, registerPmtiles } from './map-style';
 import { clusterLabel, projectView, statusColor, type Cluster, type MapContent, type MapLegendEntry, type MapViews } from './map-view';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './map.css';
@@ -130,7 +130,22 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
     if (tilesUrl) {
       const url = new URL(tilesUrl, document.baseURI).href;
       void hasExtract(url, abort.signal).then((available) => {
-        if (!available || abort.signal.aborted) return;
+        if (abort.signal.aborted) return;
+        if (!available) {
+          console.warn('Detailed basemap unavailable. Showing the fallback map.');
+          return;
+        }
+        let failed = false;
+        gl.on('error', (event) => {
+          if (failed || abort.signal.aborted || !('sourceId' in event) || event.sourceId !== BASEMAP_SOURCE) return;
+          failed = true;
+          console.warn('Detailed basemap failed to load. Showing the fallback map.', event.error);
+          queueMicrotask(() => {
+            if (abort.signal.aborted) return;
+            gl.setStyle(basemapStyle(undefined, fallbackBasemap?.url));
+            setDetailedBasemap(false);
+          });
+        });
         registerPmtiles();
         gl.setStyle(basemapStyle(url));
         setDetailedBasemap(true);
@@ -202,7 +217,7 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
       <div className="map-footer">
         <span className="flex items-center gap-1 whitespace-nowrap" aria-label="Map attribution">
           {fallbackBasemap && !detailedBasemap ? fallbackBasemap.attribution : <>
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
             <span aria-hidden="true">·</span>
             <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>
           </>}

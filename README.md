@@ -370,7 +370,8 @@ and the docs page and lint in `design-system/`. See `AGENTS.md` for the rules.
 
 The Belgium basemap includes an offline coastline and country boundaries from
 [Natural Earth 1:50m](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson).
-For detailed roads and waterways, install the `pmtiles` CLI and run these
+Production delivery packages the detailed OpenStreetMap tiles automatically.
+To add detailed roads and waterways to a local checkout, install the `pmtiles` CLI and run these
 commands from the repository root before starting Vite or building the app.
 Serve the resulting file with HTTP range support.
 

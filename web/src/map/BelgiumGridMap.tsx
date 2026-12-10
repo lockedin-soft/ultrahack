@@ -13,7 +13,10 @@ const fallbackBasemap = {
   url: `${import.meta.env.BASE_URL}belgium-basemap.geojson`,
   attribution: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>,
 };
-const tilesUrl = __HAS_MAP_TILES__ ? `${import.meta.env.BASE_URL}tiles/ultrahack.pmtiles` : undefined;
+const configuredTilesUrl = import.meta.env.VITE_MAP_TILES_URL?.trim();
+const tilesUrl = configuredTilesUrl
+  ? new URL(configuredTilesUrl, new URL(import.meta.env.BASE_URL, document.baseURI)).href
+  : __HAS_MAP_TILES__ ? `${import.meta.env.BASE_URL}tiles/ultrahack.pmtiles` : undefined;
 
 const statusBadge = {
   out: 'out',

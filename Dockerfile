@@ -7,6 +7,7 @@ RUN npm ci
 COPY data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json
 COPY data/ontology/scenario-claims.json data/ontology/scenario-claims.json
 COPY web web
+ARG VITE_MAP_TILES_URL
 RUN npm run typecheck --workspace web && npm run build --workspace web
 
 FROM python:3.12-slim AS runtime

@@ -6,7 +6,7 @@ import { cssToken } from './css';
 
 /** The extract holds zoom levels 0 to 10. MapLibre overzooms level 10 tiles above that. */
 const EXTRACT_MAX_ZOOM = 10;
-const SOURCE = 'protomaps';
+export const BASEMAP_SOURCE = 'protomaps';
 
 let registered = false;
 /** Let MapLibre read pmtiles:// URLs with HTTP range requests. Runs once per page. */
@@ -61,13 +61,13 @@ export function basemapStyle(url?: string, fallbackUrl?: string): StyleSpecifica
   }
 
   const river = cssToken('--map-river');
-  const basemap = layers(SOURCE, tokenFlavor(), { lang: 'en' })
+  const basemap = layers(BASEMAP_SOURCE, tokenFlavor(), { lang: 'en' })
     .filter((layer) => layer.type !== 'symbol')
     .map((layer) => layer.type === 'line' && (layer.id === 'water_river' || layer.id === 'water_stream')
       ? { ...layer, paint: { ...layer.paint, 'line-color': river } } : layer);
   return {
     version: 8,
-    sources: { [SOURCE]: { type: 'vector', url: `pmtiles://${url}`, maxzoom: EXTRACT_MAX_ZOOM } },
+    sources: { [BASEMAP_SOURCE]: { type: 'vector', url: `pmtiles://${url}`, maxzoom: EXTRACT_MAX_ZOOM } },
     layers: basemap,
   };
 }
@@ -75,7 +75,7 @@ export function basemapStyle(url?: string, fallbackUrl?: string): StyleSpecifica
 /** Check the PMTiles header before adding the vector source. An absent extract can resolve to the SPA HTML. */
 export async function hasExtract(url: string, signal: AbortSignal) {
   try {
-    const response = await fetch(url, { signal, headers: { Range: 'bytes=0-6' } });
+    const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), headers: { Range: 'bytes=0-6' } });
     if (response.status !== 206) {
       await response.body?.cancel();
       return false;

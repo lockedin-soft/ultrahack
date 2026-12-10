@@ -54,4 +54,10 @@ root_response="$(curl --silent --show-error --fail "$BASE_URL/")"
 grep --fixed-strings --quiet 'id="root"' <<<"$root_response"
 curl --silent --show-error --fail "$BASE_URL/healthz" | grep --fixed-strings --quiet '"status":"ok"'
 curl --silent --show-error --fail "$BASE_URL/readyz" | grep --fixed-strings --quiet '"status":"ready"'
+if [[ -n "${MAP_TILES_PATH:-}" ]]; then
+  signature="$(curl --fail --silent --show-error --range 0-6 --max-filesize 7 \
+    "$BASE_URL/$MAP_TILES_PATH" --write-out ':%{http_code}')"
+  [[ "$signature" == 'PMTiles:206' ]]
+fi
+
 printf '%s\n' "Ultrahack smoke check passed for ${IMAGE}."

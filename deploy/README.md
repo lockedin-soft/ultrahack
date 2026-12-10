@@ -20,6 +20,33 @@ On `main`, the workflow transfers the tested image and packaged chart to a separ
 
 Argo CD's Helm OCI support resolves `0.x` to the highest published matching version and auto-syncs when a new one appears. Run number sorts before attempt, so a late finish or rerun of an older run cannot displace a newer release. Each ref has one running workflow and a bounded queue. Do not rename or replace the workflow with a new run-number sequence, overwrite release tags with different artifacts, or publish other charts into this package. If retrying only a failed publish job, it reuses the validated release; after the seven-day transfer artifact expires, rerun all jobs. Keep deployed and rollback versions of both packages.
 
+### OpenStreetMap basemap
+
+Pushes, scheduled refreshes and manual runs on `main` use the same release path.
+Delivery extracts and verifies a dated Protomaps archive for Belgium and
+includes it in the tested application image. The app serves that versioned asset
+from its own origin. The smoke check requires a valid PMTiles signature and
+HTTP `206 Partial Content`. The monthly delivery run on the fifth uses the
+first-of-month snapshot. The December 8, 2026 archive is the initial version.
+Set the repository variable `ULTRAHACK_BASEMAP_BUILD_DATE` to an available UTC
+date (`YYYYMMDD`) and run delivery on `main` to pin an earlier archive or
+override the refresh. A failed extraction prevents publication, so it leaves
+the previous release in service.
+
+A custom build can set the public `VITE_MAP_TILES_URL` build argument to a
+versioned archive on object storage or a CDN. Verify the public endpoint
+returns `206` for `Range: bytes=0-6` and the body is `PMTiles`. On a separate
+origin, allow the app origin, range requests and `If-Match`, and expose
+`ETag`. No storage credentials belong in the frontend.
+[PMTiles hosting docs](https://docs.protomaps.com/pmtiles/cloud-storage)
+
+After rollout, check that roads and waterways appear on desktop and mobile
+and the map displays the linked OpenStreetMap attribution. If the tiles are
+unavailable, the map logs the fallback and keeps the incident overlays visible
+over Natural Earth boundaries. Monitor the deployed tile URL with a range
+probe. OpenStreetMap data is available under the ODbL.
+[OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright)
+
 ### GitHub and GHCR setup (one time)
 
 1. Enable GitHub Actions and fork PR validation without sending write tokens or secrets to forks. Protect `main` against unreviewed changes and force pushes, and require `Validate` to pass.
