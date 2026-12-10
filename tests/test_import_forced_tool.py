@@ -269,3 +269,86 @@ def test_native_restoration_distinguishes_method_from_uncertainty(client, datase
     _, (uncertain,) = submit_restricted({**control, "qualifier": "Subject to confirmation"})
     assert uncertain["interpretation"]["grouping"]["status"] == "unresolved"
     assert uncertain["interpretation"]["qualifier"] == "Subject to confirmation" and uncertain["claim_id"] is None
+
+
+def test_read_only_audit_filters_exact_cohorts_and_returns_original_context(client, dataset, monkeypatch):
+    run_id = str(uuid4())
+    model = import_model.OpenRouter("test", MODEL, PROVIDER, 4096, forced_tool=True)
+
+    def register(scenario, bodies):
+        return client.post("/api/source-evidence", headers=AUTH, json={
+            "run_id": run_id, "dataset_id": DATASET_ID, "scenario_ids": [S1, S2],
+            "config_version": "grid-v1", "model_version": model.version, "scenario_id": scenario,
+            "path": f"{SCENARIOS[scenario]}/teams/operations.json", "channel": "teams",
+            "sha256": "a" * 64, "error": None,
+            "records": [
+                {"locator": f"/messages/{index}", "conversation": "Operations", "body": body,
+                 "source_time": f"2027-01-19T13:{index:02}:00Z", "source_time_text": None, "metadata": {}}
+                for index, body in enumerate(bodies)
+            ],
+        }).raise_for_status().json()
+
+    s1 = register(S1, ["First report.", "Second report.", "Check that circuit.", "Check this one.",
+                       "Heading.", "Two proposals here."])
+    prior_ids = s1["record_ids"][:2][::-1]
+    first_rejected, second_rejected, empty, mixed = s1["record_ids"][2:]
+    s2_empty, = register(S2, ["Another heading."])["record_ids"]
+
+    def extract(record_id, context, arguments):
+        prepared = client.get(f"/api/source-evidence/{record_id}/extraction", headers=AUTH,
+                              params={"run_id": run_id, "context_ids": context}).raise_for_status().json()
+        return client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+            "run_id": run_id, "record_id": record_id, "context_ids": context,
+            "interpretation_key": prepared["interpretation_key"], "output": arguments, "error": None,
+            "max_charge_usd": "0", "charged_usd": "0",
+        }}).raise_for_status().json()["status"]
+
+    invalid = {"kind": "communication", "name": "source_report", "modality": "asserted", "line": 99}
+    raw_rejected = json.dumps({"candidates": [invalid]}, indent=2)
+    raw_empty = '{"candidates":[]}'
+    assert extract(first_rejected, prior_ids, raw_rejected) == "rejected_candidates"
+    assert extract(second_rejected, [], raw_rejected) == "rejected_candidates"
+    assert extract(empty, [], raw_empty) == "accepted"
+    assert extract(s2_empty, [], raw_empty) == "accepted"
+    assert extract(mixed, [], json.dumps({"candidates": [invalid, {**invalid, "line": 1}]})) == "rejected_candidates"
+
+    url = f"/api/import-runs/{run_id}/records"
+    params = {"outcome": "all_rejected"}
+    monkeypatch.delenv("ULTRAHACK_AUDIT_TOKEN", raising=False)
+    assert client.get(url, headers=AUTH, params=params).status_code == 503
+    monkeypatch.setenv("ULTRAHACK_AUDIT_TOKEN", "qa-audit")
+    audit_auth = {"Authorization": "Bearer qa-audit"}
+    assert client.get(url, params=params).status_code == 401
+    assert client.get(url, headers=AUTH, params=params).status_code == 401
+    assert client.post("/api/source-evidence", headers=audit_auth, json={}).status_code == 401
+    assert client.get(f"/api/import-runs/{uuid4()}/records", headers=audit_auth, params=params).status_code == 404
+
+    response = client.get(url, headers=audit_auth, params={**params, "limit": 1})
+    assert response.headers["cache-control"] == "no-store"
+    first_page = response.raise_for_status().json()
+    assert first_page["run"]["id"] == run_id
+    assert first_page["run"]["projection_id"] == s1["projection_id"]
+    assert first_page["next_after"] == first_page["records"][0]["extraction"]["id"]
+    second_page = client.get(url, headers=audit_auth, params={
+        **params, "limit": 1, "after": first_page["next_after"],
+    }).raise_for_status().json()
+    assert second_page["next_after"] is None
+    records = {row["record"]["id"]: row for row in first_page["records"] + second_page["records"]}
+    assert set(records) == {first_rejected, second_rejected}
+
+    rejected = records[first_rejected]
+    assert rejected["record"]["body"] == "Check that circuit."
+    assert rejected["record"]["locator"] == "/messages/2"
+    assert rejected["extraction"]["tool_arguments"] == raw_rejected
+    assert rejected["proposals"][0]["candidate"] == invalid
+    assert "outside the cited record" in rejected["proposals"][0]["rejection"]
+    assert [row["id"] for row in rejected["preceding"]] == prior_ids
+    assert [row["body"] for row in rejected["preceding"]] == ["Second report.", "First report."]
+
+    result = client.get(url, headers=audit_auth, params={
+        "outcome": "empty_response", "scenario_id": S1,
+    }).raise_for_status().json()
+    row, = result["records"]
+    assert row["record"]["id"] == empty
+    assert row["extraction"]["tool_arguments"] == raw_empty
+    assert row["proposals"] == []

@@ -1,0 +1,183 @@
+import { useEffect, useRef, useState, type Ref } from 'react';
+import { SendIcon, SparkleIcon, XIcon } from 'lucide-react';
+import { Bubble, BubbleContent } from '@/components/ui/bubble';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
+import { Message, MessageContent, MessageGroup } from '@/components/ui/message';
+import {
+  MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem,
+  MessageScrollerProvider, MessageScrollerViewport,
+} from '@/components/ui/message-scroller';
+import { Separator } from '@/components/ui/separator';
+
+export type ChatAnswer = {
+  sentences: readonly { text: string; refs: readonly string[] }[];
+  sources: Readonly<Record<string, { label: string; time: string }>>;
+};
+
+export type ChatPanelProps = {
+  id: string;
+  open: boolean;
+  onClose: () => void;
+  panelRef?: Ref<HTMLElement>;
+  labels: {
+    title: string;
+    close: string;
+    conversation: string;
+    intro: string;
+    suggestions: string;
+    input: string;
+    placeholder: string;
+    send: string;
+    loading: string;
+    error: string;
+    sources: string;
+  };
+  suggestions: readonly string[];
+  onAsk: (question: string, signal: AbortSignal) => Promise<ChatAnswer>;
+};
+
+type Turn = { id: number; question: string; answer?: ChatAnswer; failed?: boolean };
+
+export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, onAsk }: ChatPanelProps) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const nextId = useRef(0);
+  const [text, setText] = useState('');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) title.current?.focus({ preventScroll: true });
+  }, [open]);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function send(question: string) {
+    const trimmed = question.trim();
+    if (!trimmed || request.current) return;
+
+    const id = nextId.current++;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setText('');
+    setTurns((current) => [...current, { id, question: trimmed }]);
+
+    try {
+      const answer = await onAsk(trimmed, controller.signal);
+      if (!controller.signal.aborted) {
+        setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, answer } : turn));
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, failed: true } : turn));
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  return (
+    <aside ref={panelRef} id={id} aria-labelledby={id + '-title'} className="chat-panel"
+      data-open={open || undefined} inert={!open}>
+      <header className="flex shrink-0 items-center justify-between gap-2 py-1 pr-1 pl-2">
+        <h2 id={id + '-title'} ref={title} tabIndex={-1} className="flex items-center gap-2 text-md font-normal tracking-tight">
+          <SparkleIcon aria-hidden="true" className="size-4 text-primary" />
+          {labels.title}
+        </h2>
+        <Button type="button" variant="ghost" size="icon-sm" onClick={onClose} aria-label={labels.close}><XIcon /></Button>
+      </header>
+      <Card className="min-h-0 flex-1 gap-0 py-0">
+        <MessageScrollerProvider autoScroll>
+          <MessageScroller className="h-auto min-h-0 flex-1">
+            <MessageScrollerViewport aria-label={labels.conversation} className="px-3.5 py-3">
+              <MessageScrollerContent className="gap-3.5">
+                {turns.length === 0 && <p className="text-xs leading-normal text-muted-foreground">{labels.intro}</p>}
+                {turns.map((turn) => (
+                  <MessageScrollerItem key={turn.id} messageId={String(turn.id)} scrollAnchor>
+                    <ChatTurn turn={turn} labels={labels} />
+                  </MessageScrollerItem>
+                ))}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton />
+          </MessageScroller>
+        </MessageScrollerProvider>
+        <div className="flex flex-none flex-col gap-2 px-3.5 pt-2 pb-3">
+          {suggestions.length > 0 && (
+            <div role="group" aria-label={labels.suggestions} className="flex flex-wrap gap-1.5">
+              {suggestions.map((question) => (
+                <Button key={question} type="button" variant="outline" size="xs" onClick={() => void send(question)} disabled={busy}
+                  className="h-auto min-h-6 max-w-full rounded-full border-border bg-transparent py-1 text-left whitespace-normal wrap-anywhere hover:bg-accent">
+                  {question}
+                </Button>
+              ))}
+            </div>
+          )}
+          <form onSubmit={(event) => { event.preventDefault(); void send(text); }}>
+            <InputGroup size="lg" className="border-line-strong">
+              <InputGroupInput type="text" value={text} onChange={(event) => setText(event.target.value)} maxLength={500}
+                placeholder={labels.placeholder} aria-label={labels.input} className="h-full pl-3 text-ui narrow:text-ui" />
+              <InputGroupAddon align="inline-end" className="pr-1.5 has-[>button]:mr-0">
+                <InputGroupButton type="submit" variant="default" size="icon-sm" disabled={busy || !text.trim()} aria-label={labels.send}>
+                  <SendIcon className="size-4.5" />
+                </InputGroupButton>
+              </InputGroupAddon>
+            </InputGroup>
+          </form>
+        </div>
+      </Card>
+    </aside>
+  );
+}
+
+function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels'] }) {
+  const { answer } = turn;
+  const order = answer ? [...new Set(answer.sentences.flatMap(({ refs }) => refs))] : [];
+  return (
+    <MessageGroup>
+      <Message align="end">
+        <MessageContent>
+          <Bubble variant="muted" align="end"><BubbleContent>{turn.question}</BubbleContent></Bubble>
+        </MessageContent>
+      </Message>
+      <Message>
+        <MessageContent className="gap-2">
+          {!answer && !turn.failed && <p role="status" className="text-xs leading-normal text-muted-foreground">{labels.loading}</p>}
+          {turn.failed && <p role="alert" className="text-ui leading-normal text-op-out-foreground">{labels.error}</p>}
+          {answer && (
+            <>
+              <Bubble variant="ghost">
+                <BubbleContent aria-live="polite" className="text-ui text-foreground">
+                  {answer.sentences.map(({ text, refs }, index) => (
+                    <span key={index}>{text}{refs.map((ref) => (
+                      <sup key={ref} className="t ml-0.5 text-3xs text-muted-foreground">[{order.indexOf(ref) + 1}]</sup>
+                    ))}{' '}</span>
+                  ))}
+                </BubbleContent>
+              </Bubble>
+              {order.length > 0 && (
+                <>
+                  <Separator />
+                  <ol aria-label={labels.sources} className="m-0 flex list-none flex-col gap-1 p-0">
+                    {order.map((ref, index) => (
+                      <li key={ref} className="flex gap-2 text-xs leading-normal text-muted-foreground">
+                        <span className="t w-5.5 flex-none">[{index + 1}]</span>
+                        <span className="t flex-none">{answer.sources[ref].time}</span>
+                        <span className="min-w-0 wrap-anywhere">{answer.sources[ref].label}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </>
+          )}
+        </MessageContent>
+      </Message>
+    </MessageGroup>
+  );
+}

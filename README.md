@@ -142,6 +142,9 @@ briefing transcripts, Excel logs, EECOMM PDF pages, Word forms and releases,
 HTML press, monitoring/SMS CSVs and notes. It does not send messages,
 generate tasks or require a subsequent rebuild.
 
+See the [coverage reconciliation and S2/S3 continuation plan](docs/import-coverage.md)
+for the retained handoff, execution gates and post-run checks.
+
 1. Stop any legacy import worker before upgrading with `alembic upgrade head`.
    Register the ontology and known references using `python -m backend.grid_dataset`.
    Select a registered `config_version` with no `task_rules`.
