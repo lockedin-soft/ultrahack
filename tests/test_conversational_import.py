@@ -755,6 +755,11 @@ def _submit_source_records(client, path, scenario, records):
         record, context = ids[index], ids[:index]
         prepared = client.get(f"/api/source-evidence/{record}/extraction", headers=AUTH,
                               params={"run_id": run, "context_ids": context}).raise_for_status().json()
+        prompt = json.loads(prepared["messages"][1]["content"])
+        assert prompt["current"]["locator"] == records[index]["locator"]
+        assert [(r["record_id"], r["locator"]) for r in prompt["preceding"]] == [
+            (rid, rec["locator"]) for rid, rec in zip(context, records[:index], strict=True)
+        ]
         client.post("/api/claims", headers=AUTH, json={"source_extraction": {
             "run_id": run, "record_id": record, "context_ids": context,
             "interpretation_key": prepared["interpretation_key"], "output": json.dumps(candidates), "error": None,
@@ -792,12 +797,15 @@ def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, d
     assert planned["interpretation"]["resolved_subject_id"] == "station:brussels"
     assert planned["claim_id"] is None and fact("2027-02-11T08:39:59Z") is None
 
-    report, borrowed = submit(1, [
+    report, borrowed, wrong_id = submit(1, [
         {**base, "modality": "asserted", "evidence": completed.body, "time_text": "09u40"},
         {**base, "modality": "asserted", "evidence": "Brussels-Sud 150 kV terug onder spanning",
          "time_text": "09u40", "context": [{"record_id": ids[0], "quote": "2e poging 09u40"}]},
+        {**base, "modality": "asserted", "evidence": completed.body, "time_text": "09u40",
+         "context": [{"record_id": plan.metadata["message_id"], "quote": "2e poging 09u40"}]},
     ])
     assert borrowed["rejection"] == "time_text is not grounded in cited evidence"
+    assert wrong_id["rejection"] == "context citation does not refer to an available preceding record"
     assert report["interpretation"]["source_available_at"] == "2027-02-11T08:41:00Z"
     assert report["interpretation"]["event_at"] == "2027-02-11T08:40:00Z"
     assert report["interpretation"]["time_basis"] == "inferred_date"
@@ -930,7 +938,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v5+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v6+grouping-v2/grouping-qa"}
     ]
 
 
