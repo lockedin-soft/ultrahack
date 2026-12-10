@@ -6,7 +6,7 @@ import argparse
 import json
 import os
 import sys
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass
@@ -25,7 +25,6 @@ from .import_dataset import DATASET_ID, DEFAULT_ROOT, SCENARIOS, Source, parse_d
 
 _ZERO = Decimal(0)
 _BUDGET = Decimal(1)
-_CONTEXT_LIMIT = 6
 _REUSED = ("accepted", "rejected_candidates")
 _API = Callable[..., dict]
 
@@ -192,7 +191,8 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
     root = Path(root)
     run_id = str(uuid4())
     envelope = {"run_id": run_id, "dataset_id": dataset_id, "scenario_ids": scenario_ids,
-                "config_version": config_version, "model_version": model.version}
+                "config_version": config_version, "model_version": model.version,
+                "context_policy": "all-earlier-v1"}
     projection_id = stop = None
     spent = unconfirmed = _ZERO
     incomplete = False
@@ -252,7 +252,7 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                 counts[disposition or ("failed" if error else "partial" if partial else "parsed")] += 1
 
         pending.sort(key=lambda record: (record.available_at is None, record.available_at, record.path))
-        histories = defaultdict(lambda: deque(maxlen=_CONTEXT_LIMIT))
+        histories: dict[tuple[str, str, str], list[str]] = defaultdict(list)
         earlier = 0
         for index, record in enumerate(pending):
             context_ids = []
@@ -264,8 +264,8 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                     earlier += 1
                 context_ids = list(histories[record.conversation])
             label = f"{record.path!r} {record.locator}"
-            decision = _call(api, "GET", f"/api/source-evidence/{record.id}/extraction",
-                             params={"run_id": run_id, "context_ids": context_ids})
+            decision = _call(api, "POST", f"/api/source-evidence/{record.id}/extraction",
+                             json={"run_id": run_id, "context_ids": context_ids})
             status = decision.get("status")
             if status in _REUSED:
                 incomplete |= status == "rejected_candidates"

@@ -24,7 +24,6 @@ VERSION = "conversational-v10"
 DOCUMENT_VERSION = "document-v4"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
-CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}

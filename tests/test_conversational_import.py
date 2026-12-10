@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
@@ -146,6 +146,40 @@ def test_extraction_rejects_text_outside_json_fence_and_invalid_json_inside(clie
         }}).raise_for_status().json()
         assert result["status"] == "failed", output
         assert "invalid extraction output" in result["error"]
+
+
+def test_import_sends_full_earlier_conversation_context(client, dataset):
+    start = datetime(2027, 1, 19, 12, 0)
+    bodies = [f"Report {index}" for index in range(121)]
+    dataset.write_text("".join(
+        f"{start + timedelta(minutes=index):%d/%m/%Y, %H:%M} - Amélie Masson: {body}\n"
+        for index, body in enumerate(bodies)
+    ), encoding="utf-8")
+    seen = []
+
+    class Model:
+        version = "full-context-qa"
+
+        def estimate(self, messages):
+            return Decimal(0)
+
+        def complete(self, messages):
+            request = json.loads(messages[1]["content"])
+            seen.append([record["body"] for record in request["preceding"]])
+            return "[]", Decimal(0)
+
+    result = _run(client, Model(), dataset.parents[2])
+    assert result["error"] is None
+    assert result["source_counts"]["parsed"] == 1
+    assert seen == [bodies[:index] for index in range(len(bodies))]
+    run, = _query("SELECT extractor_version FROM import_runs WHERE id = :id", id=result["run_id"])
+    assert run["extractor_version"].endswith("/full-context-qa/all-earlier-v1")
+    last, = _query("""
+        SELECT jsonb_array_length(e.context_ids) AS count FROM import_extractions e
+        JOIN import_records r ON r.id = e.record_id
+        WHERE e.run_id = :run AND r.body = :body
+    """, run=result["run_id"], body=bodies[-1])
+    assert last["count"] == 120
 
 
 def test_conversational_api_persists_citations_versions_and_chronology(client, dataset, capsys):
