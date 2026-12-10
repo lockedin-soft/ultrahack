@@ -60,8 +60,12 @@ def test_analysis_runs_scoped_reads_and_validates_generated_view(client, monkeyp
         "source_id": "test-operator",
     })
     at = datetime.fromisoformat("2027-01-19T16:45:00+00:00")
-    measure = ReplayReads(engine, projection).query_facts(at, property="interrupted_load_mw")["rows"][0]
+    replay = ReplayReads(engine, projection)
+    measure = replay.query_facts(at, property="interrupted_load_mw")["rows"][0]
     assert (measure["value"], measure["unit"]) == (15, "MW")
+    assert replay.query_incidents(at) == {"rows": [], "matched": 0}
+    outage = replay.query_facts(at - timedelta(minutes=30), property="operating_status", value="Out of service")
+    assert [row["value"] for row in outage["rows"]] == ["out_of_service"]
 
     monkeypatch.setenv("ULTRAHACK_AGENT_PROJECTION_ID", projection)
     monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "test-analysis-token")
@@ -124,6 +128,7 @@ def test_analysis_runs_scoped_reads_and_validates_generated_view(client, monkeyp
     assert result["answer_reference_ids"] == ["R1", "R2"]
     references = {row["id"]: row for row in result["references"]}
     assert references["R1"]["source"]["quote"]
+    assert references["R1"]["source"]["reported_at"] == "2027-01-19T15:05:00+01:00"
     assert references["R2"]["read_at"] == "16:15"
     assert references["R2"]["source"]["path"] == expected_path
     assert references["R2"]["source"]["locator"] == trip.locator
@@ -135,6 +140,7 @@ def test_analysis_runs_scoped_reads_and_validates_generated_view(client, monkeyp
     assert "claim_id" not in references["R2"]
     assert "record_id" not in references["R2"]["source"]
     assert result["views"][0]["rows"][0]["value"] == "out_of_service"
+    assert result["views"][0]["rows"][0]["at"] == "2027-01-19T16:00:00+01:00"
     assert [row["value"] for row in result["views"][1]["rows"]] == ["out_of_service", "in_service"]
     assert result["views"][2]["rows"][0]["value"] == 1
     assert result["views"][3]["rows"][0]["unit"] == "facts"
@@ -145,6 +151,32 @@ def test_generated_answer_rejects_invented_inline_reference():
     question = analysis_workspace.Question(question="When was it restored?", playhead="17:45")
     with pytest.raises(ValueError, match="only returned row IDs"):
         analysis_workspace._presentation(args, {}, [], question, "projection")
+
+
+def test_parallel_tool_calls_share_the_investigation_read_budget(monkeypatch):
+    read_times = []
+
+    def query_facts(self, at, **filters):
+        read_times.append(at)
+        return {"rows": []}
+
+    monkeypatch.setattr(ReplayReads, "query_facts", query_facts)
+    calls = [{"id": f"read-{i}", "type": "function",
+              "function": {"name": "query_facts", "arguments": "{}"}}
+             for i in range(analysis_workspace.MAX_CALLS + 1)]
+    presentation = {"id": "present", "type": "function",
+                    "function": {"name": "present", "arguments": '{"answer":"No reports."}'}}
+
+    def complete(messages, final):
+        if final:
+            assert [message["tool_call_id"] for message in messages if message["role"] == "tool"] == [call["id"] for call in calls]
+            assert "Read budget reached" in messages[-1]["content"]
+        return {"tool_calls": [presentation] if final else calls}
+
+    result = analysis_workspace.investigate(SimpleNamespace(execution_options=lambda **options: None),
+                                            analysis_workspace.Question(question="Check the replay", playhead="17:45"),
+                                            complete=complete)
+    assert len(result["trace"]) == len(read_times) == analysis_workspace.MAX_CALLS
 
 
 def test_generated_measure_views_reject_incomparable_rows():

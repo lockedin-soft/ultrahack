@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from functools import cached_property
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import bindparam, text
@@ -19,6 +20,7 @@ DEFAULT_PROJECTION = "cdc6824a-649e-40da-82fa-1d512f20d54e"
 KNOWN_AT = datetime.fromisoformat("2027-01-20T00:00:00+00:00")
 LIMIT = 16
 COUNT_SOURCE_LIMIT = 24
+BRUSSELS = ZoneInfo("Europe/Brussels")
 
 _VISIBLE_REPORT = """
     r.scenario_id = :scenario AND r.source_time <= :valid_at AND r.imported_at <= :known_at
@@ -51,6 +53,12 @@ _SOURCE_LOCATIONS = text(f"""
 """).bindparams(bindparam("record_ids", expanding=True))
 
 
+def _replay_time(value: datetime | str | None) -> str | None:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value.astimezone(BRUSSELS).isoformat() if value is not None else None
+
+
 def _source(record: dict) -> dict | None:
     if not any(record.get(field) for field in ("path", "locator", "quote")):
         return None
@@ -59,7 +67,7 @@ def _source(record: dict) -> dict | None:
         "path": record.get("path"),
         "locator": record.get("locator"),
         "quote": quote[:2400] if isinstance(quote, str) else "",
-        "reported_at": record["source_time"].isoformat() if record.get("source_time") else None,
+        "reported_at": _replay_time(record.get("source_time")),
     }
 
 
@@ -130,9 +138,9 @@ class ReplayReads:
             "fact_key": fact.get("fact_key") or f"{subject}.{property_name}",
             "asset_ids": [subject] if subject.startswith(("station:", "circuit:")) else [],
             "value": fact["value"],
-            "at": fact["observed_at"],
+            "at": _replay_time(fact["observed_at"]),
             "as_of": at.isoformat(),
-            "available_at": fact.get("source_available_at"),
+            "available_at": _replay_time(fact.get("source_available_at")),
             "claim_id": fact.get("claim_id") or fact.get("id"),
             "property": property_name,
             "unit": self.projection_config["properties"].get(property_name, {}).get("unit"),
@@ -145,6 +153,8 @@ class ReplayReads:
                     value: Any = None, group_by_value: bool = False) -> dict:
         if group_by_value and not property:
             raise ValueError("Choose a fact property before counting values.")
+        if property == "operating_status" and isinstance(value, str):
+            value = "_".join(value.casefold().replace("-", " ").split())
         ids = set(subject_ids or ())
         facts = [fact for fact in self._facts(at)
                  if (not property or fact["property"] == property)
@@ -192,7 +202,7 @@ class ReplayReads:
             row.update(
                 detail=("Current report" if report["id"] == current else "Earlier report"),
                 current=report["id"] == current,
-                retracted_at=report.get("retracted_at"),
+                retracted_at=_replay_time(report.get("retracted_at")),
                 corrects_claim_id=report.get("corrects_claim_id"),
                 conflicts=disputes[report["id"]],
             )
@@ -211,7 +221,7 @@ class ReplayReads:
             "rows": [{
                 "label": report["path"].rsplit("/", 1)[-1],
                 "detail": report["channel"],
-                "at": report["source_time"].isoformat(),
+                "at": _replay_time(report["source_time"]),
                 "record_id": report["id"],
                 "source": _source(report),
             } for report in reports[:8]],
@@ -219,7 +229,7 @@ class ReplayReads:
         }
 
     def query_incidents(self, at: datetime, incident_id: str = "") -> dict:
-        snapshot = read_incidents(self.engine, SCENARIO, at, KNOWN_AT, self.projection)
+        snapshot = read_incidents(self.engine, SCENARIO, self.projection, valid_at=at, known_at=KNOWN_AT)
         rows = []
         for incident in snapshot["incidents"]:
             if incident_id and incident["id"] != incident_id:
@@ -229,14 +239,15 @@ class ReplayReads:
             for marker in (markers if incident_id else markers[-1:]):
                 rows.append({
                     "label": incident["title"], "detail": marker["text"], "value": marker["state"],
-                    "at": marker["at"], "asset_ids": assets, "incident_id": incident["id"],
+                    "at": _replay_time(marker["at"]), "available_at": _replay_time(marker["available_at"]),
+                    "asset_ids": assets, "incident_id": incident["id"],
                     "report_id": marker["report_id"],
-                    "source": _source(marker["source"]),
+                    "source": _source({**marker["source"], "source_time": marker["available_at"]}),
                 })
             if incident_id:
                 for action in incident["actions"]:
                     rows.append({
-                        "label": action["title"], "detail": action["owner"], "at": action["recorded_at"],
+                        "label": action["title"], "detail": action["owner"], "at": _replay_time(action["recorded_at"]),
                         "value": action["reported_status"], "incident_id": incident_id, "action_id": action["id"],
                         "source": _source(action["sources"][-1]) if action["sources"] else None,
                     })
