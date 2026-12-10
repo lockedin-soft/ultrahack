@@ -65,6 +65,8 @@ def test_audit_login_exposes_only_public_auth_settings(monkeypatch, audit_settin
         page = client.get("/audit-login").raise_for_status()
         assert "https://my-test-project.supabase.co" in page.text
         assert "sb_publishable_test" in page.text
+        assert "Sign in with Google" in page.text
+        assert "code_challenge_method" in page.text and "grant_type=pkce" in page.text
         assert "service-reader" not in page.text and "Reader@example.com" not in page.text
         assert "__CSP_NONCE__" not in page.text
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
@@ -74,3 +76,19 @@ def test_audit_login_exposes_only_public_auth_settings(monkeypatch, audit_settin
         assert client.get("/audit-login").status_code == 503
         route = f"/api/import-runs/{uuid4()}/records?outcome=empty_response"
         assert client.get(route, headers={"Authorization": "Bearer service-reader"}).status_code == 200
+
+
+def test_audit_config_reads_the_mounted_secret_on_each_request(monkeypatch, tmp_path):
+    for name in ("ULTRAHACK_SUPABASE_URL", "ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "ULTRAHACK_AUDIT_ALLOWED_EMAILS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(supabase_audit, "_SETTINGS_DIR", tmp_path)
+    assert supabase_audit.audit_auth_config() is None
+
+    (tmp_path / "project_url").write_text("https://my-test-project.supabase.co")
+    (tmp_path / "publishable_key").write_text("sb_publishable_test")
+    allowlist = tmp_path / "allowed_emails"
+    allowlist.write_text("reader@example.com")
+    assert supabase_audit.audit_auth_config().allowed_emails == {"reader@example.com"}
+
+    allowlist.write_text("another@example.com")
+    assert supabase_audit.audit_auth_config().allowed_emails == {"another@example.com"}

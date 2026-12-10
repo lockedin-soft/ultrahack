@@ -27,14 +27,7 @@
 <main data-origin="__SUPABASE_ORIGIN__" data-key="__SUPABASE_KEY__">
   <header><p>Ultrahack</p><h1>Import audit</h1></header>
   <form id="login">
-    <label for="email">Team email</label>
-    <input id="email" type="email" autocomplete="email" required>
-    <button>Send sign-in link</button>
-  </form>
-  <form id="verify" hidden>
-    <label for="code">Email code</label>
-    <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" required>
-    <button>Verify code</button>
+    <button>Sign in with Google</button>
   </form>
   <form id="audit" hidden>
     <label for="run">Import run ID</label>
@@ -57,26 +50,47 @@ const main = document.querySelector("main")
 const byId = (id) => document.getElementById(id)
 const statusText = byId("status")
 const login = byId("login")
-const verify = byId("verify")
 const audit = byId("audit")
 const result = byId("result")
 const copy = byId("copy")
 const page = new URL(location.href)
-const fragment = new URLSearchParams(page.hash.slice(1))
-let accessToken = fragment.get("access_token")
-let email = ""
+const code = page.searchParams.get("code")
+const signInError = page.searchParams.has("error")
+const verifierKey = "ultrahack.audit.pkce"
+let accessToken = null
 let cursor = null
 let lastQuery = ""
 byId("run").value = page.searchParams.get("run_id") || ""
-page.hash = ""
-if (location.hash) history.replaceState(null, "", page)
-if (accessToken) signedIn()
-if (fragment.has("error")) statusText.textContent = "The sign-in link expired or could not be verified."
+for (const key of ["code", "error", "error_code", "error_description"]) page.searchParams.delete(key)
+if (code || signInError) {
+  history.replaceState(null, "", page)
+  finishSignIn()
+}
 
-function signedIn() {
-  login.hidden = verify.hidden = true
-  audit.hidden = copy.hidden = false
-  statusText.textContent = "Signed in. Choose an import run."
+async function finishSignIn() {
+  const verifier = sessionStorage.getItem(verifierKey)
+  sessionStorage.removeItem(verifierKey)
+  if (signInError || !verifier || !code) {
+    statusText.textContent = "Google sign-in expired or was cancelled. Try again."
+    return
+  }
+  statusText.textContent = "Completing Google sign-in…"
+  try {
+    const response = await fetch(main.dataset.origin + "/auth/v1/token?grant_type=pkce", {
+      method: "POST",
+      headers: { "apikey": main.dataset.key, "Content-Type": "application/json" },
+      body: JSON.stringify({ auth_code: code, code_verifier: verifier })
+    })
+    if (!response.ok) throw new Error("Supabase could not verify the Google sign-in.")
+    const session = await response.json()
+    if (!session.access_token) throw new Error("Supabase returned no access token.")
+    accessToken = session.access_token
+    login.hidden = true
+    audit.hidden = copy.hidden = false
+    statusText.textContent = "Signed in. Choose an import run."
+  } catch (error) {
+    statusText.textContent = error.message
+  }
 }
 
 function bind(form, handler) {
@@ -94,30 +108,22 @@ function bind(form, handler) {
   })
 }
 
-async function auth(path, data) {
-  const response = await fetch(main.dataset.origin + "/auth/v1/" + path, {
-    method: "POST",
-    headers: { "apikey": main.dataset.key, "Content-Type": "application/json" },
-    body: JSON.stringify(data)
-  })
-  if (!response.ok) throw new Error("Supabase could not sign you in. Check your email, code, or team invite.")
-  return response.json()
+function base64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
 bind(login, async () => {
-  email = byId("email").value.trim()
-  const path = "otp?" + new URLSearchParams({ redirect_to: page.origin + page.pathname })
-  await auth(path, { email, create_user: false })
-  verify.hidden = false
-  statusText.textContent = "Check your email for the link or enter the code."
-  byId("code").focus()
-})
-
-bind(verify, async () => {
-  const session = await auth("verify", { email, token: byId("code").value, type: "email" })
-  if (!session.access_token) throw new Error("Supabase returned no access token.")
-  accessToken = session.access_token
-  signedIn()
+  const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)))
+  const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
+  sessionStorage.setItem(verifierKey, verifier)
+  const authorize = new URL("/auth/v1/authorize", main.dataset.origin)
+  authorize.search = new URLSearchParams({
+    provider: "google",
+    redirect_to: page.origin + page.pathname,
+    code_challenge: base64Url(new Uint8Array(challenge)),
+    code_challenge_method: "s256"
+  })
+  location.assign(authorize)
 })
 
 bind(audit, async () => {

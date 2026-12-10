@@ -9,8 +9,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from http.client import HTTPException as HTTPClientError
 from http.client import HTTPSConnection
+from pathlib import Path
 
 from fastapi import HTTPException
+
+_SETTINGS_DIR = Path("/run/ultrahack-supabase")
 
 
 @dataclass(frozen=True)
@@ -24,12 +27,21 @@ class SupabaseAuditConfig:
         return f"https://{self.host}"
 
 
+def _setting(name: str, filename: str) -> str:
+    if name in os.environ:
+        return os.environ[name].strip()
+    try:
+        return (_SETTINGS_DIR / filename).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def audit_auth_config() -> SupabaseAuditConfig | None:
-    url = os.getenv("ULTRAHACK_SUPABASE_URL", "").strip().rstrip("/")
-    key = os.getenv("ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "").strip()
+    url = _setting("ULTRAHACK_SUPABASE_URL", "project_url").rstrip("/")
+    key = _setting("ULTRAHACK_SUPABASE_PUBLISHABLE_KEY", "publishable_key")
     allowed = frozenset(
         address.strip().casefold()
-        for address in os.getenv("ULTRAHACK_AUDIT_ALLOWED_EMAILS", "").split(",")
+        for address in _setting("ULTRAHACK_AUDIT_ALLOWED_EMAILS", "allowed_emails").split(",")
         if address.strip()
     )
     match = re.fullmatch(r"https://([a-z0-9-]+\.supabase\.co)", url)
