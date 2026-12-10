@@ -200,6 +200,9 @@ def test_held_out_topic_replay_uses_source_and_entity_context(client, scenario):
     historical = {item["title"]: item for item in snapshot()["topics"]}
     assert historical["Order P-817"]["id"] == topics["Order P-817"]["id"]
     assert [item["quote"] for item in historical["Order P-817"]["evidence"]] == [fixture["expected_evidence"]["Order P-817"][0]]
+    rewind = snapshot(valid_at=at("13:12").isoformat(), known_at=at("16:15", 20).isoformat())
+    earlier_order = next(item for item in rewind["topics"] if item["title"] == "Order P-817")
+    assert earlier_order["evidence"] == historical["Order P-817"]["evidence"]
     assert [item["title"] for item in snapshot(valid_at=at("13:01").isoformat())["topics"]] == ["Alder Point operating state"]
 
     delivery = next(item for item in topics["Order P-602"]["evidence"] if item["quote"] == "Delivery confirmed.")
@@ -333,7 +336,8 @@ def test_replay_claim_corrections_and_disputes_stay_traceable(client, scenario):
         return [{
             "quote": request["record"]["text"], "incident_id": incident["id"],
             "topic_id": incident["topics"][0]["id"] if incident["topics"] else None,
-            "title": "Relay status", "state_key": "availability", "reason": "Same relay and operating state",
+            "title": "Relay remains isolated" if request["record"]["text"] == texts[-1] else "Relay status",
+            "state_key": "availability", "reason": "Same relay and operating state",
         }]
 
     model = RecordedModel(respond)
@@ -361,6 +365,43 @@ def test_replay_claim_corrections_and_disputes_stay_traceable(client, scenario):
     }
     assert corrected["summary"][0]["claim_ids"] == [ids[2]]
     assert corrected["summary"][0]["text"] == texts[-1]
+    assert corrected["id"] == before["id"] and corrected["title"] != before["title"]
     assert corrected["evidence"][1]["status"] == "superseded"
     assert corrected["evidence"][1]["quote"] == texts[1]
     assert before == read("13:01")
+
+
+def test_empty_incident_and_new_discussion_without_object_or_conversation_match(client, scenario):
+    projection_id, _ = scenario({
+        "path": "teams/operations.json", "conversation": "Operations", "locator": "/messages/0",
+        "time": "13:00", "body": "Case A: Alder Point relay failed and switching is blocked.", "incident": "case-a",
+    })
+    scenario({
+        "path": "teams/resources.json", "conversation": "Resources", "locator": "/messages/0",
+        "time": "13:04", "body": "Case A: Please reserve two shelter vans for the field crew.",
+    })
+
+    def respond(request):
+        if request["record"]["path"].endswith("operations.json"):
+            return []
+        incident, = request["incidents"]
+        assert incident["topics"] == []
+        return [{
+            "quote": request["record"]["text"], "incident_id": incident["id"], "topic_id": None,
+            "title": "Shelter vans", "state_key": "request", "reason": "The request names Case A",
+        }]
+
+    scope = {"scenario_id": S1, "projection_id": projection_id, "known_at": at("23:00", 20).isoformat()}
+    early = {**scope, "valid_at": at("13:02").isoformat()}
+    incidents = client.get("/api/incident-topic-incidents", headers=AUTH, params=early).raise_for_status().json()
+    incident, = incidents["incidents"]
+    route = f"/api/incidents/{incident['id']}/topics"
+    assert client.get(route, params=early, headers=AUTH).raise_for_status().json()["projection_ready"] is False
+    result = project_topics(main.database(), S1, projection_id, RecordedModel(respond), Decimal(1), at("23:00", 20))
+    assert result["complete"] is True
+    empty = client.get(route, params=early, headers=AUTH).raise_for_status().json()
+    assert empty["projection_ready"] is True and empty["topics"] == []
+    latest = client.get(route, params={**scope, "valid_at": at("13:04").isoformat()},
+                        headers=AUTH).raise_for_status().json()
+    topic, = latest["topics"]
+    assert topic["title"] == "Shelter vans" and topic["status"] == "unconfirmed"
