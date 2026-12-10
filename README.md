@@ -40,21 +40,20 @@ flowchart TD
 
 | Use | API base | Access |
 | --- | --- | --- |
-| Read the shared S1 fixture | `https://ultrahack.lockedin.software/env/s1` | Read-only token |
+| Read the shared S1 fixture | `https://ultrahack.lockedin.software/env/s1` | Public, read-only |
 | Test imports or write claims | `https://ultrahack.lockedin.software/env/sandbox` | Sandbox token and a separate PostgreSQL database |
 
-Get the token for your environment through the team’s password manager. The
-sandbox already has the `grid-v1` profile and reference data.
+Get the sandbox token through the team’s password manager. The sandbox
+already has the `grid-v1` profile and reference data.
 
 ## Read one real S1 fact
 
-Set `ULTRAHACK_S1_TOKEN` to the read-only token. This query asks for the status
-of circuit `243-328` at **19:46 UTC** on the exercise timeline.
+Run this public query to read the status of circuit `243-328` at **19:46 UTC**
+on the exercise timeline.
 
 ```sh
 API_BASE=https://ultrahack.lockedin.software/env/s1
-printf 'header = "Authorization: Bearer %s"\n' "$ULTRAHACK_S1_TOKEN" |
-  curl --config - -fsSG "$API_BASE/api/facts" \
+curl -fsSG "$API_BASE/api/facts" \
   --data-urlencode 'fact_key=circuit:243-328.operating_status' \
   --data-urlencode 'scenario_id=SYN-2027-S1' \
   --data-urlencode 'projection_id=cdc6824a-649e-40da-82fa-1d512f20d54e' \
