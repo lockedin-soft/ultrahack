@@ -80,7 +80,8 @@ def replay(
             decisions.append(Decision(report, "review", "confirmation_required"))
             continue
 
-        active = [incident for incident in incidents if incident.closure is None]
+        active = [incident for incident in incidents if incident.closure is None
+                  and (report.kind != "restriction_lifted" or incident.kind == "restriction")]
         if report.follows:
             previous = by_report.get(report.follows)
             if previous is None or previous.closure is not None:

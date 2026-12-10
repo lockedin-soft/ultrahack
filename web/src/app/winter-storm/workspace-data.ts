@@ -17,7 +17,7 @@ export function withIncidentAssetStatuses(assets: ReadonlyMap<string, ReportedAs
     for (const report of incident.reports) {
       const value = report.action === 'impact'
         ? report.kind === 'restriction' ? 'restricted' : 'out_of_service'
-        : report.restores_supply ? 'in_service' : undefined;
+        : report.restores_supply || report.kind === 'restriction_lifted' ? 'in_service' : undefined;
       const status = value && reportedStatuses.get(value);
       if (!status) continue;
       const observedAt = report.occurred_at ?? report.available_at;

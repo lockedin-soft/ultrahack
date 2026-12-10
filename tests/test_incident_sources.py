@@ -29,6 +29,8 @@ def sources():
         reference("station:end", "station", ["End"], region="Wallonia"),
         reference("station:north", "station", ["Balen-Noord"], region="Flanders", display_name="Balen-Noord 150 kV"),
         reference("circuit:north", "circuit", ["150.158"], from_station_id="station:north", to_station_id="station:north"),
+        reference("station:bastogne", "station", ["Bastogne 220 kV"], region="Wallonia", display_name="Bastogne 220 kV"),
+        reference("circuit:la-roche", "circuit", ["220.135"], from_station_id="station:bastogne", to_station_id="station:end"),
         reference("circuit:a", "circuit", ["220.142"], from_station_id="station:city", to_station_id="station:end"),
         reference("circuit:b", "circuit", ["220.143"], from_station_id="station:city", to_station_id="station:end"),
     ]
@@ -227,3 +229,42 @@ def test_original_workbook_action_completion_is_visible_at_report_time():
     assert crisis["owner"] == "CM" and crisis["reported_status"] == "completed"
     assert crisis["closed_at"] is None and not crisis["status_history"]
     assert scope.workbook_action({**rows[0], "sha256": "unregistered"}) is None
+
+
+def test_original_workbook_switching_recovery_and_confirmed_circuit_fact():
+    source = sources()
+    workbook = source.policy["workbook"]
+    filename = DEFAULT_ROOT / workbook["path"]
+    raw = filename.read_bytes()
+    records = parse_dataset_source(DEFAULT_ROOT, filename, "logging", raw)
+    rows = {(record.conversation, record.source_time_text): {
+        "channel": "logging", "path": workbook["path"], "sha256": sha256(raw).hexdigest(),
+        "record_id": record.locator, "body": record.body, "metadata": record.metadata,
+        "source_time_text": record.source_time_text, "locator": record.locator, "interpretation": {},
+    } for record in records}
+    restricted = rows["SUD Bastogne 220 kV", "15h25"]
+    restricted["interpretation"] = {"kind": "occurrence", "name": "equipment_malfunction",
+                                     "modality": "observed", "occurrence_state": "open", "groupable": True}
+    available = rows["SUD Bastogne 220 kV", "18h20"]
+    reports = [source.report(restricted), source.report(available)]
+    assert reports[0].kind == "restriction"
+    assert reports[1].kind == "restriction_lifted"
+    (incident,), _ = replay(S1, reports, source.authorize)
+    assert incident.closure is None
+    markers = display_fields(incident, source.references.attributes)["phase_markers"]
+    assert markers[-1]["text"] == "Switching available again at Bastogne 220 kV."
+    for row, expected in ((restricted, "restricted"), (available, "in_service")):
+        (status, value), = source.workbook_operating_states(row)
+        assert (status.asset_id, value) == ("station:bastogne", expected)
+
+    blocked = {**available, "body": available["body"].replace("manoeuvres possibles", "manoeuvres pas possibles")}
+    assert source.report(blocked) is None
+
+    outage = rows["SUD 220.135 La Roche", "15h42"]
+    outage["interpretation"] = {"kind": "property", "name": "operating_status", "value": "out_of_service",
+                                 "subject": "220.135 Bastogne-La Roche", "modality": "asserted"}
+    assert source.report(outage) is None
+    (status, value), = source.workbook_operating_states(outage)
+    assert (status.asset_id, value, status.at) == (
+        "circuit:la-roche", "out_of_service", datetime(2027, 1, 19, 14, 42, tzinfo=UTC),
+    )

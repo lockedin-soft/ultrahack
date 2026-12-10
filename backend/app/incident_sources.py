@@ -24,6 +24,11 @@ _CAPABILITY_LOSS = re.compile(
     r"remote switching (?:is )?(?:unavailable|impossible)|bediening op afstand (?:is )?onmogelijk)\b",
     re.I,
 )
+_SWITCHING_AVAILABLE = re.compile(
+    r"\b(?:man[œo]euvres?(?: à distance)? (?:de nouveau )?possibles?|"
+    r"(?:remote )?switching (?:is )?(?:now )?(?:available|possible again|restored)|"
+    r"bediening op afstand (?:is )?(?:weer )?mogelijk)\b", re.I,
+)
 _REPORTED_LOSS = re.compile(
     r"\b(?:déclench(?:é|ée|és|ées)|mislukte\s+(?:wi|herinschakeling)|spanningsloos|"
     r"hors service|buiten dienst|uitgevallen|out of service|tripped|failed reclos(?:e|ure))\b",
@@ -97,21 +102,24 @@ class IncidentSources:
         return {entry["region"]} if entry.get("region") else set()
 
     def authorize(self, report: Report) -> bool:
-        if report.actor.startswith("workbook:"):
-            cell = report.actor.removeprefix("workbook:")
+        return self.authorize_assets(report.actor, report.subjects)
+
+    def authorize_assets(self, actor: str, subjects: tuple[str, ...]) -> bool:
+        if actor.startswith("workbook:"):
+            cell = actor.removeprefix("workbook:")
             areas = self.policy.get("workbook", {}).get("cells", {}).get(cell)
             if areas is None:
                 return False
         else:
-            role = self.references.roster_role(self.scenario_id, report.actor)
+            role = self.references.roster_role(self.scenario_id, actor)
             if role in self.policy.get("global_roles", ()):
                 return True
             areas = self.policy.get("regional_roles", {}).get(role)
             if areas is None:
-                return report.actor in self.legacy
+                return actor in self.legacy
         # A corridor can span both operational areas. A regional lead must
         # cover at least one endpoint of every affected asset.
-        return not areas or all(self._areas(subject).intersection(areas) for subject in report.subjects)
+        return not areas or all(self._areas(subject).intersection(areas) for subject in subjects)
 
     def _workbook_cells(self, row) -> dict[str, str] | None:
         workbook = self.policy.get("workbook", {})
@@ -244,12 +252,22 @@ class IncidentSources:
                 if (scope := self._description_scope(row, entry, asset, entry.description))]
 
     def workbook_operating_states(self, row) -> list[tuple[WorkbookStatusScope, str]]:
-        if not (entry := self.workbook_entry(row)) or not (report := self.report(row)) or not self.authorize(report):
+        result = row["interpretation"] or {}
+        if not (entry := self.workbook_entry(row)) or self._non_original(row, result):
+            return []
+        report = self._workbook_report(row, result, entry)
+        if report is None:
+            return self._workbook_circuit_outage(row, result, entry)
+        if not self.authorize(report):
             return []
         if report.restores_supply:
             return [(scope, "in_service") for asset in report.subjects
                     if (scope := self._description_scope(row, entry, asset, entry.description))]
-        if report.action != "impact" or report.kind != "operational_impact":
+        if report.kind in {"restriction", "restriction_lifted"}:
+            value = "restricted" if report.kind == "restriction" else "in_service"
+            return [(scope, value) for asset in report.subjects
+                    if (scope := self._description_scope(row, entry, asset, row["metadata"]["sheet"]))]
+        if report.action != "impact":
             return []
         outages = []
         for asset in report.subjects:
@@ -266,6 +284,23 @@ class IncidentSources:
                     outages.append((scope, "out_of_service"))
         return outages
 
+    def _workbook_circuit_outage(self, row, result: dict, entry: WorkbookEntry) -> list[tuple[WorkbookStatusScope, str]]:
+        # An authorized workbook observation can establish the asset state
+        # before the replay has an accepted occurrence to open the incident.
+        if (entry.status != "open" or result.get("kind") != "property"
+                or result.get("name") != "operating_status" or result.get("value") != "out_of_service"
+                or result.get("modality") not in _FACTUAL or _RECOVERED_TRIP.search(entry.description)):
+            return []
+        named = self._assets(result.get("subject") or "", prefer_circuits=True)
+        loss_clauses = _assertion_clauses(entry.description, {"start": 0, "end": len(entry.description)})
+        affected = {asset for _, clause in loss_clauses if _workbook_impact(clause) == "operational_impact"
+                    for asset in self._assets(clause, prefer_circuits=True) if asset.startswith("circuit:")}
+        subjects = tuple(sorted(named.intersection(affected)))
+        if not subjects or not self.authorize_assets(f"workbook:{entry.cell}", subjects):
+            return []
+        return [(scope, "out_of_service") for asset in subjects
+                if (scope := self._description_scope(row, entry, asset, entry.description))]
+
     def _subjects(self, result: dict, row, entry: WorkbookEntry | None) -> tuple[str, ...]:
         grounded = result.get("resolved_subject_id")
         subjects = {grounded} if result.get("resolved_subject_type") in _ASSETS and grounded else set()
@@ -278,12 +313,15 @@ class IncidentSources:
                 subjects.update(self._assets(row["metadata"]["sheet"]))
         return tuple(sorted(subjects))
 
+    def _non_original(self, row, result: dict) -> bool:
+        meta = row["metadata"]
+        return (row["channel"] == "eecomm" or self._action_sheet(row) or bool(meta.get("snapshot") or meta.get("draft"))
+                or result.get("origin", {}).get("type") in {"copy_of", "snapshot_entry"}
+                or result.get("grouping", {}).get("reason") == "non_original_report")
+
     def report(self, row) -> Report | None:
         result = row["interpretation"] or {}
-        meta = row["metadata"]
-        if (row["channel"] == "eecomm" or self._action_sheet(row) or meta.get("snapshot") or meta.get("draft")
-                or result.get("origin", {}).get("type") in {"copy_of", "snapshot_entry"}
-                or result.get("grouping", {}).get("reason") == "non_original_report"):
+        if self._non_original(row, result):
             return None
         entry = self.workbook_entry(row)
         if entry:
@@ -301,10 +339,18 @@ class IncidentSources:
         if (result.get("kind") == "occurrence" and result.get("modality") in _FACTUAL and result.get("groupable")
                 and (result.get("name") == "service_restoration" or result.get("occurrence_state") == "closed")):
             restored = self._status_assets(entry.description, scope, _POWER_RESTORED)
+        switching = None
+        if entry.status in {"open", "info"} and any(
+                _SWITCHING_AVAILABLE.search(clause) and not _NEGATION.search(clause)
+                for _, clause in _assertion_clauses(entry.description, scope)):
+            switching = self.workbook_status_scope(row)
         if entry.closure:
             action, kind = "close", "incident_closure"
         elif restored:
             action, kind = "update", "service_restoration"
+        elif switching and switching.asset_id.startswith("station:"):
+            restored = {switching.asset_id}
+            action, kind = "update", "restriction_lifted"
         elif (entry.status == "open" and impact and not _RECOVERED_TRIP.search(entry.description)
               and (result.get("kind") == "occurrence" and result.get("name") != "service_restoration"
                    and result.get("modality") in _FACTUAL
@@ -324,7 +370,7 @@ class IncidentSources:
             actor=f"workbook:{entry.cell}", action=action, kind=kind,
             subjects=tuple(sorted(subjects | outage_stations)),
             evidence=Evidence(row["path"], row["locator"], row["body"], row["record_id"]),
-            reference=entry.reference, restores_supply=action == "update", outage_stations=tuple(sorted(outage_stations)),
+            reference=entry.reference, restores_supply=kind == "service_restoration", outage_stations=tuple(sorted(outage_stations)),
         )
 
     def _interpreted_report(self, row, result: dict) -> Report | None:
