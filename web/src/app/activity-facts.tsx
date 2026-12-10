@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react';
+import { CitationPreview } from '@/components/CitationPreview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -56,6 +57,7 @@ function Report({ report, summarizes }: { report: FactReport; summarizes: boolea
           )}
         </header>
         <p className="text-sm wrap-anywhere whitespace-pre-wrap">{report.message}</p>
+        {report.citation && <CitationPreview citation={report.citation} className="justify-self-start" />}
       </article>
     </li>
   );

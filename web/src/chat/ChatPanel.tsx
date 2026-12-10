@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
-import { SendIcon, SparkleIcon, XIcon } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
+import { ChevronRight, SendIcon, SparkleIcon, XIcon } from 'lucide-react';
+import type { SourceCitation } from '@/app/winter-storm/citations';
+import { CitationPreview } from '@/components/CitationPreview';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -10,10 +12,11 @@ import {
   MessageScrollerProvider, MessageScrollerViewport,
 } from '@/components/ui/message-scroller';
 import { Separator } from '@/components/ui/separator';
+import { Pressable } from '@/components/ui/pressable';
 
 export type ChatAnswer = {
   sentences: readonly { text: string; refs: readonly string[] }[];
-  sources: Readonly<Record<string, { label: string; time: string }>>;
+  sources: Readonly<Record<string, SourceCitation | (Omit<SourceCitation, 'at'> & { time: string })>>;
 };
 
 export type ChatPanelProps = {
@@ -137,7 +140,12 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
 
 function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels'] }) {
   const { answer } = turn;
-  const order = answer ? [...new Set(answer.sentences.flatMap(({ refs }) => refs))] : [];
+  const sources = Object.fromEntries(Object.entries(answer?.sources ?? {}).map(
+    ([id, source]) => [id, 'at' in source ? source : { ...source, at: source.time }],
+  ));
+  const sourcesHeading = useId();
+  const order = answer ? [...new Set(answer.sentences.flatMap(({ refs }) => refs))]
+    .filter((ref) => Object.hasOwn(sources, ref)) : [];
   return (
     <MessageGroup>
       <Message align="end">
@@ -154,21 +162,37 @@ function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels
               <Bubble variant="ghost">
                 <BubbleContent aria-live="polite" className="text-ui text-foreground">
                   {answer.sentences.map(({ text, refs }, index) => (
-                    <span key={index}>{text}{refs.map((ref) => (
-                      <sup key={ref} className="t ml-0.5 text-3xs text-muted-foreground">[{order.indexOf(ref) + 1}]</sup>
-                    ))}{' '}</span>
+                    <span key={index}>{text}{refs.map((ref) => {
+                      const number = order.indexOf(ref) + 1;
+                      if (!number) return null;
+                      const source = sources[ref];
+                      return (
+                        <CitationPreview key={ref} citation={source} side="left" trigger={(
+                          <Button variant="outline" size="xs" className="t ml-1 align-baseline"
+                            aria-label={`Preview source ${number} for ${source.label}`}>
+                            {number}
+                          </Button>
+                        )} />
+                      );
+                    })}{' '}</span>
                   ))}
                 </BubbleContent>
               </Bubble>
               {order.length > 0 && (
                 <>
                   <Separator />
-                  <ol aria-label={labels.sources} className="m-0 flex list-none flex-col gap-1 p-0">
+                  <h3 id={sourcesHeading} className="text-xs text-text-secondary">{labels.sources}</h3>
+                  <ol aria-labelledby={sourcesHeading} className="m-0 flex list-none flex-col gap-1 p-0">
                     {order.map((ref, index) => (
-                      <li key={ref} className="flex gap-2 text-xs leading-normal text-muted-foreground">
-                        <span className="t w-5.5 flex-none">[{index + 1}]</span>
-                        <span className="t flex-none">{answer.sources[ref].time}</span>
-                        <span className="min-w-0 wrap-anywhere">{answer.sources[ref].label}</span>
+                      <li key={ref}>
+                        <CitationPreview citation={sources[ref]} side="left" trigger={(
+                          <Pressable className="grid min-h-9 w-full grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 rounded-sm px-2 py-1 text-left text-xs hover:bg-accent">
+                            <span className="t text-muted-foreground">[{index + 1}]</span>
+                            <time className="t text-text-secondary">{sources[ref].at}</time>
+                            <span className="wrap-anywhere">{sources[ref].label}</span>
+                            <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                          </Pressable>
+                        )} />
                       </li>
                     ))}
                   </ol>

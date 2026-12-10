@@ -646,3 +646,40 @@ pmtiles extract https://build.protomaps.com/20261208.pmtiles web/public/tiles/ul
 
 The extract is Git-ignored. The app prefers a readable local extract. If
 the extract is unavailable, the bundled basemap and map overlays still render.
+
+### S1 analysis workspace
+
+Open **Analysis** in the workspace navigation or visit `/#/analysis`. The
+workspace uses the S1 replay clock and runs read-only investigations over the
+loaded projection. It can assemble maps, timelines, evidence tables, metric
+cards, bar charts, and comparisons between two replay times. Numeric units
+come from the ontology. The fact tool can also count matching facts by value,
+so the agent can chart status counts on projections with categorical data.
+Open a reference from an answer or panel to see the original file, locator,
+and excerpt when available. Count references collect the original sources
+behind the count and show when only some of the counted facts have a source.
+The shared citation preview can open bundled S1 conversations, workbook rows,
+and EECOMM PDFs. The viewer clips conversation and workbook context to the
+citation's replay time.
+
+To regenerate the preview assets from the read-only exercise data, run
+`python scripts/build_winter_storm_sources.py` and
+`python -m scripts.build_winter_storm_documents` from the repository root.
+The document generator requires `pdftoppm`.
+
+Configure these variables on the API server:
+
+| Variable | Purpose |
+| --- | --- |
+| `ULTRAHACK_AGENT_API_KEY` | Server-side OpenRouter key for analysis requests. |
+| `ULTRAHACK_AGENT_MODEL` | OpenRouter model that supports multi-turn function calling. |
+| `ULTRAHACK_AGENT_PROVIDER` | Optional exact OpenRouter provider endpoint tag. |
+| `ULTRAHACK_AGENT_DATABASE_URL` | Optional read connection to the PostgreSQL instance that holds S1. Defaults to the app database. |
+| `ULTRAHACK_AGENT_PROJECTION_ID` | Optional S1 projection override. Defaults to the same pinned ID as the dashboard. |
+
+The default replay freezes the knowledge cutoff at `2027-01-20T00:00:00Z`.
+Use a projection with imported S1 source evidence available by that cutoff.
+The server sends the selected question and bounded tool results to the
+configured model. The browser uses its existing workspace session to call the
+analysis API. The loopback-only Vite development proxy can reuse the local
+import bearer in the same way as the incident read.

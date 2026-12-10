@@ -18,7 +18,7 @@ import { useReplaySnapshot, useWinterStormFacts } from '@/map/use-winter-storm-f
 import { readReplayHistory, type FactDetail } from '@/map/winter-storm-facts';
 import { ActivityReplay } from './activity-replay';
 import { Wordmark } from './icons';
-import { workspaceCopy as copy } from './workspace-copy';
+import { workspaceCopy as copy, workspaceScreenHref } from './workspace-copy';
 import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
 import { readIncidents } from './winter-storm/incident-api';
 import { winterStorm } from './winter-storm/replay';
@@ -35,6 +35,10 @@ const replaySpeeds = [15, 30, 120];
 const replayDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const incidentHash = '#/incidents/';
 
+function screenRoute() {
+  return copy.screens.find(({ id }) => workspaceScreenHref(id) === window.location.hash)?.id ?? 'dashboard';
+}
+
 function incidentRoute() {
   if (!window.location.hash.startsWith(incidentHash)) return {};
   const [encoded, query] = window.location.hash.slice(incidentHash.length).split('?', 2);
@@ -47,7 +51,7 @@ function incidentRoute() {
 }
 
 export function App({ account }: { account: WorkspaceAccount | null }) {
-  const [screen, setScreenState] = useState(copy.screens[0].id);
+  const [screen, setScreenState] = useState(screenRoute);
   const [incidentId, setIncidentId] = useState(() => incidentRoute().id);
   const [now, setNow] = useState(() => incidentRoute().at ?? seconds(winterStorm.initial));
   const floating = screen === 'map';
@@ -60,7 +64,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     const onHash = () => {
       const { id, at } = incidentRoute();
       setIncidentId(id);
-      if (id) setScreenState('dashboard');
+      setScreenState(screenRoute());
       if (at !== undefined) setNow(at);
     };
     window.addEventListener('hashchange', onHash);
@@ -89,10 +93,10 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(30);
   const setScreen = (id: string) => {
-    closeIncident();
     setPlaying(false);
     setCrisisPlaying(false);
-    setScreenState(id);
+    window.location.hash = workspaceScreenHref(id);
+    if (id !== 'analysis') setScreenState(id);
   };
   const minute = now / 60;
   const clockMinute = Math.floor(now / 60);

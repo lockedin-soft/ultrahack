@@ -1,4 +1,5 @@
 import { ArrowRight, CircleCheck, GitFork } from 'lucide-react';
+import { CitationPreview } from '@/components/CitationPreview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -50,6 +51,7 @@ function Room({ incident, conflict, now, onOpenIncident }: {
               <p className="text-2xs text-muted-foreground">Version {index === 0 ? 'A' : 'B'} · <span className="t">{report.at}</span></p>
               <p className="t text-title leading-tight text-foreground">{report.value}</p>
               <p className="text-2xs break-words text-text-tertiary">{report.source}</p>
+              {report.citation && <CitationPreview citation={report.citation} className="mt-1 justify-self-start" />}
             </div>
           ))}
         </div>

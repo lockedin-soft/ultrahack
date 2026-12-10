@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 COPY web/package.json web/package.json
 RUN npm ci
 COPY data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json data/1_dataset_for_teams/grid/Belgium_synthetic_named.geo.json
+COPY data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/eecomm data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/eecomm
 COPY data/ontology/scenario-claims.json data/ontology/scenario-claims.json
 COPY web web
 ARG VITE_MAP_TILES_URL

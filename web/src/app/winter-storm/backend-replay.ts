@@ -1,6 +1,7 @@
 import type { Crisis, IncidentConflict, LogEntry } from '@/incident/model';
 import type { gridSubjects } from '@/map/reported-assets';
-import { reportSource, reportTime, sourceTime, type FactDetail, type FactEvidence, type FactValue } from '@/map/winter-storm-facts';
+import { reportCitation, reportSource, reportTime, sourceTime, type FactDetail, type FactEvidence, type FactValue } from '@/map/winter-storm-facts';
+import type { SourceCitation } from './citations';
 export type FactReport = {
   id: string;
   at: string;
@@ -9,6 +10,7 @@ export type FactReport = {
   message: string;
   reporter?: string;
   hidden?: boolean;
+  citation?: SourceCitation;
 };
 
 const exerciseDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'Europe/Brussels' });
@@ -57,7 +59,8 @@ export function activityFactsFromHistory(date: string, history: readonly FactDet
       const at = visibleClock(observedTime(report), date);
       if (!at) return [];
       return [{ id: report.id, at, kind: reportKind(report), source: report.provenance.citation?.locator ?? subject,
-        reporter: reportSource(report), message: report.provenance.citation?.quote ?? `${property} · ${valueText(report.value)}` }];
+        reporter: reportSource(report), message: report.provenance.citation?.quote ?? `${property} · ${valueText(report.value)}`,
+        citation: reportCitation(report, at) }];
     }).sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
     const conflicts = detail.conflicts.flatMap((conflict) => {
       const openedAt = visibleClock(conflict.observed_at, date);
@@ -88,16 +91,17 @@ export function withBackendReports(
         kind: reportKind(report),
         original: report.provenance.citation?.quote,
         source: reportSource(report),
+        citation: reportCitation(report, at),
       } });
     }
     for (const pair of detail.conflicts) {
       const openedAt = visibleClock(pair.observed_at, crisis.date);
       if (!openedAt) continue;
       const subject = subjects.get(pair.sides[0].subject_id);
-      const toReport = (report: FactEvidence) => ({
-        at: visibleClock(observedTime(report), crisis.date) ?? openedAt,
-        value: valueText(report.value), source: reportSource(report),
-      });
+      const toReport = (report: FactEvidence) => {
+        const at = visibleClock(observedTime(report), crisis.date) ?? openedAt;
+        return { at, value: valueText(report.value), source: reportSource(report), citation: reportCitation(report, at) };
+      };
       conflicts.push({ assetId: subject?.id, conflict: {
         id: pair.id, subject: subjectLabel(pair.sides[0], subjects), property: pair.sides[0].property.replaceAll('_', ' '),
         reports: [toReport(pair.sides[0]), toReport(pair.sides[1])], openedAt, backend: true,

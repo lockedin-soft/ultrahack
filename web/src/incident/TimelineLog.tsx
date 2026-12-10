@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ClipboardList, EyeOff, FileText, Mail, Megaphone, MessageSquare, Mic, Newspaper, Phone, Search, StickyNote, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { CitationPreview } from '@/components/CitationPreview';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Pressable } from '@/components/ui/pressable';
 import { Slider } from '@/components/ui/slider';
@@ -136,6 +137,11 @@ export function TimelineLog({ entries, phases, start, end, now, onSeek, onScrubS
                       <span className="truncate">{entry.source}</span>
                     </span>
                   </Pressable>
+                  {open && entry.citation && (
+                    <div className="bg-accent pb-3 ps-28 pe-4">
+                      <CitationPreview citation={entry.citation} />
+                    </div>
+                  )}
                 </li>
               );
             })}

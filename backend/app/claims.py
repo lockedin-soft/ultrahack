@@ -526,7 +526,8 @@ def _decision(row: Any) -> dict[str, Any]:
             "valid_at": iso(row["valid_at"]), "known_at": iso(row["recorded_at"])}
 
 
-def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, version: str) -> dict | None:
+def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, version: str,
+                  *, include_provenance: bool = False) -> dict | None:
     current = max(
         (row for row in evidence.rows if evidence.active(row, valid_at, known_at)),
         key=lambda r: (r["observed_at"], r["recorded_at"], r["fact_version_id"]),
@@ -534,7 +535,8 @@ def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, ve
     )
     if current is None:
         return None
-    dashboard = loads(current["provenance_json"], {}).get("dashboard_figure")
+    provenance = loads(current["provenance_json"], {})
+    dashboard = provenance.get("dashboard_figure")
     scope = {"scope": dashboard.get("scope"), "scope_label": dashboard.get("label"),
              "approximate": dashboard.get("approximate") is True} if isinstance(dashboard, dict) else {}
     return {
@@ -547,12 +549,13 @@ def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, ve
         "configuration_version": version,
         "label": current["fact_label"],
         "claim_id": current["id"],
+        **({"provenance": provenance} if include_provenance else {}),
         **scope,
     }
 
 
 def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str,
-               *, include_press: bool = False) -> dict:
+               *, include_press: bool = False, include_provenance: bool = False) -> dict:
     from .relevance_store import latest_for_records, public_for_claims, public_summary
 
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
@@ -562,7 +565,7 @@ def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: d
         facts = [
             {"fact_key": key, **fact}
             for key, evidence in reported_evidence_by_key(conn, params)
-            if (fact := _current_fact(evidence, valid_at, known_at, version)) is not None
+            if (fact := _current_fact(evidence, valid_at, known_at, version, include_provenance=include_provenance)) is not None
         ]
         assessments = public_for_claims(conn, (fact["claim_id"] for fact in facts), version, known_at)
         press = {}

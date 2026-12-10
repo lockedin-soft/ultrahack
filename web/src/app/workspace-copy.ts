@@ -1,5 +1,9 @@
 import type { Screen } from '@/navigation';
 
+export function workspaceScreenHref(id: string) {
+  return id === 'dashboard' ? '#/' : `#/${id}`;
+}
+
 export const workspaceCopy = {
   replay: {
     region: 'Replay', play: 'Play replay', pause: 'Pause replay', seek: 'Replay time', end: 'End',
@@ -12,6 +16,7 @@ export const workspaceCopy = {
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'map', label: 'Map' },
     { id: 'activity', label: 'Activity' },
+    { id: 'analysis', label: 'Analysis' },
     { id: 'settings', label: 'Settings' },
   ] satisfies Screen[],
   search: { placeholder: 'Search...', label: 'Search everything' },

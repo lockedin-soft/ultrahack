@@ -1,3 +1,4 @@
+import { CitationPreview } from '@/components/CitationPreview';
 import { ChevronDown, GitFork } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -83,6 +84,7 @@ function ConflictCard({ conflict, open = false, settled = false }: { conflict: I
               <p className="text-2xs text-muted-foreground">Source {index === 0 ? 'A' : 'B'} · <span className="t">{report.at}</span></p>
               <p className="mt-1 text-ui font-semibold text-foreground">{report.value}</p>
               <p className="mt-0.5 text-2xs break-words text-text-tertiary">{report.source}</p>
+              {report.citation && <CitationPreview citation={report.citation} className="mt-2" />}
             </div>
           ))}
           {(conflict.impact || conflict.suggestion) && (
