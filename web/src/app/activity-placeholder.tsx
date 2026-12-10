@@ -12,7 +12,17 @@ const end = seconds(WINTER_STORM.end);
 const defaultTime = seconds(WINTER_STORM.initial);
 const events = WINTER_STORM_ACTIVITY.map(({ id, at, title, original, source, sender, lang, disputed, kind }) => {
   const Icon = SOURCE_ICON[kind];
-  return { id, time: seconds(at), text: title, original, source, reporter: sender, language: lang, disputed, icon: <Icon /> };
+  return {
+    id,
+    time: seconds(at),
+    text: kind === 'log' ? title.replaceAll(' · ', '\n') : title,
+    original: original?.replaceAll(' · ', '\n'),
+    source: source.replaceAll(' · ', ', '),
+    reporter: sender,
+    language: lang,
+    disputed,
+    icon: <Icon />,
+  };
 });
 const milestoneLabels: Record<string, string> = {
   '13:45': 'Code orange',
@@ -33,7 +43,7 @@ const labels = {
   restart: 'Replay from the start',
   end: 'Back to end',
   complete: 'End of recording',
-  status: (time: string) => `Replay · ${time} · read-only`,
+  status: (time: string) => `Read-only replay at ${time}`,
   helpTitle: 'About replay',
   help: 'Press play or drag the white line to see earlier events. Back to end shows the last state.',
   log: 'Log',

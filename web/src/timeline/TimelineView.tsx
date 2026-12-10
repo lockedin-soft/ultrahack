@@ -122,7 +122,6 @@ export function TimelineView({
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h1 id={titleId} className="text-xl">{labels.title}</h1>
         <div className="flex flex-wrap items-center gap-2 rounded-sm border border-line-strong bg-secondary px-2 py-1 text-ui text-text-secondary">
-          <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
           <span>{time >= end ? labels.complete : labels.status(timeLabel)}</span>
           {time < end && <Button variant="outline" size="xs" onClick={() => seek(end)}>{labels.end}</Button>}
         </div>
@@ -234,8 +233,8 @@ export function TimelineView({
                         </span>
                       </span>
                       <span className="col-start-2 row-start-2 grid min-w-0 text-ui text-muted-foreground narrow:col-start-3 narrow:row-start-1 narrow:text-right">
-                        {event.reporter && <span className="truncate text-text-secondary">{event.reporter}</span>}
-                        <span className="truncate" title={event.source}>{event.source}</span>
+                        {event.reporter && <span className="wrap-anywhere text-text-secondary">{event.reporter}</span>}
+                        <span className="wrap-anywhere">{event.source}</span>
                       </span>
                       <ChevronDown aria-hidden="true" className={cn('col-start-3 row-start-1 size-4 text-muted-foreground narrow:col-start-4', expanded && 'rotate-180')} />
                     </Pressable>
