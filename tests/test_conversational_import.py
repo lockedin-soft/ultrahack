@@ -374,6 +374,10 @@ def test_document_import_preserves_structure_clocks_and_file_outcomes(client, da
         def complete(self, messages):
             request = json.loads(messages[1]["content"])
             current = request["current"]
+            if current["metadata"].get("snapshot") or current["metadata"].get("draft"):
+                assert request["evidence_only"] is True and request["properties"] == {}
+            else:
+                assert not request.get("evidence_only") and "operating_status" in request["properties"]
             calls.append(current["record_id"])
             body = current["body"]
             candidate = None

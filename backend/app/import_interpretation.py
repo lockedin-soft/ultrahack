@@ -69,6 +69,13 @@ Drafts describe proposed communication; don't treat it as sent. Snapshot publica
 observation time; repeated entries aren't independent observations. Leave unsupported times and origin unknown.
 Metadata gives locators and context only. Only passages in body can support claims.
 """
+EVIDENCE_ONLY_PROMPT = """
+The current source is evidence-only. Extract source-stated occurrences, communications, relations,
+and work; never emit kind property or observations. Cite a current line and name the semantic type.
+Omit value unless it is a necessary verbatim excerpt. Preserve explicit corrections, source references,
+and work or incident identifiers where the line supports them. Do not infer links from a repeated entry.
+A snapshot is a report, not a new field observation; a draft is not proof of sending or completion.
+"""
 
 
 class References:
@@ -209,6 +216,10 @@ def _event_date(phrase: str | None) -> str | None:
     return None
 
 
+def _evidence_only(record: Any) -> bool:
+    return bool(record.channel == "eecomm" or record.metadata.get("draft") or record.metadata.get("snapshot"))
+
+
 def messages(current: Any, context: list, config: dict, references: References) -> list[dict[str, str]]:
     def content(record):
         return {"record_id": record.id, "locator": record.locator, "body": record.body,
@@ -224,6 +235,10 @@ def messages(current: Any, context: list, config: dict, references: References) 
         if _monitoring_row(current):
             payload["time_policy_version"] = MONITORING_TIME_VERSION
         system += DOCUMENT_PROMPT
+    if _evidence_only(current):
+        payload["evidence_only"] = True
+        payload["properties"] = {}
+        system += EVIDENCE_ONLY_PROMPT
     return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)}]
 
@@ -352,7 +367,7 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
-                and not (record.metadata.get("draft") or record.metadata.get("snapshot") or record.channel == "eecomm")
+                and not _evidence_only(record)
                 and can_assert_fact and not relay and not qualifier
                 and (corrects is not None or not CORRECTION.search(line)))
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,
