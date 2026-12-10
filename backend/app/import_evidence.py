@@ -423,6 +423,58 @@ def prepare_extraction(engine: Engine, run_id: UUID, record_id: str, context_ids
     )}
 
 
+_BROWSE_EVIDENCE = text("""
+    WITH receipts AS (
+        SELECT e.id, e.record_id, e.imported_at
+        FROM import_extractions AS e
+        JOIN import_runs AS u ON u.id = e.run_id
+        WHERE u.projection_id = :projection_id AND e.imported_at <= :known_at
+    ), page AS (
+        SELECT r.id, r.dataset_id, r.path, r.sha256, r.channel, r.locator, r.body,
+               r.source_time, r.source_time_text
+        FROM import_records AS r
+        JOIN import_runs AS first_run ON first_run.id = r.first_run_id
+        WHERE r.scenario_id = :scenario_id AND r.id > :after AND r.imported_at <= :known_at
+          AND (r.source_time IS NULL OR r.source_time <= :valid_at)
+          AND (first_run.projection_id = :projection_id
+               OR EXISTS (SELECT 1 FROM receipts AS e WHERE e.record_id = r.id))
+        ORDER BY r.id
+        LIMIT :fetch
+    )
+    SELECT p.*, COALESCE(i.items, '[]'::jsonb) AS interpretations
+    FROM page AS p
+    CROSS JOIN LATERAL (
+        SELECT jsonb_agg(
+            jsonb_build_object('interpretation', c.interpretation, 'claim_id', c.claim_id)
+            ORDER BY e.imported_at, e.id, c.ordinal
+        ) AS items
+        FROM receipts AS e JOIN import_candidates AS c ON c.extraction_id = e.id
+        WHERE e.record_id = p.id AND c.interpretation IS NOT NULL
+    ) AS i
+    ORDER BY p.id
+""")
+
+
+def browse_source_evidence(
+    engine: Engine, scenario_id: str, projection_id: str, valid_at: datetime, known_at: datetime,
+    after: str | None, limit: int,
+) -> dict:
+    scope = {"scenario_id": scenario_id, "projection_id": projection_id}
+    params = {**scope, "valid_at": valid_at, "known_at": known_at, "after": after or "", "fetch": limit + 1}
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        if conn.execute(text("SELECT 1 FROM projections WHERE id = :projection_id"), scope).scalar_one_or_none() is None:
+            raise HTTPException(404, "projection not found")
+        records = [dict(row) for row in conn.execute(_BROWSE_EVIDENCE, params).mappings()]
+    next_after = None
+    if len(records) > limit:
+        records.pop()
+        next_after = records[-1]["id"]
+    for record in records:
+        record["source_time"] = iso(record["source_time"])
+    return {**scope, "observation_time": iso(valid_at), "knowledge_time": iso(known_at),
+            "records": records, "next_after": next_after}
+
+
 def _reject_constant(_value: str):
     raise ValueError("non-finite JSON number")
 

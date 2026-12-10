@@ -57,6 +57,12 @@ curl -X POST http://127.0.0.1:8080/api/claims \
 curl 'http://127.0.0.1:8080/api/facts/asset-1.status?scenario_id=scenario-a'
 ```
 
+List current reported facts without supplying a key:
+`GET /api/facts?scenario_id=…&projection_id=…&valid_at=…&known_at=…`.
+The list requires an explicit projection and returns one surviving report per
+`fact_key`, ordered by key. Both `GET /api/facts?fact_key=…` and
+`GET /api/facts/{fact_key}` still return the report, its evidence and conflicts.
+
 `/api/claims/{id}/retract` records a retraction without deleting evidence. Fact
 reads fall back to the latest surviving observation; historical reads before
 the retraction do not show it.
@@ -183,6 +189,19 @@ automatically. A failed or budget-stopped run exits nonzero and keeps the
 evidence already written. Use the reported `projection_id` for fact reads:
 `valid_at` cannot see a report before it was available in exercise time, and
 `known_at` cannot see it before the actual import.
+
+Browse saved source records with `GET /api/source-evidence` and the same
+scenario, projection and clock parameters. Supply the `ULTRAHACK_IMPORT_TOKEN`
+as a bearer token. Records include recovered text, file path, version hash and
+record locator. The read includes records first registered in this projection
+or with an extraction receipt in it by `known_at`. It excludes source times
+after `valid_at`; a missing source time stays unknown. Saved interpretations
+include their modality and citations; `claim_id: null` means that
+interpretation did not project a claim. A plan or request in this evidence
+list is not a reported fact.
+
+Pages default to 50 records (`limit` 1–100). Pass `next_after` as `after` for
+the next page, keeping the scope and clocks fixed; `null` marks the last page.
 
 In PostgreSQL, join `import_extractions.record_id` to `import_records.id`
 for the file version, record clock and text, and `import_candidates.extraction_id`

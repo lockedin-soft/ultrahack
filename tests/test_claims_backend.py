@@ -75,9 +75,30 @@ def test_claims_are_bitemporal_and_scenario_scoped(client: TestClient):
         "/api/facts/shared-asset.status",
         params={"scenario_id": "one", "projection_id": projection, "valid_at": "2026-01-01T00:01:00Z"},
     )
+    scope = {"scenario_id": "one", "projection_id": projection, "valid_at": "2026-01-01T00:01:00Z"}
+
+    def listed(**overrides):
+        return client.get("/api/facts", params={**scope, **overrides}).raise_for_status().json()["facts"]
+
+    assert listed(known_at="2026-01-01T00:00:59Z") == []
+    assert listed(known_at="2026-01-01T00:02:00Z", valid_at="2025-12-31T23:59:59Z") == []
+    assert listed(known_at="2026-01-01T00:02:00Z") == [{"fact_key": "shared-asset.status", **query.json()["fact"]}]
+    assert listed() == [{"fact_key": "shared-asset.status", **late_query.json()["fact"]}]
+    assert listed(scenario_id="two") == [{"fact_key": "shared-asset.status", **other.json()["fact"]}]
+    keyed = client.get("/api/facts", params={**scope, "fact_key": "shared-asset.status",
+                                             "known_at": late_query.json()["knowledge_time"]})
+    assert keyed.raise_for_status().json() == late_query.json()
+    assert client.get("/api/facts", params={"scenario_id": "one"}).status_code == 422
     assert late_query.json()["fact"]["value"] == "stopped"
     assert {e["id"] for e in late_query.json()["evidence"]} == {first["claim"]["id"], late["claim"]["id"]}
     assert [e["id"] for e in other.json()["evidence"]] == [second["claim"]["id"]]
+    client.post("/api/reference-records", json={"config_version": "demo-v1", "records": [
+        {"id": "another-asset", "type": "asset"},
+    ]}).raise_for_status()
+    extra = _claim(client, "one", value="ready", observed="2026-01-01T00:00:00Z", subject_ref="another-asset")
+    assert [(f["fact_key"], f["claim_id"]) for f in listed()] == [
+        ("another-asset.status", extra["claim"]["id"]), ("shared-asset.status", late["claim"]["id"]),
+    ]
 
 
 def test_unresolved_references_stay_evidence_only(client: TestClient):
@@ -134,6 +155,8 @@ def test_retraction_restores_surviving_value_at_each_cutoff(client: TestClient):
     assert [row["id"] for row in other_fact["evidence"]] == [other["id"]]
     client.post(f"/api/claims/{first['id']}/retract").raise_for_status()
     assert _read(client, projection_id=projection)["fact"] is None
+    listed = client.get("/api/facts", params={"scenario_id": "one", "projection_id": projection})
+    assert listed.raise_for_status().json()["facts"] == []
 
 
 @pytest.mark.parametrize("scope,expected_count", [({}, 2), ({"scenario_id": "one"}, 1)])
@@ -163,6 +186,9 @@ def test_explicit_rebuild_replays_compatible_evidence_in_scope(client: TestClien
     assert old_read["fact"] == original["fact"]
     assert old_read["evidence"] == [surviving, incompatible]
     other_rebuilt = _read(client, "two", projection_id=projection)
+    for selected, expected in ((old, incompatible), (projection, surviving)):
+        listed = client.get("/api/facts", params={"scenario_id": "one", "projection_id": selected})
+        assert [f["claim_id"] for f in listed.raise_for_status().json()["facts"]] == [expected["id"]]
     if scope:
         assert other_rebuilt["fact"] is None
         assert other_rebuilt["evidence"] == []

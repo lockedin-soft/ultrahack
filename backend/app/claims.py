@@ -14,7 +14,9 @@ import yaml
 from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
-from .conflicts import Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, source_authority
+from .conflicts import (
+    Evidence, conflict_candidates, conflict_rows, fact_evidence, policy_value, reported_evidence_by_key, source_authority,
+)
 from .import_grouping import validate_grouping
 from .tasks import materialize_tasks, validate_task_rules
 
@@ -522,6 +524,38 @@ def _decision(row: Any) -> dict[str, Any]:
             "valid_at": iso(row["valid_at"]), "known_at": iso(row["recorded_at"])}
 
 
+def _current_fact(evidence: Evidence, valid_at: datetime, known_at: datetime, version: str) -> dict | None:
+    current = max(
+        (row for row in evidence.rows if evidence.active(row, valid_at, known_at)),
+        key=lambda r: (r["observed_at"], r["recorded_at"], r["fact_version_id"]),
+        default=None,
+    )
+    return None if current is None else {
+        "value": loads(current["value_json"]),
+        "subject_id": current["resolved_subject_id"],
+        "property": current["property_name"],
+        "observed_at": iso(current["observed_at"]),
+        "known_at": iso(current["recorded_at"]),
+        "configuration_version": version,
+        "label": current["fact_label"],
+        "claim_id": current["id"],
+    }
+
+
+def read_facts(engine: Engine, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str) -> dict:
+    with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        version = _projection_config(conn, projection_id)["version"]
+        scope = {"projection_id": projection_id, "scenario_id": scenario_id}
+        params = {**scope, "valid_at": valid_at, "known_at": known_at}
+        facts = [
+            {"fact_key": key, **fact}
+            for key, evidence in reported_evidence_by_key(conn, params)
+            if (fact := _current_fact(evidence, valid_at, known_at, version)) is not None
+        ]
+    return {**scope, "config_version": version, "observation_time": iso(valid_at),
+            "knowledge_time": iso(known_at), "facts": facts}
+
+
 def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetime, known_at: datetime, projection_id: str | None) -> dict[str, Any]:
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         if not projection_id:
@@ -549,26 +583,13 @@ def read_fact(engine: Engine, fact_key: str, scenario_id: str, valid_at: datetim
         config = _projection_config(conn, projection_id)
         evidence = fact_evidence(conn, params)
         conflicts = _read_conflicts(conn, params, evidence, config) if len(evidence.rows) >= 2 else []
-    current = max(
-        (row for row in evidence.rows if evidence.active(row, valid_at, known_at)),
-        key=lambda r: (r["observed_at"], r["recorded_at"], r["fact_version_id"]),
-        default=None,
-    )
+    current = _current_fact(evidence, valid_at, known_at, config["version"])
     return {
         "fact_key": fact_key,
         "scenario_id": scenario_id,
         "projection_id": projection_id,
         "config_version": config["version"],
-        "fact": None if current is None else {
-            "value": loads(current["value_json"]),
-            "subject_id": current["resolved_subject_id"],
-            "property": current["property_name"],
-            "observed_at": iso(current["observed_at"]),
-            "known_at": iso(current["recorded_at"]),
-            "configuration_version": config["version"],
-            "label": current["fact_label"],
-            "claim_id": current["id"],
-        },
+        "fact": current,
         "evidence": [_claim_response(report, known_at) for report in evidence.rows],
         "conflicts": conflicts,
         "observation_time": iso(valid_at),
