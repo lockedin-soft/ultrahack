@@ -741,6 +741,116 @@ class _DocumentImport:
         return result
 
 
+def _submit_source_records(client, path, scenario, records):
+    run = str(uuid4())
+    registered = client.post("/api/source-evidence", headers=AUTH, json={
+        "run_id": run, "dataset_id": DATASET_ID, "scenario_ids": [scenario], "config_version": "grid-v1",
+        "model_version": "manual-qa", "scenario_id": scenario, "path": f"{SCENARIOS[scenario]}/teams/{path}",
+        "channel": "teams", "sha256": sha256(json.dumps(records).encode()).hexdigest(),
+        "error": None, "records": records,
+    }).raise_for_status().json()
+    ids = registered["record_ids"]
+
+    def submit(index, candidates):
+        record, context = ids[index], ids[:index]
+        prepared = client.get(f"/api/source-evidence/{record}/extraction", headers=AUTH,
+                              params={"run_id": run, "context_ids": context}).raise_for_status().json()
+        client.post("/api/claims", headers=AUTH, json={"source_extraction": {
+            "run_id": run, "record_id": record, "context_ids": context,
+            "interpretation_key": prepared["interpretation_key"], "output": json.dumps(candidates), "error": None,
+            "max_charge_usd": "0", "charged_usd": "0",
+        }}).raise_for_status()
+        return _query("""
+            SELECT c.interpretation, c.claim_id, c.rejection FROM import_candidates c
+            JOIN import_extractions e ON e.id = c.extraction_id
+            WHERE e.run_id = :run AND e.record_id = :record ORDER BY c.ordinal
+        """, run=run, record=record)
+
+    return registered["projection_id"], ids, submit
+
+
+def test_scheduled_switching_is_not_a_fact_but_reported_restoration_is(client, dataset):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "station:brussels", "type": "station", "aliases": ["Brussels-Sud"]},
+    ]}).raise_for_status()
+    source = _sample(S2, "teams/General.json")
+    plan, completed = (next(r for r in source if r.locator == loc) for loc in ("/messages/27", "/messages/36"))
+    projection, ids, submit = _submit_source_records(client, "General.json", S2, [
+        {"locator": r.locator, "conversation": r.conversation, "body": r.body, "metadata": r.metadata,
+         "source_time": r.source_time.isoformat(), "source_time_text": r.source_time_text}
+        for r in (plan, completed)
+    ])
+
+    def fact(valid):
+        return client.get("/api/facts/station:brussels.operating_status", params={
+            "scenario_id": S2, "projection_id": projection, "valid_at": valid,
+            "known_at": datetime.now(UTC).isoformat(),
+        }).raise_for_status().json()["fact"]
+
+    base = {"kind": "property", "subject": "Brussels-Sud", "name": "operating_status", "value": "in_service"}
+    planned, = submit(0, [{**base, "modality": "asserted", "evidence": plan.body}])
+    assert planned["interpretation"]["resolved_subject_id"] == "station:brussels"
+    assert planned["claim_id"] is None and fact("2027-02-11T08:39:59Z") is None
+
+    report, borrowed = submit(1, [
+        {**base, "modality": "asserted", "evidence": completed.body, "time_text": "09u40"},
+        {**base, "modality": "asserted", "evidence": "Brussels-Sud 150 kV terug onder spanning",
+         "time_text": "09u40", "context": [{"record_id": ids[0], "quote": "2e poging 09u40"}]},
+    ])
+    assert borrowed["rejection"] == "time_text is not grounded in cited evidence"
+    assert report["interpretation"]["source_available_at"] == "2027-02-11T08:41:00Z"
+    assert report["interpretation"]["event_at"] == "2027-02-11T08:40:00Z"
+    assert report["interpretation"]["time_basis"] == "inferred_date"
+    assert fact("2027-02-11T08:40:59Z") is None
+    assert fact("2027-02-11T08:41:00Z")["value"] == "in_service"
+
+
+def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):
+    sources = _DocumentImport(client, "grid-v1")
+    body = "220.142 is to be restored at 14:10 under order JOB-1."
+    occurrence = sources.report("planned-restoration", "2027-01-19T13:00:00Z", body,
+                                kind="occurrence", name="equipment_restoration", subject="220.142",
+                                modality="action_taken", occurrence_reference="JOB-1", occurrence_state="open")
+    assert occurrence["resolved_subject_id"] == "circuit:test"
+    assert occurrence["grouping"]["status"] == "unresolved" and "group_id" not in occurrence["grouping"]
+    work = sources.report("planned-work", "2027-01-19T13:00:00Z", body, kind="work", name="restore",
+                          subject="220.142", modality="planned", work_reference="JOB-1", work_state="planned")
+    assert work["grouping"]["status"] == "anchor" and work["grouping"]["state"] == "planned"
+
+
+def test_imported_same_source_correction_preserves_history(client, dataset):
+    def record(index, minute, body):
+        clock = f"2027-01-19T13:{minute:02}:00Z"
+        return {"locator": f"/messages/{index}", "conversation": "Operations", "body": body,
+                "source_time": clock, "source_time_text": clock, "metadata": {"attribution": {"sender": "Amélie Masson"}}}
+
+    original = "220.142 interrupted load was 10 MW at 14:00."
+    correction = "Correction: 220.142 interrupted load was 12 MW at 14:00."
+    projection, ids, submit = _submit_source_records(client, "audit-correction.json", S1, [
+        record(0, 1, original), record(1, 3, correction),
+    ])
+    base = {"kind": "property", "subject": "220.142", "name": "interrupted_load_mw", "modality": "observed",
+            "time_text": "14:00"}
+    initial, = submit(0, [{**base, "value": 10, "evidence": original}])
+    known_before = datetime.now(UTC).isoformat()
+    amended, = submit(1, [{**base, "value": 12, "evidence": correction, "corrects": ids[0],
+                           "context": [{"record_id": ids[0], "quote": original}]}])
+    known_after = datetime.now(UTC).isoformat()
+
+    def read_at(valid, known):
+        return client.get("/api/facts/circuit:test.interrupted_load_mw", params={
+            "scenario_id": S1, "projection_id": projection, "valid_at": valid, "known_at": known,
+        }).raise_for_status().json()
+
+    assert read_at("2027-01-19T13:04:00Z", known_before)["fact"]["value"] == 10
+    assert read_at("2027-01-19T13:02:00Z", known_after)["fact"]["value"] == 10
+    current = read_at("2027-01-19T13:04:00Z", known_after)
+    assert current["fact"]["value"] == 12
+    assert {claim["value"] for claim in current["evidence"]} == {10, 12}
+    fixed = client.get(f"/api/claims/{amended['claim_id']}").raise_for_status().json()
+    assert fixed["corrects_claim_id"] == initial["claim_id"]
+
+
 _GROUPING_RULE = """
 occurrence_grouping:
   equipment_failure:
@@ -820,7 +930,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v4+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v5+grouping-v2/grouping-qa"}
     ]
 
 

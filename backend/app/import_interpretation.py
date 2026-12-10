@@ -17,7 +17,7 @@ from ..import_dataset import LOCAL_ZONE
 from .claims import _claim_value_matches, iso, loads
 from .import_grouping import OCCURRENCE_STATES
 
-VERSION = "conversational-v4"
+VERSION = "conversational-v5"
 DOCUMENT_VERSION = "document-v1"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
@@ -29,6 +29,11 @@ FIELDS = {"kind", "modality", "evidence", "subject", "name", "value", "time_text
           "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
+_SCHEDULED_ACTION = re.compile(
+    r"\b(?:is|are)\s+to\s+be\b|"
+    r"\b(?:\d+e|eerste|tweede|volgende)\s+poging\s+(?:om\s+)?\d{1,2}[:uh][0-5]\d[.!]?\s*$",
+    re.I,
+)
 RELAY = re.compile(r"\b(?:forwarded|copied|quoted|transféré|copié|doorgestuurd|gekopieerd)\b", re.I)
 _FORWARD_REFERENCE = re.compile(
     r"^\s*(?:forwarded from message|transféré du message|doorgestuurd uit bericht)"
@@ -271,16 +276,19 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     if forward and linked[origin]["quote"] in quote and linked[origin]["quote"] in line[forward.end():]:
         origin_reference = {"record_id": origin, "message_id": forward["message_id"],
                             "reference_text": forward[0].strip()}
-    factual = not NONFACTUAL.search(line) and not _NEGATION.search(line) and not qualifier
-    groupable = factual and (modality in {"observed", "asserted", "action_taken"} or
-                             kind == "work" and modality == "planned" and work_state in {"planned", "requested"})
+    nonfactual = bool(NONFACTUAL.search(line))
+    can_assert_fact = not nonfactual and not _SCHEDULED_ACTION.search(line)
+    planned_work = kind == "work" and modality == "planned" and work_state in {"planned", "requested"}
+    groupable = (not _NEGATION.search(line) and not qualifier
+                 and (can_assert_fact and modality in {"observed", "asserted", "action_taken"}
+                      or planned_work and not nonfactual))
     if event is not None and source_time is not None and event > source_time:
         groupable = False
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
                 and not (record.metadata.get("draft") or record.metadata.get("snapshot") or record.channel == "eecomm")
-                and not NONFACTUAL.search(line) and not relay and not qualifier
+                and can_assert_fact and not relay and not qualifier
                 and (corrects is not None or not CORRECTION.search(line)))
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,
             "resolved_subject_id": resolved, "resolved_subject_type": record_type,
