@@ -28,6 +28,8 @@ class Report:
     related_subjects: tuple[str, ...] = ()
     occurred_at: datetime | None = None
     reference: str | None = None
+    restores_supply: bool = False
+    outage_stations: tuple[str, ...] = ()
 
 
 @dataclass

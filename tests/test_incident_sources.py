@@ -105,9 +105,21 @@ def test_original_workbook_closure_uses_exercise_date_and_explicit_marker():
     assert confirmed.action == "impact"
     assert confirmed.subjects == ("circuit:north", "station:north")
     assert scope.authorize(confirmed)
+    second_loss["interpretation"]["groupable"] = False
+    second_loss["interpretation"]["qualifier"] = "overbelasting na 157 + ijsafzetting"
+    assert scope.report(second_loss) == confirmed
     recovered = row(kempen["18u52"])
     closed = row(kempen["19u10"])
     assert scope.report(recovered) is None
+    recovered["interpretation"] = {"kind": "occurrence", "name": "service_restoration", "modality": "observed",
+                                   "occurrence_state": "closed", "groupable": True}
+    restored = scope.report(recovered)
+    assert restored.action == "update" and restored.restores_supply
+    assert restored.subjects == ("circuit:north", "station:north")
+    assert restored.occurred_at == datetime(2027, 1, 19, 17, 52, tzinfo=UTC)
+    proposed = row(kempen["18u46"])
+    proposed["interpretation"] = recovered["interpretation"]
+    assert scope.report(proposed) is None
     closure = scope.report(closed)
     assert closure.action == "close"
     assert closure.available_at == datetime(2027, 1, 19, 18, 10, tzinfo=UTC)
