@@ -1,0 +1,450 @@
+"""Persistence operations for conversational source evidence and grounded claims."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import PurePosixPath
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import Connection, Engine, text
+
+from ..import_dataset import DATASET_ID, SCENARIOS
+from .claims import _config, dumps, iso, submit_claim, utc_now
+from .import_interpretation import CONTEXT_LIMIT, VERSION, References, available, interpret, messages
+from .import_sources import Record
+
+RecordID = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+USD = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
+
+
+class SourceRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locator: str = Field(min_length=1)
+    conversation: str = Field(min_length=1)
+    body: str
+    source_time: AwareDatetime | None
+    source_time_text: str | None
+    metadata: dict
+
+    @field_validator("metadata")
+    @classmethod
+    def interpretation_metadata(cls, value: dict) -> dict:
+        attribution = value.get("attribution", {})
+        if not isinstance(attribution, dict) or any(
+            item is not None and not isinstance(item, str) for item in attribution.values()
+        ):
+            raise ValueError("invalid source attribution metadata")
+        if not isinstance(value.get("unavailable", []), list):
+            raise ValueError("unavailable payloads must be a list")
+        return value
+
+
+class SourceEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID
+    dataset_id: str
+    scenario_ids: list[str] = Field(min_length=1)
+    config_version: str = Field(min_length=1, max_length=200)
+    model_version: str = Field(min_length=1, max_length=300)
+    scenario_id: str
+    path: str
+    channel: str
+    sha256: RecordID | None
+    records: list[SourceRecord]
+    error: str | None
+
+
+class SourceExtraction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID
+    record_id: RecordID
+    context_ids: list[RecordID] = Field(max_length=CONTEXT_LIMIT)
+    interpretation_key: RecordID
+    output: str | None
+    error: str | None
+    max_charge_usd: USD
+    charged_usd: USD | None
+
+
+def _validate_text(value) -> None:
+    if isinstance(value, str):
+        if "\0" in value:
+            raise ValueError("evidence text contains a NUL character")
+        value.encode("utf-8")
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            _validate_text(key)
+            _validate_text(child)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            _validate_text(child)
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("evidence contains a non-finite number")
+
+
+def _digest(*parts: str) -> str:
+    return sha256(dumps(parts).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class InputRecord:
+    id: str
+    path: str
+    scenario: str
+    channel: str
+    record: Record
+
+    @property
+    def body(self) -> str:
+        return self.record.body
+
+    @property
+    def metadata(self) -> dict:
+        return self.record.metadata
+
+    @property
+    def locator(self) -> str:
+        return self.record.locator
+
+    @property
+    def source_time(self) -> datetime | None:
+        return self.record.source_time
+
+
+def _projection(conn: Connection, version: str, extractor: str) -> str:
+    params = {"version": version, "extractor": extractor}
+    query = text("""
+        SELECT projection_id FROM import_projections
+        WHERE config_version = :version AND extractor_version = :extractor
+    """)
+    if projection := conn.execute(query, params).scalar_one_or_none():
+        return projection
+    # Lock only while allocating a projection for a new configuration/extractor pair.
+    conn.execute(text("SELECT version FROM ontology_configurations WHERE version = :version FOR NO KEY UPDATE"), params)
+    if projection := conn.execute(query, params).scalar_one_or_none():
+        return projection
+    params["projection"] = projection = str(uuid4())
+    conn.execute(text("""
+        INSERT INTO projections (id, config_version, reason, created_at)
+        VALUES (:projection, :version, 'conversational import', now())
+    """), params)
+    conn.execute(text("""
+        INSERT INTO import_projections (config_version, extractor_version, projection_id)
+        VALUES (:version, :extractor, :projection)
+    """), params)
+    return projection
+
+
+def register_evidence(engine: Engine, body: SourceEvidence) -> dict:
+    scenarios = sorted(set(body.scenario_ids))
+    path = PurePosixPath(body.path)
+    if (body.dataset_id != DATASET_ID or any(s not in SCENARIOS for s in scenarios)
+            or body.scenario_id not in scenarios):
+        raise HTTPException(422, "unknown registered dataset or scenario")
+    if (path.as_posix() != body.path or ".." in path.parts or len(path.parts) < 2
+            or path.parts[:2] != (SCENARIOS[body.scenario_id], body.channel)
+            or not re.fullmatch(r"[a-z][a-z0-9_-]*", body.channel)):
+        raise HTTPException(422, "path must identify source evidence within the selected scenario and channel")
+    if ((body.error and body.records) or (not body.error and (not body.sha256 or not body.records))
+            or len({record.locator for record in body.records}) != len(body.records)):
+        raise HTTPException(422, "supply unique source records with a file digest, or a read failure")
+    try:
+        _validate_text(body.model_dump())
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    params = {"id": str(body.run_id), "dataset": body.dataset_id, "scenarios": dumps(scenarios),
+              "version": body.config_version, "extractor": f"{VERSION}/{body.model_version}"}
+    with engine.begin() as conn:
+        config = _config(conn, body.config_version)
+        if config.get("task_rules"):
+            raise HTTPException(422, "source evidence requires an ontology version without generated task rules")
+        # A run row is provenance for writes, not a job. No server starts or resumes work.
+        conn.execute(text("""
+            INSERT INTO import_runs (id, dataset_id, scenario_ids, config_version, extractor_version, status, started_at)
+            VALUES (:id, :dataset, CAST(:scenarios AS jsonb), :version, :extractor, 'client', now())
+            ON CONFLICT (id) DO NOTHING
+        """), params)
+        run = _client_run(conn, body.run_id, write=True)
+        if (run["dataset_id"], run["scenario_ids"], run["config_version"], run["extractor_version"]) != (
+            body.dataset_id, scenarios, body.config_version, params["extractor"]
+        ):
+            raise HTTPException(409, "source evidence must use the run's pinned dataset and versions")
+        projection = run["projection_id"]
+        if projection is None:
+            projection = _projection(conn, body.config_version, params["extractor"])
+            conn.execute(text("UPDATE import_runs SET projection_id = :projection WHERE id = :id"),
+                         {"projection": projection, "id": params["id"]})
+        ids = _register_source(conn, body, params["id"])
+    return {"projection_id": projection, "record_ids": ids}
+
+
+def _register_source(conn: Connection, body: SourceEvidence, run_id: str) -> list[str]:
+    shared = {"run": run_id, "dataset": body.dataset_id, "scenario": body.scenario_id, "path": body.path,
+              "sha": body.sha256, "channel": body.channel}
+    prior = conn.execute(text("""
+        SELECT sha256, record_ids, errors FROM import_run_sources WHERE run_id = :run AND path = :path
+    """), shared).mappings().one_or_none()
+    errors = ([{"stage": "parse", "reason": body.error}] if body.error else [
+        {"stage": "parse", "locator": record.locator, "reason": record.metadata["parse_error"]}
+        for record in body.records if record.metadata.get("parse_error")
+    ])
+    ids = []
+    if body.records:
+        ids = _register_records(conn, body, shared)
+    if prior:
+        if (prior["sha256"], prior["record_ids"], prior["errors"]) != (body.sha256, ids, errors):
+            raise HTTPException(409, "source evidence already registered differently for this run")
+        return ids
+    unavailable = [{"locator": record.locator, "payload": item} for record in body.records
+                   for item in record.metadata.get("unavailable", [])]
+    conn.execute(text("""
+        INSERT INTO import_run_sources (run_id, path, scenario_id, channel, sha256, status, record_count,
+                                        record_ids, unavailable, errors)
+        VALUES (:run, :path, :scenario, :channel, :sha, :status, :count,
+                CAST(:ids AS jsonb), CAST(:unavailable AS jsonb), CAST(:errors AS jsonb))
+    """), {**shared, "status": "failed" if body.error else "parsed", "count": len(ids), "ids": dumps(ids),
+           "unavailable": dumps(unavailable), "errors": dumps(errors)})
+    return ids
+
+
+def _register_records(conn: Connection, body: SourceEvidence, shared: dict) -> list[str]:
+    base_ids = [_digest(body.dataset_id, body.scenario_id, body.path, body.sha256, r.locator) for r in body.records]
+    # Preserve LOCK-31 identities when normalization is unchanged. Changed
+    # normalization of the same original keeps its previous record inspectable.
+    base = {r["id"]: r for r in conn.execute(text("""
+        SELECT id, conversation, body, source_time, source_time_text, metadata
+        FROM import_records WHERE id = ANY(:ids)
+    """), {"ids": base_ids}).mappings()}
+    rows = []
+    for identifier, record in zip(base_ids, body.records, strict=True):
+        fields = record.model_dump(exclude={"locator"})
+        old = base.get(identifier)
+        if old is not None and any(old[key] != value for key, value in fields.items()):
+            identifier = _digest(identifier, dumps({**fields, "source_time": iso(record.source_time)}))
+        rows.append({**shared, **fields, "id": identifier, "locator": record.locator, "metadata": dumps(record.metadata)})
+    conn.execute(text("""
+        INSERT INTO import_records (id, first_run_id, dataset_id, scenario_id, path, sha256, channel, locator,
+                                    conversation, body, source_time, source_time_text, metadata, imported_at)
+        VALUES (:id, :run, :dataset, :scenario, :path, :sha, :channel, :locator, :conversation, :body,
+                :source_time, :source_time_text, CAST(:metadata AS jsonb), now()) ON CONFLICT (id) DO NOTHING
+    """), rows)
+    ids = [row["id"] for row in rows]
+    stored = {r["id"]: r for r in conn.execute(text("""
+        SELECT id, conversation, body, source_time, source_time_text, metadata
+        FROM import_records WHERE id = ANY(:ids)
+    """), {"ids": ids}).mappings()}
+    for identifier, record in zip(ids, body.records, strict=True):
+        if any(stored[identifier][key] != value for key, value in record.model_dump(exclude={"locator"}).items()):
+            # A different normalization won a concurrent first write. Do
+            # not cite it as ours; a new request can see the existing version.
+            raise HTTPException(409, "source record normalization changed during registration")
+    return ids
+
+
+def _client_run(conn: Connection, run_id: UUID, *, write: bool = False):
+    sql = "SELECT * FROM import_runs WHERE id = :id AND status = 'client'"
+    run = conn.execute(text(sql + (" FOR UPDATE" if write else "")), {"id": str(run_id)}).mappings().one_or_none()
+    if run is None:
+        raise HTTPException(404, "source evidence run not found")
+    return run
+
+
+def _inputs(conn: Connection, run_id: UUID, record_id: str, context_ids: list[str]) -> tuple[InputRecord, list[InputRecord]]:
+    ids = [record_id, *context_ids]
+    if len(ids) != len(set(ids)) or len(context_ids) > CONTEXT_LIMIT:
+        raise HTTPException(422, "invalid source context")
+    rows = conn.execute(text("""
+        SELECT r.* FROM import_records r JOIN import_run_sources s ON s.path = r.path AND s.record_ids ? r.id
+        WHERE s.run_id = :run AND r.id = ANY(:ids)
+    """), {"run": str(run_id), "ids": ids}).mappings()
+    records = {r["id"]: InputRecord(r["id"], r["path"], r["scenario_id"], r["channel"], Record(
+        r["locator"], r["conversation"], r["body"], r["source_time"], r["source_time_text"], r["metadata"]
+    )) for r in rows}
+    if record_id not in records:
+        raise HTTPException(404, "source record not registered for this run")
+    current = records[record_id]
+    context = [records.get(identifier) for identifier in context_ids]
+    source_time = available(current)
+    if not _extractable(current) or any(
+        earlier is None or not _extractable(earlier)
+        or (earlier.scenario, earlier.channel, earlier.record.conversation)
+        != (current.scenario, current.channel, current.record.conversation)
+        or not source_time or not available(earlier) or available(earlier) >= source_time
+        for earlier in context
+    ):
+        raise HTTPException(422, "source context must contain extractable, strictly earlier records in the same conversation")
+    return current, context
+
+
+def _extractable(record: InputRecord) -> bool:
+    return not record.metadata.get("parse_error") and record.metadata.get("record_kind") != "system"
+
+
+def _request(conn: Connection, run, record: InputRecord, context: list[InputRecord]):
+    config = _config(conn, run["config_version"])
+    refs = References(conn, run["config_version"], [record.scenario])
+    prompt = messages(record, context, config, refs)
+    key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(refs.author(record)))
+    return config, refs, prompt, key
+
+
+def _prior_extraction(conn: Connection, key: str):
+    return conn.execute(text("""
+        SELECT status, error FROM import_extractions WHERE interpretation_key = :key
+        AND status IN ('accepted', 'rejected_candidates')
+    """), {"key": key}).mappings().one_or_none()
+
+
+def prepare_extraction(engine: Engine, run_id: UUID, record_id: str, context_ids: list[str]) -> dict:
+    with engine.connect() as conn:
+        run = _client_run(conn, run_id)
+        record, context = _inputs(conn, run_id, record_id, context_ids)
+        _, _, prompt, key = _request(conn, run, record, context)
+        prior = _prior_extraction(conn, key)
+    return dict(prior) if prior else {"status": "pending", "messages": prompt, "interpretation_key": key}
+
+
+def _reject_constant(_value: str):
+    raise ValueError("non-finite JSON number")
+
+
+def _parse_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        _reject_constant(value)
+    return number
+
+
+def _parse_object(items: list[tuple]) -> dict:
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("duplicate JSON object key")
+    return result
+
+
+def submit_extraction(engine: Engine, body: SourceExtraction) -> dict:
+    try:
+        _validate_text(body.error)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with engine.begin() as conn:
+        run = _client_run(conn, body.run_id, write=True)
+        record, context = _inputs(conn, body.run_id, body.record_id, body.context_ids)
+        # Serialize interpretations of the same immutable record (including
+        # independent CLI runs), not jobs or calls to the model.
+        conn.execute(text("SELECT id FROM import_records WHERE id = :id FOR NO KEY UPDATE"), {"id": record.id})
+        config, refs, _, key = _request(conn, run, record, context)
+        rows = conn.execute(text("""
+            SELECT status, error FROM import_extractions
+            WHERE run_id = :run AND record_id = :record AND interpretation_key = :key
+        """), {"run": run["id"], "record": record.id, "key": body.interpretation_key}).mappings().one_or_none()
+        if rows is not None:
+            return dict(_prior_extraction(conn, body.interpretation_key)) if rows["status"] == "reused" else dict(rows)
+        cost = body.charged_usd
+        error = body.error
+        if cost is not None and cost > body.max_charge_usd:
+            error = "reported provider charge exceeded the preflight bound"
+        elif key != body.interpretation_key:
+            error = "interpretation inputs changed after preparation"
+        elif error is None and (cost is None or body.output is None):
+            raise HTTPException(422, "extraction success requires output and a reported charge")
+        prior = _prior_extraction(conn, key)
+        attempt = str(uuid4())
+        status = "failed" if error is not None else "reused" if prior else "accepted"
+        output = body.output
+        candidates = None
+        if status == "accepted":
+            try:
+                candidates = json.loads(output, parse_constant=_reject_constant, parse_float=_parse_number,
+                                        object_pairs_hook=_parse_object)
+                if not isinstance(candidates, list):
+                    raise ValueError("extraction must return a JSON array")
+            except (ValueError, RecursionError) as exc:
+                status, error = "failed", f"invalid extraction output: {exc}"
+        if status == "reused":
+            error = prior["error"]
+        conn.execute(text("""
+            INSERT INTO import_extractions (id, run_id, record_id, interpretation_key, status, context_ids,
+                                            error, invalid_output, max_charge_usd, charged_usd, imported_at)
+            VALUES (:id, :run, :record, :key, :status, CAST(:context AS jsonb), :error, :output, :bound, :cost, now())
+        """), {"id": attempt, "run": run["id"], "record": record.id, "key": body.interpretation_key, "status": status,
+               "context": dumps(body.context_ids), "bound": body.max_charge_usd, "cost": cost, "error": error,
+               "output": dumps(output) if status == "failed" and output is not None else None})
+        if status == "accepted":
+            rejected = _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, run["projection_id"])
+            if rejected:
+                status, error = "rejected_candidates", f"{rejected} candidate(s) rejected"
+                conn.execute(text("UPDATE import_extractions SET status = :status, error = :error WHERE id = :id"),
+                             {"id": attempt, "status": status, "error": error})
+        conn.execute(text("""
+            UPDATE import_runs SET spent_usd = spent_usd + :spent, unconfirmed_usd = unconfirmed_usd + :unconfirmed
+            WHERE id = :id
+        """), {"id": run["id"], "spent": cost if cost is not None else 0,
+               "unconfirmed": body.max_charge_usd if cost is None else 0})
+    return {"status": prior["status"] if status == "reused" else status, "error": error}
+
+
+def _submit_candidates(engine, conn, attempt, candidates, record, context, config, refs, projection) -> int:
+    rejected = 0
+    projected = {}
+    for ordinal, candidate in enumerate(candidates):
+        reason = result = claim_id = None
+        encoded = dumps(candidate)
+        try:
+            _validate_text(candidate)
+            result = interpret(candidate, record, context, config, refs)
+            if result["projectable"]:
+                identity = dumps((result["name"], result["resolved_subject_id"], result["value"], result["event_at"]))
+                if identity not in projected:
+                    projected[identity] = _project(engine, conn, config, projection, record, result)
+                claim_id = projected[identity]
+        except (ValueError, HTTPException, RecursionError) as exc:
+            rejected += 1
+            result = None
+            reason = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        conn.execute(text("""
+            INSERT INTO import_candidates (extraction_id, ordinal, candidate_json, interpretation, rejection, claim_id)
+            VALUES (:id, :ordinal, :candidate, CAST(:result AS jsonb), :reason, :claim)
+        """), {"id": attempt, "ordinal": ordinal, "candidate": encoded, "reason": reason, "claim": claim_id,
+               "result": dumps(result) if result is not None else None})
+    return rejected
+
+
+def _project(engine: Engine, conn: Connection, config: dict, projection: str, record: InputRecord,
+             result: dict) -> str | None:
+    attribution = result["attribution"]
+    source_id = attribution["candidate_ids"][0].removeprefix("contact:") if attribution["status"] == "resolved" else None
+    correction = None
+    if target := result["corrects_record_id"]:
+        # Only a verified author and one matching projected claim from the
+        # expressly cited record may supersede evidence. No fuzzy matching.
+        targets = conn.execute(text("""
+            SELECT DISTINCT c.id FROM import_extractions e JOIN import_candidates x ON x.extraction_id = e.id
+            JOIN claims c ON c.id = x.claim_id WHERE e.record_id = :target AND c.source_id = :author
+            AND c.projection_id = :projection AND c.property_name = :name AND c.resolved_subject_id = :subject
+        """), {"target": target, "author": source_id, "projection": projection, "name": result["name"],
+                 "subject": result["resolved_subject_id"]}).scalars().all()
+        if len(targets) != 1:
+            result["correction_status"] = "unresolved"
+            return None
+        correction = targets[0]
+    saved = submit_claim(engine, {"scenario_id": record.scenario, "config_version": config["version"],
+                                  "projection_id": projection, "subject_ref": result["resolved_subject_id"],
+                                  "property": result["name"], "value": result["value"], "observed_at": result["event_at"],
+                                  "recorded_at": iso(utc_now()), "source_id": source_id or f"unresolved-import:{record.id}",
+                                  "provenance": result, "corrects_claim_id": correction},
+                         connection=conn, source_available_at=available(record), config=config)
+    return saved["claim"]["id"]

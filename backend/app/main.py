@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import hmac
 import os
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from uuid import UUID
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
@@ -24,10 +27,11 @@ from .claims import (
     retract_claim,
     submit_claim,
 )
-from .imports import imports_router
+from .import_evidence import SourceEvidence, SourceExtraction, prepare_extraction, register_evidence, submit_extraction
+from .import_interpretation import CONTEXT_LIMIT
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0005_conversational_import"
+EXPECTED_MIGRATION_REVISION = "0006_client_source_evidence"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
@@ -45,7 +49,24 @@ def database() -> Engine:
     return _engine
 
 
-app.include_router(imports_router(database))
+def _authorize_source_write(authorization: Annotated[str | None, Header()] = None) -> None:
+    token = os.environ.get("ULTRAHACK_IMPORT_TOKEN")
+    if not token:
+        raise HTTPException(503, "source evidence API is disabled")
+    if not hmac.compare_digest((authorization or "").encode(), f"Bearer {token}".encode()):
+        raise HTTPException(401, "source evidence bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+@app.post("/api/source-evidence", dependencies=[Depends(_authorize_source_write)])
+def source_evidence_create(body: SourceEvidence) -> dict:
+    return register_evidence(database(), body)
+
+
+@app.get("/api/source-evidence/{record_id}/extraction", dependencies=[Depends(_authorize_source_write)])
+def source_extraction_prepare(
+    record_id: str, run_id: UUID, context_ids: Annotated[list[str] | None, Query(max_length=CONTEXT_LIMIT)] = None,
+) -> dict:
+    return prepare_extraction(database(), run_id, record_id, context_ids or [])
 
 
 def _database_is_ready() -> bool:
@@ -110,7 +131,19 @@ def reference_records(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
 
 @app.post("/api/claims")
 @app.post("/api/normalized-claims")
-def claim_create(body: dict[str, Any] | list[dict[str, Any]] = Body(...)) -> dict[str, Any]:
+def claim_create(
+    body: dict[str, Any] | list[dict[str, Any]] = Body(...),
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    if isinstance(body, dict) and "source_extraction" in body:
+        _authorize_source_write(authorization)
+        if body.keys() != {"source_extraction"}:
+            raise HTTPException(422, "submit source extraction on its own")
+        try:
+            extraction = SourceExtraction.model_validate(body["source_extraction"])
+        except ValidationError as exc:
+            raise HTTPException(422, "invalid source extraction") from exc
+        return submit_extraction(database(), extraction)
     if isinstance(body, list):
         return {"claims": [submit_claim(database(), item) for item in body]}
     if "claims" in body:
