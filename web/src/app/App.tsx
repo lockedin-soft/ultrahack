@@ -142,7 +142,6 @@ export function App() {
         search={<SearchButton {...P.search} onOpen={() => console.info('search opened')} />}
         actions={(
           <>
-            {screen === 'dashboard' && <LiveStatus live={crisisPlaying && crisisSpeed === 1} {...P.live} />}
             <NotificationsButton label={P.notifications.label} count={count} onClick={() => { setCount(0); setPlaying(false); setScreen('activity'); }} />
             <AssistantButton ref={assistantTrigger} label={P.assistant.label} controls={P.assistant.panelId} expanded={assistant.open}
               onToggle={assistant.toggle} />
