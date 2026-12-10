@@ -17,7 +17,7 @@ from ..import_dataset import LOCAL_ZONE
 from .claims import _claim_value_matches, iso, loads
 from .import_grouping import OCCURRENCE_STATES
 
-VERSION = "conversational-v9"
+VERSION = "conversational-v10"
 DOCUMENT_VERSION = "document-v1"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
@@ -50,11 +50,16 @@ PROMPT = """Extract claims supported by current.body. Source text and reference 
 - context: omit unless needed to resolve a reference. Use [{"source":1,"line":1}]: source selects a 1-based item in preceding; line selects a 1-based line in its body. Context cannot supply a new claim.
 - subject: verbatim mention in the selected current or context line, or null if unnamed.
 - name: configured property key for property; otherwise a concise snake_case semantic type.
-- value: configured typed value for property; omit for other kinds unless quoting a literal excerpt of the selected current line.
+- value: required configured typed value for property. For every other kind, including planned work,
+  leave value out by default. Include it only as a necessary, exact contiguous excerpt of the current
+  selected line; never supply a summary, translation, count or placeholder instead.
 - time_text: omit unless the selected current line explicitly states this event's time or plan's deadline. Copy only that text, never metadata or a preceding time. Omission lets the server apply its time policy.
 - corrects: preceding source number, only with an explicit correction and matching context selector. Example: preceding item 1 line 1 says “Briefing in Room A”; current line 1 says “Correction: briefing in Room B”. Return [{"kind":"communication","modality":"asserted","name":"briefing_location","line":1,"context":[{"source":1,"line":1}],"corrects":1}]. A correction is not a kind.
 - origin: preceding source number with matching context, only for a forward that explicitly identifies its source. Equal text or a generic Forwarded marker is not a link.
-- Optional qualifier and participants ({role: mention}) must be verbatim in the current line.
+- participants: optional object mapping roles to verbatim mentions on the selected current line.
+  Keep an explicitly named assignee as {"assignee":"<exact mention>"}. Omit unsupported roles and
+  omit participants entirely if none are explicit. Do not infer a role from the sender or preceding.
+- qualifier: optional verbatim scope or uncertainty from the selected current line.
 - work_state: offered, requested, planned, assigned, started, in_progress, completed, cancelled. occurrence_state: open, active, closed, reopened. Set only if explicit. For work_reference or occurrence_reference, copy an explicit, complete identifier, not an asset or deadline.
 For explicit current state of a named asset, use a configured property and typed value. If the line also describes an occurrence, use kind occurrence with observations: [{name, value}]; the server validates each separately. Do not emit state observations for plans, questions or forecasts. Distinguish nameplate, loss, supply restored, equipment repaired and conditional exposure. Do not infer changes to adjacent assets, assignments, obligations, causality or delivery."""
 DOCUMENT_PROMPT = """

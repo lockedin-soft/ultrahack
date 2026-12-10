@@ -899,6 +899,28 @@ def test_mislabelled_plan_does_not_anchor_an_occurrence(client, dataset):
     assert work["grouping"]["status"] == "anchor" and work["grouping"]["state"] == "planned"
 
 
+def test_planned_work_keeps_explicit_assignee_and_rejects_invented_optional_fields(client, dataset):
+    body = "Amélie Masson will restore 220.142 at 14:10."
+    record = {"locator": "/messages/1", "conversation": "Operations", "body": body, "metadata": {},
+              "source_time": "2027-01-19T13:00:00Z", "source_time_text": None}
+    _, _, submit = _submit_source_records(client, "General.json", S1, [record])
+    work = {"kind": "work", "name": "restore", "modality": "planned", "subject": "220.142",
+            "line": 1, "time_text": "14:10", "work_state": "planned"}
+    minimal, assigned, bad_value, bad_role = submit(0, [
+        work,
+        {**work, "participants": {"assignee": "Amélie Masson"}},
+        {**work, "value": "restoration scheduled"},
+        {**work, "participants": {"assignee": "Unknown Operator"}},
+    ])
+    assert minimal["interpretation"]["participants"] == {} and minimal["interpretation"]["value"] is None
+    assert assigned["interpretation"]["resolved_assignee_id"] == "contact:amelie@example.test"
+    assert assigned["interpretation"]["participants"] == {"assignee": "Amélie Masson"}
+    assert all(row["claim_id"] is None for row in (minimal, assigned))
+    assert assigned["interpretation"]["grouping"]["status"] != "anchor"
+    assert bad_value["rejection"] == "non-property value must be a verbatim excerpt"
+    assert bad_role["rejection"] == "participants must be grounded verbatim in current evidence"
+
+
 def test_imported_same_source_correction_preserves_history(client, dataset):
     def record(index, minute, body):
         clock = f"2027-01-19T13:{minute:02}:00Z"
@@ -1011,7 +1033,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v9+grouping-v2/grouping-qa"}
+        {"extractor_version": "conversational-v10+grouping-v2/grouping-qa"}
     ]
 
 
