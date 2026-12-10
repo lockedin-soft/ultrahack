@@ -6,6 +6,7 @@ import { Pressable } from '@/components/ui/pressable';
 import { Slider } from '@/components/ui/slider';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
+import { useReplayScrubber } from '@/timeline/use-replay-scrubber';
 import { clockOf, known, seconds, stateTone, type LogEntry, type Phase, type SourceKind } from './model';
 
 export const SOURCE_ICON: Record<SourceKind, LucideIcon> = {
@@ -25,14 +26,16 @@ const LABEL_ROWS = 3;
  * What was known, minute by minute: every fact as a bar, the status changes labelled, and the log of what was known at `now`.
  * Moving the play head here moves the crisis clock for every screen.
  */
-export function TimelineLog({ entries, phases, start, end, now, onSeek }: {
+export function TimelineLog({ entries, phases, start, end, now, onSeek, onScrubStart }: {
   entries: readonly LogEntry[];
   phases: readonly Phase[];
   start: number;
   end: number;
   now: number;
   onSeek: (time: number) => void;
+  onScrubStart?: () => void;
 }) {
+  const scrub = useReplayScrubber(now, onSeek, onScrubStart);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [openId, setOpenId] = useState<string>();
@@ -80,13 +83,13 @@ export function TimelineLog({ entries, phases, start, end, now, onSeek }: {
             <span key={index} aria-hidden="true" className={cn('relative flex-1 rounded-t-xs', start + index * BUCKET <= now ? 'bg-primary/80' : 'bg-secondary')}
               style={{ height: `${count ? Math.max(6, 100 * count / tallest) : 0}%` }} />
           ))}
-          <span aria-hidden="true" className="absolute -top-2 bottom-0 border-l-2 border-foreground" style={{ left: x(now) }} />
+          <span aria-hidden="true" className="absolute -top-2 bottom-0 border-l-2 border-foreground" style={{ left: x(scrub.time) }} />
         </div>
         <div aria-hidden="true" className="relative mt-1.5 h-4 text-2xs text-muted-foreground">
           {hours.map((t) => <span key={t} className="t absolute -translate-x-1/2" style={{ left: x(t) }}>{clockOf(t)}</span>)}
         </div>
-        <Slider className="mt-3" track="thin" value={[now]} min={start} max={end} step={60}
-          onValueChange={([value]) => onSeek(value)} thumbProps={{ 'aria-label': 'Crisis time', 'aria-valuetext': clockOf(now) }} />
+        <Slider className="mt-3" track="thin" value={[scrub.time]} min={start} max={end} step={60}
+          {...scrub.handlers} thumbProps={{ 'aria-label': 'Crisis time', 'aria-valuetext': clockOf(scrub.time) }} />
       </section>
 
       <section aria-label="Log" className="tile overflow-hidden rounded-lg">

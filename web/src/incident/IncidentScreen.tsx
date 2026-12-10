@@ -19,7 +19,7 @@ import { TimelineLog } from './TimelineLog';
 const GRID = 'grid gap-3 compact:grid-cols-2 full:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)]';
 const ROW_ONE = 'full:h-[--spacing(124)]';
 
-export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOpenMap, onSeek }: {
+export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOpenMap, onSeek, onScrubStart }: {
   crisis: Crisis;
   incident: Incident;
   map: IncidentMapData;
@@ -29,6 +29,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
   onBack: () => void;
   onOpenMap: () => void;
   onSeek: (time: number) => void;
+  onScrubStart?: () => void;
 }) {
   const [mapSelection, setMapSelection] = useState<string>();
   const [siteSelection, setSiteSelection] = useState<string>();
@@ -99,7 +100,7 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
         </TabsContent>
 
         <TabsContent value="timeline" className="px-4 py-4 narrow:px-6">
-          <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)} now={now} onSeek={onSeek} />
+          <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)} now={now} onSeek={onSeek} onScrubStart={onScrubStart} />
         </TabsContent>
       </Tabs>
     </article>

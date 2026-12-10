@@ -7,6 +7,7 @@ import { Slider } from '@/components/ui/slider';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { useReplayScrubber } from './use-replay-scrubber';
 import './timeline-view.css';
 
 type TimelineMilestone = {
@@ -28,6 +29,7 @@ type TimelineViewProps = {
   speeds: readonly number[];
   formatTime: (time: number) => string;
   onSeek: (time: number) => void;
+  onScrubStart?: () => void;
   onTogglePlayback: () => void;
   onRestart: () => void;
   onSpeedChange: (speed: number) => void;
@@ -43,7 +45,7 @@ type TimelineViewProps = {
 
 export function TimelineView({
   eventTimes, children, milestones, start, end, time, tickInterval, playing, speed, speeds, formatTime,
-  onSeek, onTogglePlayback, onRestart, onSpeedChange, labels,
+  onSeek, onScrubStart, onTogglePlayback, onRestart, onSpeedChange, labels,
 }: TimelineViewProps) {
   const titleId = useId();
   const track = useRef<HTMLDivElement>(null);
@@ -52,7 +54,8 @@ export function TimelineView({
   const compact = width < 550;
   const span = Math.max(1, end - start);
   const position = (value: number) => `${100 * (value - start) / span}%`;
-  const timeLabel = formatTime(time);
+  const scrub = useReplayScrubber(time, seek, onScrubStart);
+  const timeLabel = formatTime(scrub.time);
   const inRange = useMemo(() => eventTimes.filter((event) => event >= start && event <= end), [eventTimes, start, end]);
   const bars = useMemo(() => {
     const bucket = span / 80;
@@ -161,7 +164,7 @@ export function TimelineView({
             ))}
             <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-7 flex h-11 items-end gap-px border-b border-line-strong">
               {bars.map((height, index) => (
-                <span key={index} className={cn('min-w-0 flex-1 rounded-t-xs', start + index * span / 80 <= time ? 'bg-primary/80' : 'bg-secondary')}
+                <span key={index} className={cn('min-w-0 flex-1 rounded-t-xs', start + index * span / 80 <= scrub.time ? 'bg-primary/80' : 'bg-secondary')}
                   style={{ height: `${height}%` }} />
               ))}
             </div>
@@ -172,8 +175,8 @@ export function TimelineView({
               </div>
             ))}
             <Slider className="timeline-view-slider absolute inset-x-0 bottom-7 h-15 cursor-ew-resize"
-              min={start} max={end} step={1} value={[time]} disabled={start >= end}
-              onValueChange={([next]) => seek(next)}
+              min={start} max={end} step={1} value={[scrub.time]} disabled={start >= end}
+              {...scrub.handlers}
               onKeyDown={(event) => {
                 if (!['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'PageUp', 'PageDown'].includes(event.key)) return;
                 event.preventDefault();
