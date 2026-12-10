@@ -92,13 +92,13 @@ function IncidentBoard({ picture }: PictureProps) {
   if (!picture.incidents.length) return <Blank>No incidents logged yet.</Blank>;
   return <ul className="divide-y divide-border">
     {picture.incidents.map(({ id, name, state, detail, phase, since, stateAt }: Incident) => (
-      <li data-wall-row key={id} className="grid min-w-0 gap-0.5 py-1 first:pt-0">
+      <li data-wall-row key={id} className="grid min-w-0 gap-0.5 py-0.5 first:pt-0">
         <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5">
           <Badge shape="square" variant={incidentTone[state]}>{state}</Badge>
-          <strong className="truncate text-base" title={`${id} ${name}`}>{id} <span className="font-medium">{name}</span></strong>
+          <strong className="truncate text-sm" title={`${id} ${name}`}>{id} <span className="font-medium">{name}</span></strong>
           <span className="text-xs text-text-secondary">{duration(since, state === 'Restored' ? stateAt : picture.now)}</span>
         </div>
-        <p className="truncate text-sm text-text-secondary" title={phase.value}>{detail && <strong className="font-medium text-foreground" title={detail}>{detail} · </strong>}<Time picture={picture} at={phase.at} /> · {phase.value}</p>
+        <p className="truncate text-ui text-text-secondary" title={phase.value}>{detail && <strong className="font-medium text-foreground" title={detail}>{detail} · </strong>}<Time picture={picture} at={phase.at} /> · {phase.value}</p>
       </li>
     ))}
   </ul>;
