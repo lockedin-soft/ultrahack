@@ -9,14 +9,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import './timeline-view.css';
 
-export type TimelineEvent = {
-  id: string;
-  time: number;
-  text: string;
-  source: string;
-  icon?: ReactNode;
-};
-
 type TimelineMilestone = {
   time: number;
   label: string;
@@ -24,7 +16,8 @@ type TimelineMilestone = {
 };
 
 type TimelineViewProps = {
-  events: readonly TimelineEvent[];
+  eventTimes: readonly number[];
+  children: ReactNode;
   milestones: readonly TimelineMilestone[];
   start: number;
   end: number;
@@ -41,38 +34,33 @@ type TimelineViewProps = {
   labels: {
     title: string; region: string; play: string; pause: string; restart: string;
     seek: string; speed: string; speedUnit: string; end: string; complete: string;
-    helpTitle: string; help: string; log: string; empty: string;
+    helpTitle: string; help: string;
     speedOption: (speed: number) => string;
     status: (time: string) => string;
-    count: (count: number) => string;
     jump: (time: string, text: string) => string;
   };
 };
 
 export function TimelineView({
-  events, milestones, start, end, time, tickInterval, playing, speed, speeds, formatTime,
+  eventTimes, children, milestones, start, end, time, tickInterval, playing, speed, speeds, formatTime,
   onSeek, onTogglePlayback, onRestart, onSpeedChange, labels,
 }: TimelineViewProps) {
   const titleId = useId();
-  const logId = useId();
   const track = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [selection, setSelection] = useState<string>();
   const [selectedMilestone, setSelectedMilestone] = useState<TimelineMilestone>();
   const compact = width < 550;
   const span = Math.max(1, end - start);
   const position = (value: number) => `${100 * (value - start) / span}%`;
   const timeLabel = formatTime(time);
-  const inRange = useMemo(() => events.filter((event) => event.time >= start && event.time <= end)
-    .sort((a, b) => a.time - b.time), [events, start, end]);
-  const log = inRange.filter((event) => event.time <= time).reverse();
+  const inRange = useMemo(() => eventTimes.filter((event) => event >= start && event <= end), [eventTimes, start, end]);
   const bars = useMemo(() => {
     const bucket = span / 80;
     const density = Array.from({ length: 80 }, (_, index) => {
       const from = start + index * bucket;
       return inRange.reduce((sum, event) => {
-        if (event.time > from + bucket || event.time < from - bucket * 6) return sum;
-        return sum + Math.exp(-Math.max(0, from - event.time) / (span / 25));
+        if (event > from + bucket || event < from - bucket * 6) return sum;
+        return sum + Math.exp(-Math.max(0, from - event) / (span / 25));
       }, 0);
     });
     const peak = Math.max(1, ...density);
@@ -106,18 +94,16 @@ export function TimelineView({
     for (let tick = Math.ceil(start / tickStride) * tickStride; tick <= end; tick += tickStride) ticks.push(tick);
   }
 
-  function seek(value: number, id?: string) {
-    setSelection(id);
+  function seek(value: number) {
     setSelectedMilestone(undefined);
     onSeek(value);
   }
 
   return (
-    <section aria-labelledby={titleId}>
+    <section aria-labelledby={titleId} className="font-display-scope">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h1 id={titleId} className="text-xl">{labels.title}</h1>
         <div className="flex flex-wrap items-center gap-2 rounded-sm border border-line-strong bg-secondary px-2 py-1 text-ui text-text-secondary">
-          <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
           <span>{time >= end ? labels.complete : labels.status(timeLabel)}</span>
           {time < end && <Button variant="outline" size="xs" onClick={() => seek(end)}>{labels.end}</Button>}
         </div>
@@ -127,11 +113,11 @@ export function TimelineView({
         <section aria-label={labels.region} className="grid gap-3.5 rounded-md border bg-strip px-5 pt-5 pb-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <Button size="icon" aria-label={playing ? labels.pause : labels.play} disabled={start >= end}
-              onClick={() => { setSelection(undefined); setSelectedMilestone(undefined); onTogglePlayback(); }}>
+              onClick={() => { setSelectedMilestone(undefined); onTogglePlayback(); }}>
               {playing ? <Pause className="fill-current" /> : <Play className="fill-current" />}
             </Button>
             <Button variant="outline" size="icon" aria-label={labels.restart} disabled={start >= end}
-              onClick={() => { setSelection(undefined); setSelectedMilestone(undefined); onRestart(); }}><SkipBack /></Button>
+              onClick={() => { setSelectedMilestone(undefined); onRestart(); }}><SkipBack /></Button>
             <time className="t ml-2 text-display font-semibold">{timeLabel}</time>
             <div className="ml-auto flex items-center gap-2">
               <ToggleGroup type="single" variant="selection" size="sm" spacing={0.5} className="border p-0.5"
@@ -144,7 +130,7 @@ export function TimelineView({
               <span className="text-xs text-muted-foreground" aria-hidden="true">{labels.speedUnit}</span>
               <Tooltip>
                 <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={labels.helpTitle}><Info /></Button></TooltipTrigger>
-                <TooltipContent side="top">{labels.help}</TooltipContent>
+                <TooltipContent side="top" className="font-display-scope">{labels.help}</TooltipContent>
               </Tooltip>
             </div>
           </div>
@@ -166,7 +152,7 @@ export function TimelineView({
                       {!compact && <span>{milestone.label}</span>}
                     </Pressable>
                   </TooltipTrigger>
-                  {milestone !== selectedMilestone && <TooltipContent>{milestone.detail}</TooltipContent>}
+                  {milestone !== selectedMilestone && <TooltipContent className="font-display-scope">{milestone.detail}</TooltipContent>}
                 </Tooltip>
                 <Separator orientation="vertical" aria-hidden="true"
                   className="pointer-events-none absolute top-7 bottom-7 bg-line-strong"
@@ -202,30 +188,7 @@ export function TimelineView({
           )}
         </section>
 
-        <section className="grid gap-3.5" aria-labelledby={logId}>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 id={logId} className="text-md">{labels.log}</h2>
-            <p className="text-sm text-muted-foreground">{labels.count(log.length)}</p>
-          </div>
-          {log.length ? (
-            <ol className="divide-y rounded-md border">
-              {log.map((event) => (
-                <li key={event.id}>
-                  <Pressable aria-current={event.id === selection && time === event.time || undefined}
-                    className="grid w-full grid-cols-[--spacing(13)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 px-4 py-3 text-left text-sm hover:bg-strip aria-current:bg-secondary narrow:grid-cols-[--spacing(16)_minmax(0,1fr)_minmax(0,24%)]"
-                    onClick={() => seek(event.time, event.id)}>
-                    <time className="t font-semibold text-muted-foreground">{formatTime(event.time)}</time>
-                    <span className="flex min-w-0 items-center gap-2 break-words">
-                      {event.icon && <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-secondary text-text-secondary [&_svg]:size-3.5">{event.icon}</span>}
-                      <span className="min-w-0">{event.text}</span>
-                    </span>
-                    <span className="col-start-2 truncate text-ui text-muted-foreground narrow:col-start-3 narrow:text-right" title={event.source}>{event.source}</span>
-                  </Pressable>
-                </li>
-              ))}
-            </ol>
-          ) : <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">{labels.empty}</p>}
-        </section>
+        {children}
       </div>
     </section>
   );
