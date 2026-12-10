@@ -1,67 +1,119 @@
-# What each importer sends to the model
+# Import examples by data type
 
-**Find your source below and read its row left to right.** Each row follows
-one file through parsing, the model request, and the model's proposal.
-Examples are shortened from the exercise. The Jabber proposal is illustrative.
-
-## The two model input shapes
-
-```mermaid
-flowchart LR
-    File["Source file"] --> Parser["Parser"]
-    Parser --> Record["Record text, locator, time and metadata"]
-    Record -->|Chat, call or briefing| Body["Text body + metadata"]
-    Record -->|Email or other document| Lines["Numbered lines + metadata"]
-    Body --> Model["Model proposes a cited result"]
-    Lines --> Model
-    Model --> API["API validates and stores the result"]
-```
-
-The parser saves a **record locator** so you can find the original text
-again, such as `/messages/10` in Teams or `page:1` in a PDF. The model
-gets the text and those fields together as JSON. When available, it also
-gets earlier records from the same conversation and reference IDs mentioned
-in the text.
-
-**A model proposal is a suggested interpretation.** The API checks its
-citation, asset, value, and time before it can become a reported grid fact.
-Requests, forecasts, and snapshot statements can stay as evidence.
+**Start with a [call note](#call-note-txt) or an [EEComm snapshot](#eecomm-pdf).**
+Each example shows what the parser reads, what it keeps, what the model
+sees, and what the model proposes. Examples are shortened from the exercise.
+The Jabber proposal is illustrative.
 
 ## Messages and speech
 
-| Parser input | Parser output | Model input example | Model output example |
-| --- | --- | --- | --- |
-| **Teams JSON** | One message with ID, sender, timestamp, and a locator such as `/messages/10`. | `body`: “220.135 tripped 16:42, patrol on its way,” plus sender and time. | `220.135 → operating_status: out_of_service`. |
-| **WhatsApp or Jabber TXT** | One message with sender, time, conversation, and a line locator. | WhatsApp `body`: “220.142 en service!” Jabber `body`: “Jabber room open. Teams/SharePoint/Pulse are down.” | WhatsApp proposes `220.142 → in_service`. Jabber could propose an outage report tied to that line. |
-| **Call note TXT** | One note with caller, recipient, logger, call time, and summary line. | Full 19:25 note plus those fields. Line 8 says 220.142 is back and 220.143 is down. | Two status proposals and a request to correct the public statement, all citing line 8. |
-| **Briefing transcript TXT** | One record per recognizable speaker turn, with the speaker and briefing or turn clock when present. Transcript availability stays unknown. | Turn text “All planned works are postponed,” plus the speaker and recorded turn clock when available. | A postponed-work report citing the turn. |
-| **Email EML** | The plain-text body and its MIME locator, plus subject, sender, recipients, and date. | Numbered lines from `mime:1` report the loss of Arlon–Bastogne links 220.142 and 220.143. The email headers are metadata. | Two `out_of_service` proposals citing the email text. |
+### Call note (.txt)
+
+1. **Parser input** — A 19:25 phone note. Line 8 says 220.142 is back since 18:48, 220.143 is down, and the 19:00 statement needs correcting.
+2. **Parser output** — One note at `L1-L8` with caller Camille, recipient Julien, logger Jolien, and call time 19:25 Brussels time.
+3. **Model input** — The full note as text, plus those fields in JSON.
+4. **Model output** — `220.142 → in_service since 18:48`, `220.143 → out_of_service`, and `correction_needed`, all citing line 8. The API saves two statuses and keeps the correction request as evidence.
+
+### Teams (.json)
+
+1. **Parser input** — A message in the export says “220.135: tripped 16:42, patrol on its way.”
+2. **Parser output** — One record at `/messages/10` with message ID, sender, and message time 16:47.
+3. **Model input** — The message text, its metadata, and earlier messages from that conversation when available.
+4. **Model output** — One proposal sets `220.135 → out_of_service` and cites the message.
+
+### WhatsApp (.txt)
+
+1. **Parser input** — A chat entry at 18:49 reads “220.142 en service! Merci à tous.”
+2. **Parser output** — One message at `L18` with sender, time, and conversation.
+3. **Model input** — The message body and those fields, plus any supplied earlier messages.
+4. **Model output** — `220.142 → in_service`, with `observed` as the proposed classification.
+
+### Jabber (.txt)
+
+1. **Parser input** — An S3 chat entry says “Jabber room open. Teams/SharePoint/Pulse are down.”
+2. **Parser output** — One message at `L2` with sender, room, and timestamp.
+3. **Model input** — The message body and those fields, plus any supplied earlier messages.
+4. **Example model output** — An outage report citing the line. This example shows what the model could propose.
+
+### Briefing transcript (.txt)
+
+1. **Parser input** — A speaker says “All planned works are postponed.”
+2. **Parser output** — A turn at `L7` with speaker and briefing or turn times when available. The time the transcript became available is unknown.
+3. **Model input** — The turn as text, plus its speaker and time fields.
+4. **Model output** — A `planned_works_postponed` report citing that turn.
+
+### Email (.eml)
+
+1. **Parser input** — An email reports the loss of Arlon–Bastogne links 220.142 and 220.143.
+2. **Parser output** — The plain-text body at `mime:1` with sender, recipients, subject, and email date.
+3. **Model input** — Numbered lines from the body, plus the header fields in metadata.
+4. **Model output** — Two `out_of_service` proposals citing the same email passage.
 
 ## Logs, snapshots, and broadcasts
 
-| Parser input | Parser output | Model input example | Model output example |
-| --- | --- | --- | --- |
-| **Excel log XLSX** | One row with sheet, row and cell locators, visible or hidden state, and any available timestamp. Formula text and cached values are retained. | Text from row 20 of the Nevele sheet predicts one lane will reopen in about 40 minutes. Sheet and cell details travel with it. | `lane_reopening` with modality `forecast`. |
-| **EEComm PDF** | One text record per page, with the snapshot filename and the time and author from its header when present. | `page:1`, time 17:55, plus numbered text and a labeled excerpt `p2`: “tranches 7+8 PREPARED (not activated).” | `span: p2`, `modality: planned`, `name: work_update`. Snapshot evidence stays out of the grid fact timeline. |
-| **Social posts CSV** | One row with message text, account, platform, timestamp, and label. | `row:2` warns of strong winds on the coast and icing in the Ardennes. The account and platform are metadata. | `weather_warning` citing the post. |
-| **SMS broadcast CSV** | One row with message text, sending system, audience, timestamp, and label. | `row:2` tells crisis staff on standby to report to their rooms. | `report_to_crisis_rooms` with modality `planned`. |
+### EEComm (.pdf)
+
+1. **Parser input** — The 17:55 snapshot says “tranches 7+8 PREPARED (not activated).”
+2. **Parser output** — Text from `page:1` with the snapshot filename, time, and listed author.
+3. **Model input** — Numbered text lines and labeled excerpts. Excerpt `p2` contains that phrase across two lines. The model sees extracted text and metadata.
+4. **Model output** — `span: p2`, `kind: work`, `modality: planned`, `name: work_update`. The API keeps this as snapshot evidence.
+
+### Excel log (.xlsx)
+
+1. **Parser input** — Row 20 of the Nevele sheet predicts one lane will reopen in about 40 minutes.
+2. **Parser output** — One row record with cell locations, text, sheet and row details, and any recognized timestamp. Formula text and cached values are retained when present.
+3. **Model input** — Numbered text from the row, plus the cell and sheet details.
+4. **Model output** — `lane_reopening` with modality `forecast`.
+
+### Social posts (.csv)
+
+1. **Parser input** — A post warns of strong coastal winds and icing in the Ardennes.
+2. **Parser output** — `row:2` with post text, account, platform, timestamp, and label.
+3. **Model input** — Numbered post text, plus the account and other row fields.
+4. **Model output** — `weather_warning` citing the post.
+
+### SMS broadcast (.csv)
+
+1. **Parser input** — A broadcast asks crisis staff on standby to report to their rooms.
+2. **Parser output** — `row:2` with message text, sending system, audience, timestamp, and label.
+3. **Model input** — Numbered message text, plus the system and audience fields.
+4. **Model output** — `report_to_crisis_rooms` with modality `planned`.
 
 ## Documents and notes
 
-| Parser input | Parser output | Model input example | Model output example |
-| --- | --- | --- | --- |
-| **Word form or press release DOCX** | Document text from paragraphs and tables with source locators, plus any recognized date or draft marker. | A form’s numbered text reports an estimated peak shortfall of up to 700 MW. A press release reports wind farms stopped. | A load estimate proposal for the form, or a generation-outage report for the press release. Drafts stay as evidence. |
-| **HTML press article** | Visible text with paragraph locators and title, outlet, and available publication or update time. | A paragraph reports a high-voltage line fell onto the E40 near Nevele. | A line-on-roadway report labeled `hearsay`. |
-| **Whiteboard or synoptic notes TXT** | One text record with line locators and any recognized title, author, and time. Snapshot notes get a snapshot marker. | The Nevele note mentions a conductor on the E40. The wall-board snapshot says 220.142 is in and 220.143 is out. | An occurrence report can cite the Nevele note. The wall-board snapshot produces evidence only. |
+### Word form (.docx)
+
+1. **Parser input** — A form cell reads “evening peak shortfall up to 700 MW 18:00–19:00.”
+2. **Parser output** — Document text with paragraph and table-cell locators, plus any recognized time or draft marker.
+3. **Model input** — Numbered text including the estimate, with the document metadata.
+4. **Model output** — A proposal for `interrupted_load_mw: 700`. The API kept the proposal as evidence without a grid fact.
+
+### Word press release (.docx)
+
+1. **Parser input** — A release says North Sea wind farms stopped during the storm.
+2. **Parser output** — Document text with source locators, including paragraph 6, plus any recognized date or draft marker.
+3. **Model input** — The numbered text and its metadata.
+4. **Model output** — A `generation_outage` report citing paragraph 6.
+
+### HTML press article (.html)
+
+1. **Parser input** — An article says a high-voltage line fell onto the E40 near Nevele.
+2. **Parser output** — Visible article text with paragraph locators, title, outlet, and available publication or update time.
+3. **Model input** — Numbered article text and the publication metadata.
+4. **Model output** — `line_fell_on_roadway` with modality `hearsay`, citing paragraph 5.
+
+### Whiteboard or synoptic notes (.txt)
+
+1. **Parser input** — A whiteboard note mentions a conductor on the E40. A later board snapshot says 220.142 is in and 220.143 is out.
+2. **Parser output** — One text record per file with line locators and any recognized title, author, and time. The export gets a snapshot marker.
+3. **Model input** — Numbered note text, plus the parsed fields and snapshot marker where present.
+4. **Model output** — The whiteboard note yields `line_contact_with_roadway` citing line 4. The later snapshot’s proposals stay as evidence.
 
 ## Inputs that skip the model
 
-| Input | What happens |
-| --- | --- |
-| **Grid and roster CSVs, ontology YAML** | The reference loader registers asset IDs, aliases, contacts, and rules. The model can receive matching reference IDs when interpreting a source record. |
-| **Grid GeoJSON** | The web build uses it for map geometry. It stays outside the model import. |
-| **Prepared claims JSON** | The replay submits already-structured claims directly to the API. Example: `station:328 → incident_event: icing`. |
+- **Grid CSVs, contact rosters, and ontology YAML** — The loader registers assets such as `station:328`, their aliases, contacts, and validation rules.
+- **Grid GeoJSON** — The web build loads the lines and stations as map geometry.
+- **Prepared claims JSON** — The replay posts an existing claim directly to the API, such as `station:328 → incident_event: icing`.
 
-The importer logs unreadable inputs and unavailable payloads. Image-only
-PDF pages need OCR outside this pipeline. See [source routing](../backend/import_dataset.py)
-and the [model request builder](../backend/app/import_interpretation.py).
+The model proposes a result with a source citation. The API decides whether
+it qualifies as a reported fact. [Source routing](../backend/import_dataset.py) · [Model request builder](../backend/app/import_interpretation.py)
