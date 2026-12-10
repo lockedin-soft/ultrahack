@@ -39,7 +39,7 @@ from .import_interpretation import CONTEXT_LIMIT
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
-EXPECTED_MIGRATION_REVISION = "0008_import_tool_arguments"
+EXPECTED_MIGRATION_REVISION = "0009_replay_retractions"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",

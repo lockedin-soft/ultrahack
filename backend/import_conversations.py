@@ -8,7 +8,7 @@ import os
 import sys
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
@@ -21,7 +21,10 @@ from uuid import uuid4
 
 from .app.import_model import CompletionError, OpenRouter, OversizedPrompt
 from .app.import_sources import Record
-from .import_dataset import DATASET_ID, DEFAULT_ROOT, SCENARIOS, Source, parse_dataset_source, sources
+from .import_dataset import (
+    DATASET_ID, DEFAULT_ROOT, SCENARIOS, CorpusManifest, Source, load_manifest, parse_dataset_source, sources,
+)
+from .import_replay import ExtractionAttempt, RecordingModel, ReplayModel
 
 _ZERO = Decimal(0)
 _BUDGET = Decimal(1)
@@ -50,15 +53,7 @@ class _Record:
     locator: str
     conversation: tuple[str, str, str]
     available_at: datetime | None
-
-
-@dataclass(frozen=True, slots=True)
-class _Attempt:
-    output: str | None = None
-    error: str | None = None
-    bound: Decimal = _ZERO
-    charge: Decimal | None = None
-    stop: str | None = None
+    receipt: dict
 
 
 def _progress(message: str) -> None:
@@ -87,7 +82,8 @@ _SOURCE_REASONS = {
 }
 
 
-def _read_source(root: Path, source: Source) -> tuple[str | None, list[Record], str | None]:
+def _read_source(root: Path, source: Source, expected_digest: str | None = None
+                 ) -> tuple[str | None, list[Record], str | None]:
     path = source.path
     if path.is_symlink():
         return None, [], "symbolic links are not read as dataset evidence"
@@ -102,6 +98,8 @@ def _read_source(root: Path, source: Source) -> tuple[str | None, list[Record], 
         return None, [], "registered source could not be read"
 
     digest = sha256(raw).hexdigest()
+    if expected_digest is not None and digest != expected_digest:
+        return digest, [], "source differs from the corpus audit digest"
     try:
         records = parse_dataset_source(root, path, source.channel, raw)
         if not records:
@@ -148,20 +146,34 @@ def _valid_usd(amount: object) -> bool:
     return isinstance(amount, Decimal) and amount.is_finite() and amount >= 0
 
 
-def _attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal, unconfirmed: Decimal,
-             budget: Decimal, tool: dict | None) -> _Attempt:
+def _attempt(model: _Model | ReplayModel, messages: list[dict[str, str]], spent: Decimal,
+             unconfirmed: Decimal, budget: Decimal, tool: dict | None) -> ExtractionAttempt:
+    if isinstance(model, ReplayModel):
+        return model.attempt(messages, tool=tool)
+    result = _live_attempt(model, messages, spent, unconfirmed, budget, tool)
+    if isinstance(model, RecordingModel):
+        try:
+            model.record_attempt(messages, result, tool=tool)
+        except OSError:
+            return ExtractionAttempt(error="Could not save the extraction attempt", bound=result.bound,
+                                     charge=result.charge, stop="capture_failed")
+    return result
+
+
+def _live_attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal,
+                  unconfirmed: Decimal, budget: Decimal, tool: dict | None) -> ExtractionAttempt:
     options = {"tool": tool} if tool is not None else {}
     try:
         bound = model.estimate(messages, **options)
         if not _valid_usd(bound):
             raise ValueError("provider charge cannot be bounded")
     except OversizedPrompt as exc:
-        return _Attempt(error=str(exc) or "prompt exceeds the configured endpoint limit")
+        return ExtractionAttempt(error=str(exc) or "prompt exceeds the configured endpoint limit")
     except (ValueError, OSError) as exc:
-        return _Attempt(error=str(exc) or "provider charge cannot be bounded", stop="unbounded_route")
+        return ExtractionAttempt(error=str(exc) or "provider charge cannot be bounded", stop="unbounded_route")
 
     if _add_usd(_add_usd(spent, unconfirmed), bound) > budget:
-        return _Attempt(error="next call maximum exceeds remaining budget", stop="budget_stop")
+        return ExtractionAttempt(error="next call maximum exceeds remaining budget", stop="budget_stop")
 
     error = None
     try:
@@ -169,19 +181,20 @@ def _attempt(model: _Model, messages: list[dict[str, str]], spent: Decimal, unco
     except CompletionError as exc:
         output, charge, error = None, exc.cost, str(exc)
     except (ValueError, OSError) as exc:
-        return _Attempt(error=str(exc) or "provider completion failed with unknown charge", bound=bound,
+        return ExtractionAttempt(error=str(exc) or "provider completion failed with unknown charge", bound=bound,
                         stop="unconfirmed_tool_charge" if tool is not None else None)
     if charge is None or not _valid_usd(charge):
-        return _Attempt(error="provider did not report an accountable completion charge", bound=bound,
+        return ExtractionAttempt(error="provider did not report an accountable completion charge", bound=bound,
                         stop="unconfirmed_tool_charge" if tool is not None else None)
     if charge > bound:
-        return _Attempt(output, "reported provider charge exceeded the preflight bound", bound,
+        return ExtractionAttempt(output, "reported provider charge exceeded the preflight bound", bound,
                         charge, "charge_outside_bound")
-    return _Attempt(output, error, bound, charge)
+    return ExtractionAttempt(output, error, bound, charge)
 
 
-def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
-               scenarios: Iterable[str], config_version: str, *, budget: Decimal = _BUDGET) -> dict:
+def run_import(api: _API, model: _Model | ReplayModel, root: Path | str, dataset_id: str,
+               scenarios: Iterable[str], config_version: str, *, manifest: CorpusManifest | None = None,
+               budget: Decimal = _BUDGET) -> dict:
     """Upload evidence, then synchronously extract under the per-invocation USD cap."""
     if not _valid_usd(budget) or not budget:
         raise ValueError("budget must be a positive finite USD amount")
@@ -197,22 +210,66 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
     spent = unconfirmed = _ZERO
     incomplete = False
     unavailable = 0
-    counts = Counter()
-    selected = 0
+    pinned = manifest.selected(scenario_ids) if manifest is not None else None
+    files = {path: {"path": path, "expected_sha256": digest, "status": "unprocessed", "records": []}
+             for path, digest in (pinned or {}).items()}
     pending: list[_Record] = []
+    error_message = None
     _progress(f"Import {run_id}: {dataset_id} ({', '.join(scenario_ids)})")
     try:
         inventory = [(scenario, list(sources(root, scenario, include_shared=index == 0)))
                      for index, scenario in enumerate(scenario_ids)]
-        selected = sum(len(selection) for _, selection in inventory)
+        discovered = set()
         for scenario, selection in inventory:
             for source in selection:
                 relative = source.path.relative_to(root).as_posix()
-                digest, records, error = _read_source(root, source)
+                if pinned is not None and relative not in pinned:
+                    if source.path.is_file() or source.path.is_symlink():
+                        files[relative] = {"path": relative, "scenario_id": scenario, "status": "unexpected",
+                                           "error": "path is absent from the corpus audit", "records": []}
+                    continue
+                entry = files.setdefault(relative, {"path": relative, "status": "unprocessed", "records": []})
+                entry["scenario_id"] = scenario
+                discovered.add(relative)
+        if pinned is not None:
+            for relative in pinned.keys() - discovered:
+                files[relative].update(status="missing", error="audited file is missing")
+
+        for scenario, selection in inventory:
+            for source in selection:
+                relative = source.path.relative_to(root).as_posix()
+                entry = files.get(relative)
+                if entry is None or entry["status"] != "unprocessed":
+                    continue
+                expected = pinned[relative] if pinned is not None else None
+                digest, records, error = _read_source(root, source, expected)
+                entry.update(sha256=digest, error=error)
+                if expected is not None and digest is not None and digest != expected:
+                    entry.update(status="digest_mismatch", error="source differs from the corpus audit digest")
+                    continue
+
                 disposition = source.disposition if digest is not None else None
                 if error is not None:
-                    incomplete |= disposition not in {"excluded", "reference"}
                     _progress(f"{relative!r}: {disposition or 'failed'} ({error})")
+                for record in records:
+                    metadata = record.metadata
+                    reason = metadata.get("parse_error")
+                    children = metadata.get("unavailable", [])
+                    unsupported = metadata.get("unsupported_content", [])
+                    receipt = {"locator": record.locator, "status": "unattempted"}
+                    if children:
+                        receipt["unavailable"] = children
+                        unavailable += len(children)
+                        for payload in children:
+                            _progress(f"{relative!r} {record.locator}: unavailable {payload['kind']} "
+                                      f"{payload['reference']!r} ({payload['reason']})")
+                    if unsupported:
+                        receipt["unsupported_content"] = unsupported
+                    if reason:
+                        receipt.update(status="parse_failed", error=reason)
+                    elif metadata.get("record_kind") == "system":
+                        receipt["status"] = "non_claim"
+                    entry["records"].append(receipt)
                 uploaded = _call(api, "POST", "/api/source-evidence", json={
                     **envelope, "scenario_id": scenario, "path": relative, "channel": source.channel,
                     "sha256": digest, "disposition": disposition, "error": error, "records": [
@@ -230,26 +287,16 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                 if projection_id is not None and projection != projection_id:
                     raise _APIError("source-evidence uploads returned different projections")
                 projection_id = projection
-                partial = False
+                partial = any(r.get("unsupported_content") or r["status"] == "parse_failed" for r in entry["records"])
+                entry["status"] = disposition or ("failed" if error else "partial" if partial else "parsed")
                 if error is None:
                     _progress(f"{relative!r}: uploaded {len(records)} record(s)")
-                for identifier, record in zip(identifiers, records):
-                    metadata = record.metadata
-                    for payload in metadata.get("unavailable", []):
-                        unavailable += 1
-                        _progress(f"{relative!r} {record.locator}: unavailable {payload['kind']} "
-                                  f"{payload['reference']!r} ({payload['reason']})")
-                    for reason in metadata.get("unsupported_content", []):
-                        partial = incomplete = True
-                        _progress(f"{relative!r} {record.locator}: unsupported content ({reason})")
-                    if reason := metadata.get("parse_error"):
-                        partial = incomplete = True
-                        _progress(f"{relative!r} {record.locator}: {reason}")
-                    elif metadata.get("record_kind") != "system":
-                        available_at = None if metadata.get("time_uncertainty") else record.source_time
+                for identifier, record, receipt in zip(identifiers, records, entry["records"], strict=True):
+                    receipt["record_id"] = identifier
+                    if receipt["status"] == "unattempted":
+                        available_at = None if record.metadata.get("time_uncertainty") else record.source_time
                         pending.append(_Record(identifier, relative, record.locator,
-                                               (scenario, source.channel, record.conversation), available_at))
-                counts[disposition or ("failed" if error else "partial" if partial else "parsed")] += 1
+                                               (scenario, source.channel, record.conversation), available_at, receipt))
 
         pending.sort(key=lambda record: (record.available_at is None, record.available_at, record.path))
         histories = defaultdict(lambda: deque(maxlen=_CONTEXT_LIMIT))
@@ -268,8 +315,23 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                              params={"run_id": run_id, "context_ids": context_ids})
             status = decision.get("status")
             if status in _REUSED:
-                incomplete |= status == "rejected_candidates"
-                _progress(f"{label}: reused {status}")
+                if decision.get("reconcile"):
+                    key = decision.get("interpretation_key")
+                    if not isinstance(key, str):
+                        raise _APIError("cached extraction lookup did not return an interpretation key")
+                    decision = _call(api, "POST", "/api/claims", json={"source_extraction": {
+                        "run_id": run_id, "record_id": record.id, "context_ids": context_ids,
+                        "interpretation_key": key, "output": None, "error": None,
+                        "max_charge_usd": "0", "charged_usd": "0",
+                    }})
+                    status = decision.get("status")
+                    if status not in (*_REUSED, "failed"):
+                        raise _APIError("cached extraction submission returned an invalid response")
+                incomplete |= status != "accepted"
+                outcome = "reused" if status in _REUSED else status
+                record.receipt.update(status=outcome, result=status, candidate_count=decision.get("candidate_count"),
+                                      error=decision.get("error"))
+                _progress(f"{label}: {outcome} {status}")
                 continue
             messages, interpretation_key = decision.get("messages"), decision.get("interpretation_key")
             if (status != "pending" or not isinstance(messages, list)
@@ -277,7 +339,7 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                 raise _APIError("extraction lookup returned an invalid response")
 
             tool = decision.get("tool")
-            if tool is not None and (not isinstance(model, OpenRouter) or not model.forced_tool):
+            if tool is not None and not getattr(model, "forced_tool", False):
                 raise _APIError("forced-tool extraction requires the configured forced-tool client")
             attempt = _attempt(model, messages, spent, unconfirmed, budget, tool)
             stop = attempt.stop
@@ -296,22 +358,39 @@ def run_import(api: _API, model: _Model, root: Path | str, dataset_id: str,
                 raise _APIError("extraction submission returned an invalid response")
             reason = attempt.error or saved.get("error")
             incomplete |= status != "accepted" or reason is not None
+            candidate_count = saved.get("candidate_count")
+            outcome = "zero_claims" if status == "accepted" and candidate_count == 0 else status
+            if stop in {"budget_stop", "unbounded_route"}:
+                outcome = "unattempted"
+            record.receipt.update(status=outcome, candidate_count=candidate_count, error=reason)
             _progress(f"{label}: {status}" + (f" ({reason})" if reason else ""))
             if stop is not None:
                 break
     except _APIError as exc:
         incomplete = True
-        _progress(str(exc))
+        error_message = str(exc)
+        _progress(error_message)
     except OSError:
         incomplete = True
-        _progress("Source inventory could not be read.")
+        error_message = "Source inventory could not be read."
+        for entry in files.values():
+            if entry["status"] == "unprocessed":
+                entry["error"] = error_message
+        _progress(error_message)
 
+    source_counts = Counter(entry["status"] for entry in files.values())
+    record_counts = Counter(r["status"] for entry in files.values() for r in entry["records"])
+    incomplete |= not files or any(status not in {"parsed", "excluded", "reference"} for status in source_counts)
+    incomplete |= bool(record_counts["unattempted"])
     status = "incomplete" if incomplete or stop is not None else "complete"
     _progress(f"Import {run_id}: {status}" + (f" ({stop})" if stop else ""))
-    return {"status": status, "error": stop, "run_id": run_id, "projection_id": projection_id,
+    return {**envelope, "status": status, "error": stop or error_message, "projection_id": projection_id,
+            "corpus_revision": manifest.revision if manifest else None,
+            "corpus_tree": manifest.tree if manifest else None,
             "budget_usd": str(budget),
             "spent_usd": str(spent), "unconfirmed_usd": str(unconfirmed), "unavailable_count": unavailable,
-            "source_counts": {**counts, "unprocessed": selected - counts.total()}}
+            "source_counts": {"unprocessed": 0, **source_counts}, "record_counts": dict(record_counts),
+            "files": list(files.values())}
 
 
 def _http_api(base_url: str, token: str) -> _API:
@@ -359,6 +438,11 @@ def main() -> int:
     parser.add_argument("--dataset-root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--budget-usd", type=Decimal, default=_BUDGET, help="cap confirmed plus reserved USD for this run")
     parser.add_argument("--forced-tool", action="store_true", help="use the pinned native evidence proposal tool")
+    parser.add_argument("--manifest", type=Path, help="check the selected file paths and digests against the corpus audit")
+    parser.add_argument("--report", type=Path, help="write the file and record outcome report to a new JSON file")
+    response_mode = parser.add_mutually_exclusive_group()
+    response_mode.add_argument("--save-responses", type=Path, help="save extraction attempts to a private new JSONL file")
+    response_mode.add_argument("--replay-responses", type=Path, help="replay exact saved responses without provider calls")
     args = parser.parse_args()
 
     token = os.environ.get("ULTRAHACK_IMPORT_TOKEN")
@@ -366,12 +450,26 @@ def main() -> int:
         parser.error("set ULTRAHACK_IMPORT_TOKEN to the backend import bearer token")
     try:
         api = _http_api(args.api_url, token)
-        model = OpenRouter.from_env(forced_tool=args.forced_tool)
-        if not _valid_usd(args.budget_usd) or not args.budget_usd:
-            raise ValueError("budget must be a positive finite USD amount")
-    except ValueError as exc:
+        for output in (args.report, args.save_responses):
+            if output and (DEFAULT_ROOT.name in output.resolve().parts
+                           or output.resolve().is_relative_to(args.dataset_root.resolve())):
+                raise ValueError("import outputs must be outside the original dataset")
+        manifest = load_manifest(args.manifest) if args.manifest else None
+        model = ReplayModel(args.replay_responses) if args.replay_responses else OpenRouter.from_env(forced_tool=args.forced_tool)
+        with ExitStack() as stack:
+            report = stack.enter_context(args.report.open("x", encoding="utf-8")) if args.report else None
+            if args.save_responses:
+                stream = stack.enter_context(open(args.save_responses, "x", encoding="utf-8",
+                                                  opener=lambda path, flags: os.open(path, flags, 0o600)))
+                model = RecordingModel(model, stream)
+            result = run_import(api, model, args.dataset_root, args.dataset, args.scenario, args.config_version,
+                                manifest=manifest, budget=args.budget_usd)
+            files = result.pop("files")
+            if report is not None:
+                json.dump({**result, "files": files}, report, ensure_ascii=False, indent=2)
+                report.write("\n")
+    except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    result = run_import(api, model, args.dataset_root, args.dataset, args.scenario, args.config_version, budget=args.budget_usd)
     print(json.dumps(result))
     return 0 if result["status"] == "complete" else 1
 

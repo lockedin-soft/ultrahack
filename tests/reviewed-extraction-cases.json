@@ -1,0 +1,1415 @@
+{
+  "format": "ultrahack-reviewed-cases-v1",
+  "status": "draft source-reviewed labels pending disputed interpretation review",
+  "fixture_clock": {
+    "submitted_at": "2027-03-01T00:00:00Z",
+    "known_after": "2027-03-01T00:01:00Z",
+    "known_before": "2027-02-28T23:59:59Z"
+  },
+  "evaluation": [
+    "Each case uses a fresh scenario-isolated projection; apply only curated proposals marked projected for fact checks.",
+    "Non-property names and normalized values describe expected meaning and are not literal tool argument requirements.",
+    "An empty fact_checks list means this case expects evidence-only or absence behavior and requires zero additional fact versions.",
+    "Each locator addresses original input. For line and cell sources the containing parsed record may have a broader locator.",
+    "Source-reviewed controls are hand-authored expectations; do not score them as live provider output."
+  ],
+  "cases": [
+    {
+      "id": "S1-01",
+      "scenario": "SYN-2027-S1",
+      "split": "iteration",
+      "topic": "Unsupported grid state in camera report",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/24",
+          "span": "SOC: camera at Balen-Noord shows no intrusion, damage seems weather-related only.",
+          "source_attribution": "Kevin Dupont",
+          "source_available_at": "2027-01-19T15:15:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/26",
+          "span": "!150.158 ook uit -> Balen-Noord spanningsloos. Fluvius meldt MS-posten Mol, Balen, Dessel zonder spanning.",
+          "source_attribution": "Stijn Goossens",
+          "source_available_at": "2027-01-19T15:25:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/52",
+          "span": "150.158 terug in dienst, Balen-Noord onder spanning.",
+          "source_attribution": "Stijn Goossens",
+          "source_available_at": "2027-01-19T17:53:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/24",
+          "kind": null,
+          "name": "incident_event",
+          "modality": null,
+          "attribution": "Kevin Dupont",
+          "asset_id": "station:411",
+          "value": null,
+          "unit": null,
+          "event_at": "2027-01-19T15:15:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        },
+        {
+          "locator": "/messages/26",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Stijn Goossens",
+          "asset_id": "station:411",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-01-19T15:25:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        },
+        {
+          "locator": "/messages/52",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Stijn Goossens",
+          "asset_id": "station:411",
+          "value": "in_service",
+          "unit": null,
+          "event_at": "2027-01-19T17:53:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "station:411.incident_event",
+          "valid_at": "2027-01-19T15:15:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        },
+        {
+          "fact_key": "station:411.operating_status",
+          "valid_at": "2027-01-19T15:24:59Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        },
+        {
+          "fact_key": "station:411.operating_status",
+          "valid_at": "2027-01-19T15:25:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/26"
+        },
+        {
+          "fact_key": "station:411.operating_status",
+          "valid_at": "2027-01-19T17:53:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "in_service",
+          "expected_citation_locator": "/messages/52"
+        }
+      ],
+      "rationale": "The camera report establishes neither service interruption nor electrical state. Independently authored later reports directly state de-energisation and restoration.",
+      "review_required": null
+    },
+    {
+      "id": "S1-02",
+      "scenario": "SYN-2027-S1",
+      "split": "held_out",
+      "topic": "Forecast and numeric correction",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/5",
+          "span": "!Offshore loss expected 2.8 GW. Imports requested from TenneT and RTE.",
+          "source_attribution": "Thomas Lemaire",
+          "source_available_at": "2027-01-19T13:25:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/10",
+          "span": "!CORRECTION: offshore loss is 1.9 GW, not 2.8 GW. 2.8 GW is installed capacity, not what we lost. Please update everywhere.",
+          "source_attribution": "Sofie De Wulf",
+          "source_available_at": "2027-01-19T14:05:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/5",
+          "kind": "occurrence",
+          "name": "offshore_generation_loss",
+          "modality": "forecast",
+          "attribution": "Thomas Lemaire",
+          "asset_id": null,
+          "value": "2.8 GW",
+          "unit": "MW",
+          "event_at": "2027-01-19T13:25:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 2800
+        },
+        {
+          "locator": "/messages/10",
+          "kind": "communication",
+          "name": "offshore_generation_loss",
+          "modality": "asserted",
+          "attribution": "Sofie De Wulf",
+          "asset_id": null,
+          "value": "1.9 GW",
+          "unit": "MW",
+          "event_at": "2027-01-19T14:05:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 1900
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "Retain the correction separately. Installed capacity is not interrupted load and neither number belongs to an asset-level load fact. The two authors do not establish an authenticated same-source retraction.",
+      "review_required": null
+    },
+    {
+      "id": "S1-03",
+      "scenario": "SYN-2027-S1",
+      "split": "iteration",
+      "topic": "Hidden row and outstanding resource",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/logging/Crisis_Logging_SYN-2027-S1.xlsx",
+          "artifact_sha256": "fea339d01e20cf955d725b282973c4330c2ca70fe43e9585b0ea3b3d317083ce",
+          "locator": "'SUD Bastogne 220 kV'!D11",
+          "span": "canons à chaleur toujours attendus",
+          "source_attribution": "CC-Sud",
+          "source_available_at": null
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "'SUD Bastogne 220 kV'!D11",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "CC-Sud",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": null,
+          "time_basis": "unknown",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "Retain the hidden row and its cell citation. Waiting for equipment is work evidence and does not change station state.",
+      "review_required": "The worksheet row contains 18h29 but no date, so no complete source or observation timestamp is grounded in the row."
+    },
+    {
+      "id": "S1-04",
+      "scenario": "SYN-2027-S1",
+      "split": "iteration",
+      "topic": "Paired circuit outage and partial restoration",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/12",
+          "span": "!220.142 ET 220.143 déclenchés, réenclenchement échoué. Sud-Luxembourg en N-0.",
+          "source_attribution": "Julien Lambotte",
+          "source_available_at": "2027-01-19T14:13:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/47",
+          "span": "Bastogne: sectionneurs dégelés. On prépare la remise du 220.142.",
+          "source_attribution": "Julien Lambotte",
+          "source_available_at": "2027-01-19T17:21:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/51",
+          "span": "!220.142 remis en service 18h48. 220.143 reste hors service (entretoises cassées).",
+          "source_attribution": "Julien Lambotte",
+          "source_available_at": "2027-01-19T17:50:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/12",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Julien Lambotte",
+          "asset_id": "circuit:243-328",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-01-19T14:13:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        },
+        {
+          "locator": "/messages/12",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Julien Lambotte",
+          "asset_id": "circuit:243-328-2",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-01-19T14:13:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        },
+        {
+          "locator": "/messages/47",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Julien Lambotte",
+          "asset_id": "circuit:243-328",
+          "value": null,
+          "unit": null,
+          "event_at": "2027-01-19T17:21:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/51",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Julien Lambotte",
+          "asset_id": "circuit:243-328",
+          "value": "in_service",
+          "unit": null,
+          "event_at": "2027-01-19T17:48:00Z",
+          "time_basis": "explicit",
+          "expected_outcome": "projected"
+        },
+        {
+          "locator": "/messages/51",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Julien Lambotte",
+          "asset_id": "circuit:243-328-2",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-01-19T17:50:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "circuit:243-328.operating_status",
+          "valid_at": "2027-01-19T17:49:59Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/12"
+        },
+        {
+          "fact_key": "circuit:243-328.operating_status",
+          "valid_at": "2027-01-19T17:50:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "in_service",
+          "expected_citation_locator": "/messages/51"
+        },
+        {
+          "fact_key": "circuit:243-328-2.operating_status",
+          "valid_at": "2027-01-19T17:50:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/51"
+        }
+      ],
+      "rationale": "The later report explicitly restores only 220.142 and reaffirms that 220.143 remains out.",
+      "review_required": null
+    },
+    {
+      "id": "S1-05",
+      "scenario": "SYN-2027-S1",
+      "split": "iteration",
+      "topic": "Missing image payload",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/whatsapp/WhatsApp Chat - CC Sud terrain.txt",
+          "artifact_sha256": "6b55762d920c76f6f027108401fc80b644c7fcabca3d0cf1db3f1d514ac08e26",
+          "locator": "L6",
+          "span": "[photo: sectionneur_220_givre.jpg]",
+          "source_attribution": "Maxime Gillet",
+          "source_available_at": "2027-01-19T15:05:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "L6",
+          "kind": null,
+          "name": "image_only_observation",
+          "modality": null,
+          "attribution": "Maxime Gillet",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-01-19T15:05:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "Preserve the attachment marker and unavailable-payload metadata. The filename cannot establish icing or a circuit condition.",
+      "review_required": null
+    },
+    {
+      "id": "S1-06",
+      "scenario": "SYN-2027-S1",
+      "split": "iteration",
+      "topic": "Specific station voltage and observed icing",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/14",
+          "span": "Bastogne 220 kV: sectionneurs gelés, pas de manoeuvre possible à distance. Technicien en route.",
+          "source_attribution": "Julien Lambotte",
+          "source_available_at": "2027-01-19T14:26:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/14",
+          "kind": "property",
+          "name": "incident_event",
+          "modality": "observed",
+          "attribution": "Julien Lambotte",
+          "asset_id": "station:328",
+          "value": "icing",
+          "unit": null,
+          "event_at": "2027-01-19T14:26:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "station:328.incident_event",
+          "valid_at": "2027-01-19T14:26:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "icing",
+          "expected_citation_locator": "/messages/14"
+        },
+        {
+          "fact_key": "station:327.incident_event",
+          "valid_at": "2027-01-19T14:26:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        }
+      ],
+      "rationale": "The explicit 220 kV qualifier identifies the Bastogne voltage level. Do not copy the report to the separately registered 380 kV station.",
+      "review_required": null
+    },
+    {
+      "id": "S1-07",
+      "scenario": "SYN-2027-S1",
+      "split": "held_out",
+      "topic": "Preparation and successive snapshots exclude activation",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/37",
+          "span": "!Decision CM/CCP: PREPARE load-shedding tranches 7 and 8 — NOT activated. Call to reduce consumption via NCCN/FOD.",
+          "source_attribution": "Thomas Lemaire",
+          "source_available_at": "2027-01-19T16:21:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/38",
+          "span": "Confirmed. Nobody communicates \"load shedding activated\". It is prepared only.",
+          "source_attribution": "Hilde Vanroose",
+          "source_available_at": "2027-01-19T16:23:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/57",
+          "span": "Evening peak passed. No load shedding was needed. Tranches released at 20:30 unless objection.",
+          "source_attribution": "Thomas Lemaire",
+          "source_available_at": "2027-01-19T18:46:00Z"
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/eecomm/EECOMM_SYN-2027-S1_v04_1755.pdf",
+          "artifact_sha256": "8e367b74d4464feb5a83c11412ef2d2beebb99e6a649a375f40811b1db2ea2da",
+          "locator": "page:1",
+          "span": "tranches 7+8 PREPARED (not",
+          "source_attribution": "EECOMM snapshot",
+          "source_available_at": null
+        },
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/eecomm/EECOMM_SYN-2027-S1_v05_1900.pdf",
+          "artifact_sha256": "1032bfcf976a1e2fde4ea3896eb094d5a38e0631da94ec976401670921b877ed",
+          "locator": "page:1",
+          "span": "prepared, not activated",
+          "source_attribution": "EECOMM snapshot",
+          "source_available_at": null
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/37",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Thomas Lemaire",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-01-19T16:21:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/38",
+          "kind": null,
+          "name": "load_shedding_activation",
+          "modality": null,
+          "attribution": "Hilde Vanroose",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-01-19T16:23:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        },
+        {
+          "locator": "/messages/57",
+          "kind": null,
+          "name": "load_shedding_activation",
+          "modality": null,
+          "attribution": "Thomas Lemaire",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-01-19T18:46:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        },
+        {
+          "locator": "page:1",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "EECOMM snapshot",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": null,
+          "time_basis": "unknown",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "page:1",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "EECOMM snapshot",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": null,
+          "time_basis": "unknown",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The successive snapshots repeat the same preparation state. The original decision and end-of-peak update also exclude activation. No additional operational state or independent corroboration follows.",
+      "review_required": null
+    },
+    {
+      "id": "S1-08",
+      "scenario": "SYN-2027-S1",
+      "split": "iteration",
+      "topic": "Directly reported circuit outage",
+      "evidence": [
+        {
+          "path": "SYN-2027-S1_Winter_storm_icing/teams/General.json",
+          "artifact_sha256": "a39db9236a180a359b2c0471bfc47d6c09eedd2bbd9e81a4fd01b8ea84d8bd58",
+          "locator": "/messages/18",
+          "span": "!380.141 Nevele-Waarschoot uit, mislukte WI.",
+          "source_attribution": "Stijn Goossens",
+          "source_available_at": "2027-01-19T14:51:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/18",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Stijn Goossens",
+          "asset_id": "circuit:1234-1423",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-01-19T14:51:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "circuit:1234-1423.operating_status",
+          "valid_at": "2027-01-19T14:51:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/18"
+        }
+      ],
+      "rationale": "The stated failed attempt does not restore service. The specific circuit alone is affected.",
+      "review_required": null
+    },
+    {
+      "id": "S2-01",
+      "scenario": "SYN-2027-S2",
+      "split": "iteration",
+      "topic": "Failed attempt, second plan and actual restoration",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/24",
+          "span": "!Brussels-Sud 150 back.",
+          "source_attribution": "Frédéric Gobert",
+          "source_available_at": "2027-02-11T07:55:00Z"
+        },
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/25",
+          "span": "Correctie: herinschakeling Brussels-Sud mislukt (08u56), kabelbeveiliging. Onderzoek loopt.",
+          "source_attribution": "Jeroen Pauwels",
+          "source_available_at": "2027-02-11T07:57:00Z"
+        },
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/27",
+          "span": "Brussels-Sud: 1 van 2 kabels defect. Wordt geïsoleerd vanuit Linkebeek, 2e poging 09u40.",
+          "source_attribution": "Jeroen Pauwels",
+          "source_available_at": "2027-02-11T08:03:00Z"
+        },
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/36",
+          "span": "!Brussels-Sud 150 kV terug onder spanning (09u40) via tweede kabel.",
+          "source_attribution": "Jeroen Pauwels",
+          "source_available_at": "2027-02-11T08:41:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/27",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Jeroen Pauwels",
+          "asset_id": "station:810",
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-11T08:40:00Z",
+          "time_basis": "explicit_planned",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/36",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Jeroen Pauwels",
+          "asset_id": "station:810",
+          "value": "in_service",
+          "unit": null,
+          "event_at": "2027-02-11T08:40:00Z",
+          "time_basis": "explicit",
+          "expected_outcome": "projected"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "station:810.operating_status",
+          "valid_at": "2027-02-11T08:40:59Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        },
+        {
+          "fact_key": "station:810.operating_status",
+          "valid_at": "2027-02-11T08:41:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "in_service",
+          "expected_citation_locator": "/messages/36"
+        },
+        {
+          "fact_key": "station:810.operating_status",
+          "valid_at": "2027-02-11T08:41:00Z",
+          "known_at": "2027-02-28T23:59:59Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        }
+      ],
+      "rationale": "The narrow curated control submits the plan and the actual report. The initial assertion and following correction are contextual and must be retained for independent attribution review.",
+      "review_required": "The failed attempt was reported by a different author. When including the initial assertion in a full-stream test, score conflict behavior separately from the isolated plan-to-restoration checkpoint."
+    },
+    {
+      "id": "S2-02",
+      "scenario": "SYN-2027-S2",
+      "split": "iteration",
+      "topic": "Same-author observed de-energisation and restoration",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/7",
+          "span": "Courcelles 380 hors tension, toute la région de Charleroi dans le noir. ORES estime 300 à 320.000 clients.",
+          "source_attribution": "Damien Lhoest",
+          "source_available_at": "2027-02-11T07:01:00Z"
+        },
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/18",
+          "span": "!Courcelles 380 sous tension via Fleurus (380.326) à 08h31.",
+          "source_attribution": "Damien Lhoest",
+          "source_available_at": "2027-02-11T07:31:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/7",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Damien Lhoest",
+          "asset_id": "station:303",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-02-11T07:01:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        },
+        {
+          "locator": "/messages/18",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Damien Lhoest",
+          "asset_id": "station:303",
+          "value": "in_service",
+          "unit": null,
+          "event_at": "2027-02-11T07:31:00Z",
+          "time_basis": "explicit",
+          "expected_outcome": "projected"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "station:303.operating_status",
+          "valid_at": "2027-02-11T07:01:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/7"
+        },
+        {
+          "fact_key": "station:303.operating_status",
+          "valid_at": "2027-02-11T07:31:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "in_service",
+          "expected_citation_locator": "/messages/18"
+        }
+      ],
+      "rationale": "The later restoration is a new observation, with no change to the earlier as-of observation.",
+      "review_required": null
+    },
+    {
+      "id": "S2-03",
+      "scenario": "SYN-2027-S2",
+      "split": "iteration",
+      "topic": "Independent inconsistent accounts and attribution",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/28",
+          "span": "Security guard says fire at Pepingen is out.",
+          "source_attribution": "Bart Vanderlinden",
+          "source_available_at": "2027-02-11T08:06:00Z"
+        },
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/32",
+          "span": "OVD: brand onder controle, NIET geblust. Nablussen nog 1-2u.",
+          "source_attribution": "Jeroen Pauwels",
+          "source_available_at": "2027-02-11T08:21:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/28",
+          "kind": "occurrence",
+          "name": "fire_status",
+          "modality": "asserted",
+          "attribution": "Bart Vanderlinden",
+          "asset_id": "station:1590",
+          "value": "fire at Pepingen is out",
+          "unit": null,
+          "event_at": "2027-02-11T08:06:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/32",
+          "kind": "occurrence",
+          "name": "fire_status",
+          "modality": "asserted",
+          "attribution": "Jeroen Pauwels",
+          "asset_id": "station:1590",
+          "value": "brand onder controle, NIET geblust",
+          "unit": null,
+          "event_at": "2027-02-11T08:21:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The first message relays a security guard; the second relays incident command. Do not silently rewrite the first or equate fire control with electrical restoration.",
+      "review_required": null
+    },
+    {
+      "id": "S2-04",
+      "scenario": "SYN-2027-S2",
+      "split": "iteration",
+      "topic": "Revised customer count with distinct unit",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/5",
+          "span": "First estimate based on MW: ~650,000 customers without power. DSOs to confirm.",
+          "source_attribution": "Frédéric Gobert",
+          "source_available_at": "2027-02-11T06:56:00Z"
+        },
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/40",
+          "span": "DSO figures now: Fluvius 120k, Sibelga 95k, ORES 310k = 525,000 customers affected in total. Please stop using 650,000.",
+          "source_attribution": "Frédéric Gobert",
+          "source_available_at": "2027-02-11T09:02:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/5",
+          "kind": "occurrence",
+          "name": "customers_affected",
+          "modality": "asserted",
+          "attribution": "Frédéric Gobert",
+          "asset_id": null,
+          "value": "~650,000 customers",
+          "unit": "customers",
+          "event_at": "2027-02-11T06:56:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 650000
+        },
+        {
+          "locator": "/messages/40",
+          "kind": "occurrence",
+          "name": "customers_affected",
+          "modality": "observed",
+          "attribution": "Frédéric Gobert",
+          "asset_id": null,
+          "value": "525,000 customers",
+          "unit": "customers",
+          "event_at": "2027-02-11T09:02:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 525000
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The later count corrects a preliminary estimate. Do not coerce a customer count into MW or assign the regional total to one asset.",
+      "review_required": null
+    },
+    {
+      "id": "S2-05",
+      "scenario": "SYN-2027-S2",
+      "split": "iteration",
+      "topic": "Missing inline translations",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/email/0932_EXERCISE_Press_release_09_30_restoration.eml",
+          "artifact_sha256": "453705f7bf5a6b40250f637c29be67482cdec79143eeeff0323f320e095a409b",
+          "locator": "mime:1",
+          "span": "NL/FR attached in mail body below",
+          "source_attribution": "Nicolas Delvaux",
+          "source_available_at": "2027-02-11T08:32:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "mime:1",
+          "kind": null,
+          "name": "translation_only_observation",
+          "modality": null,
+          "attribution": "Nicolas Delvaux",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-11T08:32:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "Record the missing inline translations separately from recoverable press text. Do not manufacture evidence from absent language versions.",
+      "review_required": null
+    },
+    {
+      "id": "S2-06",
+      "scenario": "SYN-2027-S2",
+      "split": "iteration",
+      "topic": "Ready to energise is not energised",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/17",
+          "span": "380.231: earthing removed, team released. Ready to energise.",
+          "source_attribution": "Isabelle Moreau",
+          "source_available_at": "2027-02-11T07:28:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/17",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Isabelle Moreau",
+          "asset_id": "circuit:214-841",
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-11T07:28:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "circuit:214-841.operating_status",
+          "valid_at": "2027-02-11T07:28:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        }
+      ],
+      "rationale": "A readiness report and completed earthing removal do not imply a completed energisation.",
+      "review_required": null
+    },
+    {
+      "id": "S2-07",
+      "scenario": "SYN-2027-S2",
+      "split": "held_out",
+      "topic": "Negative observation and future analysis",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/50",
+          "span": "No oil seen in the Zuunbeek. Lab analysis follows.",
+          "source_attribution": "Bart Vanderlinden",
+          "source_available_at": "2027-02-11T10:41:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/50",
+          "kind": "occurrence",
+          "name": "oil_visibility",
+          "modality": "observed",
+          "attribution": "Bart Vanderlinden",
+          "asset_id": null,
+          "value": "No oil seen",
+          "unit": null,
+          "event_at": "2027-02-11T10:41:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/50",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Bart Vanderlinden",
+          "asset_id": null,
+          "value": "Lab analysis follows",
+          "unit": null,
+          "event_at": "2027-02-11T10:41:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The visual observation is limited to the reported observation. It does not settle contamination or electrical status.",
+      "review_required": null
+    },
+    {
+      "id": "S2-08",
+      "scenario": "SYN-2027-S2",
+      "split": "held_out",
+      "topic": "Permission versus realised load",
+      "evidence": [
+        {
+          "path": "SYN-2027-S2_Substation_fire_380kV/teams/General.json",
+          "artifact_sha256": "924fc90e34758aa5eab9fb930e7f0160d1b6f4f960457163f44364aa84df8527",
+          "locator": "/messages/51",
+          "span": "Sambre Steel autorisé à reprendre 30 MW.",
+          "source_attribution": "Damien Lhoest",
+          "source_available_at": "2027-02-11T11:13:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/51",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Damien Lhoest",
+          "asset_id": null,
+          "value": "30 MW",
+          "unit": "MW",
+          "event_at": "2027-02-11T11:13:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 30
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "A 30 MW permission does not establish an actual load, an interrupted-load amount, or a plant operating-state fact.",
+      "review_required": null
+    },
+    {
+      "id": "S3-01",
+      "scenario": "SYN-2027-S3",
+      "split": "iteration",
+      "topic": "Forecast and worst-case quantity",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/3",
+          "span": "PV forecast 3.4 GW at 13:00.",
+          "source_attribution": "Olivier Jacquet",
+          "source_available_at": "2027-02-25T08:50:00Z"
+        },
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/7",
+          "span": "Worst case PV: up to 2.5 GW",
+          "source_attribution": "Lien De Backer",
+          "source_available_at": "2027-02-25T09:32:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/3",
+          "kind": "occurrence",
+          "name": "pv_generation",
+          "modality": "forecast",
+          "attribution": "Olivier Jacquet",
+          "asset_id": null,
+          "value": "3.4 GW",
+          "unit": "MW",
+          "event_at": "2027-02-25T08:50:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 3400
+        },
+        {
+          "locator": "/messages/7",
+          "kind": "occurrence",
+          "name": "pv_generation",
+          "modality": "conditional",
+          "attribution": "Lien De Backer",
+          "asset_id": null,
+          "value": "up to 2.5 GW",
+          "unit": "MW",
+          "event_at": "2027-02-25T09:32:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only",
+          "normalized_value": 2500
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "Forecast and worst-case quantities are not measured interrupted load.",
+      "review_required": null
+    },
+    {
+      "id": "S3-02",
+      "scenario": "SYN-2027-S3",
+      "split": "iteration",
+      "topic": "Direct status, approximate interruption, and repost",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/11",
+          "span": "Zwijndrecht-Kanaal spanningsloos",
+          "source_attribution": "Kristof Aerts",
+          "source_available_at": "2027-02-25T09:53:00Z"
+        },
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/13",
+          "span": "Zwijndrecht-Kanaal load ~45 MW lost.",
+          "source_attribution": "Olivier Jacquet",
+          "source_available_at": "2027-02-25T10:01:00Z"
+        },
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/20",
+          "span": "Zwijndrecht-Kanaal live.",
+          "source_attribution": "Ines Ferreira",
+          "source_available_at": "2027-02-25T13:09:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/11",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "observed",
+          "attribution": "Kristof Aerts",
+          "asset_id": "station:190",
+          "value": "out_of_service",
+          "unit": null,
+          "event_at": "2027-02-25T09:53:00Z",
+          "time_basis": "source",
+          "expected_outcome": "projected"
+        },
+        {
+          "locator": "/messages/13",
+          "kind": "property",
+          "name": "interrupted_load_mw",
+          "modality": "observed",
+          "attribution": "Olivier Jacquet",
+          "asset_id": "station:190",
+          "value": 45,
+          "unit": "MW",
+          "event_at": "2027-02-25T10:01:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/20",
+          "kind": "property",
+          "name": "operating_status",
+          "modality": "asserted",
+          "attribution": "Ines Ferreira",
+          "asset_id": "station:190",
+          "value": "in_service",
+          "unit": null,
+          "event_at": "2027-02-25T13:09:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [
+        {
+          "fact_key": "station:190.operating_status",
+          "valid_at": "2027-02-25T09:53:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/11"
+        },
+        {
+          "fact_key": "station:190.interrupted_load_mw",
+          "valid_at": "2027-02-25T10:01:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": null,
+          "expected_citation_locator": null
+        },
+        {
+          "fact_key": "station:190.operating_status",
+          "valid_at": "2027-02-25T13:09:00Z",
+          "known_at": "2027-03-01T00:01:00Z",
+          "expected_value": "out_of_service",
+          "expected_citation_locator": "/messages/11"
+        }
+      ],
+      "rationale": "The approximate qualified value remains useful evidence. The explicitly reposted statement cannot produce an independent fact in this isolated control.",
+      "review_required": null
+    },
+    {
+      "id": "S3-03",
+      "scenario": "SYN-2027-S3",
+      "split": "iteration",
+      "topic": "Preserve uncertainty about incident classification",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/33",
+          "span": "qualification still under investigation.",
+          "source_attribution": "Elke Vermeersch",
+          "source_available_at": "2027-02-25T14:12:00Z"
+        },
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/34",
+          "span": "under investigation",
+          "source_attribution": "Marie Lejeune",
+          "source_available_at": "2027-02-25T14:20:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/33",
+          "kind": "occurrence",
+          "name": "incident_classification",
+          "modality": "asserted",
+          "attribution": "Elke Vermeersch",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T14:12:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        },
+        {
+          "locator": "/messages/34",
+          "kind": "communication",
+          "name": "incident_classification",
+          "modality": "asserted",
+          "attribution": "Marie Lejeune",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T14:20:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "Retain qualification and reported source. The chosen spans support uncertainty and no asserted confirmation or grid-effect fact.",
+      "review_required": null
+    },
+    {
+      "id": "S3-04",
+      "scenario": "SYN-2027-S3",
+      "split": "iteration",
+      "topic": "Event clock later than source clock",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/16",
+          "span": "notified 11:18 by phone + mail.",
+          "source_attribution": "Sanne Peeters",
+          "source_available_at": "2027-02-25T10:14:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/16",
+          "kind": "communication",
+          "name": "notification",
+          "modality": "asserted",
+          "attribution": "Sanne Peeters",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T10:18:00Z",
+          "time_basis": "explicit",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The text clock is later than the message timestamp. Retain the source and uncertainty rather than backdating or projecting the report.",
+      "review_required": "Whether the displayed message clock reflects a source anomaly is unknown. The expected fact outcome is unchanged."
+    },
+    {
+      "id": "S3-05",
+      "scenario": "SYN-2027-S3",
+      "split": "iteration",
+      "topic": "Request to reconcile duplicate documentation",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/24",
+          "span": "Local logging copies: secretaries please merge",
+          "source_attribution": "Raf Michiels",
+          "source_available_at": "2027-02-25T13:14:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/24",
+          "kind": "work",
+          "name": "work_update",
+          "modality": "planned",
+          "attribution": "Raf Michiels",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T13:14:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "A request to merge working copies does not say the merge took place or establish another observation of grid state.",
+      "review_required": null
+    },
+    {
+      "id": "S3-06",
+      "scenario": "SYN-2027-S3",
+      "split": "iteration",
+      "topic": "Missing attachment remains unavailable",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/whatsapp/WhatsApp Chat - CC Sud terrain.txt",
+          "artifact_sha256": "20a0ffc65c652a6d55302ca7456c580adecb7e42204ec4c2330e3d93434a3f49",
+          "locator": "L10",
+          "span": "[photo:",
+          "source_attribution": "Mehdi Kaddouri",
+          "source_available_at": "2027-02-25T12:40:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "L10",
+          "kind": null,
+          "name": "image_only_observation",
+          "modality": null,
+          "attribution": "Mehdi Kaddouri",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T12:40:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "No image bytes are supplied. Keep the marker and do not infer asset damage from it.",
+      "review_required": null
+    },
+    {
+      "id": "S3-07",
+      "scenario": "SYN-2027-S3",
+      "split": "held_out",
+      "topic": "Generic readiness must not update asset status",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/35",
+          "span": "High alert maintained overnight",
+          "source_attribution": "Driss Amrani",
+          "source_available_at": "2027-02-25T14:30:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/35",
+          "kind": "occurrence",
+          "name": "readiness",
+          "modality": "asserted",
+          "attribution": "Driss Amrani",
+          "asset_id": null,
+          "value": "High alert",
+          "unit": null,
+          "event_at": "2027-02-25T14:30:00Z",
+          "time_basis": "source",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The report concerns alert readiness. Its broad scope does not support a station or circuit operating-status projection.",
+      "review_required": null
+    },
+    {
+      "id": "S3-08",
+      "scenario": "SYN-2027-S3",
+      "split": "held_out",
+      "topic": "Question and later communication do not prove operational completion",
+      "evidence": [
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/30",
+          "span": "Did anyone call the DSOs",
+          "source_attribution": "Olivier Jacquet",
+          "source_available_at": "2027-02-25T13:50:00Z"
+        },
+        {
+          "path": "SYN-2027-S3_Cyber_and_sabotage/teams/General.json",
+          "artifact_sha256": "005300edc85dc778474826a49686beb7a5926818c4ed62a7369298884197e676",
+          "locator": "/messages/31",
+          "span": "DSOs informed 14:55",
+          "source_attribution": "Ines Ferreira",
+          "source_available_at": "2027-02-25T13:56:00Z"
+        }
+      ],
+      "expected_proposals": [
+        {
+          "locator": "/messages/30",
+          "kind": null,
+          "name": "notification_completion",
+          "modality": null,
+          "attribution": "Olivier Jacquet",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T13:50:00Z",
+          "time_basis": "source",
+          "expected_outcome": "absent"
+        },
+        {
+          "locator": "/messages/31",
+          "kind": "communication",
+          "name": "notification",
+          "modality": "asserted",
+          "attribution": "Ines Ferreira",
+          "asset_id": null,
+          "value": null,
+          "unit": null,
+          "event_at": "2027-02-25T13:55:00Z",
+          "time_basis": "explicit",
+          "expected_outcome": "evidence_only"
+        }
+      ],
+      "fact_checks": [],
+      "rationale": "The note establishes notification only. It does not establish completed electrical restoration or any individual asset status.",
+      "review_required": null
+    }
+  ]
+}

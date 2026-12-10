@@ -1,9 +1,11 @@
 """Inventory and audited omissions of the Elia exercise dataset."""
 
+import json
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -151,3 +153,39 @@ def parse_dataset_source(root: Path, path: Path, channel: str, raw: bytes) -> li
                 }]
                 break
     return records
+
+
+@dataclass(frozen=True)
+class CorpusManifest:
+    revision: str
+    tree: str
+    digests: dict[str, str]
+
+    def selected(self, scenarios: list[str]) -> dict[str, str]:
+        directories = {SCENARIOS[scenario] for scenario in scenarios}
+        return {path: digest for path, digest in self.digests.items()
+                if path.split("/", 1)[0] in directories or shared_source(tuple(path.split("/")))}
+
+
+def load_manifest(path: Path) -> CorpusManifest:
+    """Read the file and digest inventory from the corpus audit register."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(data, dict) or not isinstance(data.get("files"), list)
+            or any(not isinstance(data.get(key), str) or not re.fullmatch(r"[a-f0-9]{40}", data[key])
+                   for key in ("corpus_revision", "corpus_tree"))):
+        raise ValueError("Invalid corpus audit register")
+    digests = {}
+    for entry in data["files"]:
+        if (not isinstance(entry, dict) or not isinstance(name := entry.get("path"), str) or not name
+                or not isinstance(digest := entry.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+            raise ValueError("Invalid corpus audit path or digest")
+        target = PurePosixPath(name)
+        if (not target.parts or target.is_absolute() or target.as_posix() != name
+                or ".." in target.parts or name in digests):
+            raise ValueError(f"Invalid or duplicate corpus audit path: {name!r}")
+        if (target.parts[0] not in SCENARIOS.values() or len(target.parts) < 2) and not shared_source(target.parts):
+            raise ValueError(f"Unregistered corpus audit path: {name!r}")
+        digests[name] = digest
+    if not digests:
+        raise ValueError("Empty corpus audit register")
+    return CorpusManifest(data["corpus_revision"], data["corpus_tree"], digests)

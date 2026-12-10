@@ -8,6 +8,8 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Iterator
+from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
@@ -15,15 +17,34 @@ from fastapi import HTTPException
 
 from .app.claims import add_reference_records, load_configuration
 from .app.main import database
+from .import_dataset import DEFAULT_ROOT, SCENARIOS, load_manifest
 
 
 _DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 _DEFAULT_PROFILE = _DATA_DIR / "ontology" / "grid-v1.yaml"
-_DEFAULT_DATASET = _DATA_DIR / "1_dataset_for_teams"
+_DEFAULT_DATASET = DEFAULT_ROOT
+_REFERENCE_MANIFEST = _DATA_DIR / "ontology" / "elia-reference-manifest.json"
+_STATIONS = "grid/stations.csv"
+_CIRCUITS = "grid/circuits.csv"
+_ROSTERS = {scenario_id: f"{folder}/roster_crisis_contacts.csv" for scenario_id, folder in SCENARIOS.items()}
 
 
-def _rows(path: Path) -> Iterator[dict[str, str]]:
-    with path.open(encoding="utf-8-sig", newline="") as handle:
+def _reference_inputs(dataset: Path) -> dict[str, bytes]:
+    manifest = load_manifest(_REFERENCE_MANIFEST)
+    expected = {_STATIONS, _CIRCUITS, *_ROSTERS.values()}
+    if manifest.digests.keys() != expected:
+        raise ValueError("Reference manifest does not match the registered station, circuit and roster files.")
+    inputs = {}
+    for path in sorted(expected):
+        raw = (dataset / path).read_bytes()
+        if sha256(raw).hexdigest() != manifest.digests[path]:
+            raise ValueError(f"reference digest mismatch: {path}")
+        inputs[path] = raw
+    return inputs
+
+
+def _rows(raw: bytes) -> Iterator[dict[str, str]]:
+    with StringIO(raw.decode("utf-8-sig"), newline="") as handle:
         yield from csv.DictReader(handle)
 
 
@@ -31,15 +52,15 @@ def _aliases(*values: str) -> list[str]:
     return list(dict.fromkeys(value for value in values if value))
 
 
-def _grid_records(dataset: Path) -> Iterator[dict[str, Any]]:
-    for row in _rows(dataset / "grid" / "stations.csv"):
+def _grid_records(inputs: dict[str, bytes]) -> Iterator[dict[str, Any]]:
+    for row in _rows(inputs[_STATIONS]):
         yield {
             **row,
             "id": f"station:{row['geo_node_id']}",
             "type": "station",
             "aliases": _aliases(row["display_name"], row["station"], row["site_id"], row["osm_name"]),
         }
-    for row in _rows(dataset / "grid" / "circuits.csv"):
+    for row in _rows(inputs[_CIRCUITS]):
         yield {
             **row,
             "id": f"circuit:{row['branch_uid']}",
@@ -50,12 +71,11 @@ def _grid_records(dataset: Path) -> Iterator[dict[str, Any]]:
         }
 
 
-def _roster_records(dataset: Path) -> Iterator[dict[str, Any]]:
+def _roster_records(inputs: dict[str, bytes]) -> Iterator[dict[str, Any]]:
     organisations: dict[str, str] = {}
     contacts: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
-    for path in sorted(dataset.glob("SYN-*/roster_crisis_contacts.csv")):
-        scenario_id = path.parent.name.partition("_")[0]
-        for row in _rows(path):
+    for scenario_id, path in _ROSTERS.items():
+        for row in _rows(inputs[path]):
             organisation = row["organisation"]
             if organisation not in organisations:
                 slug = re.sub(r"[^\w]+", "-", organisation.casefold()).strip("-")
@@ -83,14 +103,15 @@ def main() -> None:
 
     try:
         profile = args.profile.read_text(encoding="utf-8")
-        records = [*_grid_records(_DEFAULT_DATASET), *_roster_records(_DEFAULT_DATASET)]
+        inputs = _reference_inputs(_DEFAULT_DATASET)
+        records = [*_grid_records(inputs), *_roster_records(inputs)]
         engine = database()
         config = load_configuration(engine, profile)
         version = config["config_version"]
         references = add_reference_records(engine, {"config_version": version, "records": records})
     except HTTPException as exc:
         parser.exit(1, f"{parser.prog}: {exc.detail}\n")
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         parser.exit(1, f"{parser.prog}: {exc}\n")
 
     print(json.dumps({"config_version": version, "projection_id": config["projection_id"], "loaded": references["loaded"]}))

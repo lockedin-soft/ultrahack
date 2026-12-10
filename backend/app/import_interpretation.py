@@ -20,8 +20,8 @@ from .import_grouping import OCCURRENCE_STATES, evidence_only_source
 from .import_pdf_spans import pdf_spans
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
 
-VERSION = "conversational-v11"
-DOCUMENT_VERSION = "document-v5"
+VERSION = "conversational-v12"
+DOCUMENT_VERSION = "document-v6"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
 CONTEXT_LIMIT = 6
@@ -32,17 +32,51 @@ FIELDS = {"kind", "modality", "evidence", "line", "span", "subject", "name", "va
           "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
+_INDIRECT_QUESTION = re.compile(
+    r"\b(?:(?:ask(?:s|ed|ing)?|wonder(?:s|ed|ing)?)\s+(?:when|whether|how|why|what|where|who)"
+    r"|(?:vraagt|vroeg|vragen)\s+(?:wanneer|of|hoe|waarom|wat|waar|wie)"
+    r"|(?:demande|demandent|demandé)\s+(?:quand|comment|pourquoi|qui|où|ce que))\b", re.I,
+)
 _SCHEDULED_ACTION = re.compile(
     r"\b(?:is|are)\s+to\s+be\b|"
     r"\b(?:\d+e|eerste|tweede|volgende)\s+poging\s+(?:om\s+)?\d{1,2}[:uh][0-5]\d[.!]?\s*$",
     re.I,
 )
-RELAY = re.compile(r"\b(?:forwarded|copied|quoted|transféré|copié|doorgestuurd|gekopieerd)\b", re.I)
+RELAY = re.compile(
+    r"\b(?:forwarded|copied|quoted|transféré|copié|doorgestuurd|gekopieerd)\b"
+    r"|^[ \t]*\[repost(?:[ \t]+\d{1,2}:[0-5]\d)?[ \t]*\]", re.I | re.M,
+)
 _FORWARD_REFERENCE = re.compile(
     r"^\s*(?:forwarded from message|transféré du message|doorgestuurd uit bericht)"
     r"[ \t]+(?P<message_id><[^<>\s]+>|[\w.@+-]+)[ \t]*:", re.I,
 )
-_NEGATION = re.compile(r"\b(?:not|never|no longer|pas|jamais|niet|nooit|geen)\b", re.I)
+_NEGATION = re.compile(r"\b(?:not|never|no longer|pas|jamais|niet|nooit|geen|\w+n['’]t)\b", re.I)
+_ENUM_NEGATION = re.compile(_NEGATION.pattern + r"|\bno\b", re.I)
+_STATEMENT_END = re.compile(r"[.!?]+(?=\s|$)|;+|\r?\n[ \t]*\r?\n|\Z")
+_CLAUSE_END = re.compile(r",(?!\d)|->|→|\b(?:but|mais|maar)\b|\r?\n|\Z", re.I)
+_REFERENTIAL_STATE = re.compile(
+    r"\s*(?:it\s+is|it['’]s|(?:het|die|deze)\s+is|(?:il|elle)\s+est)"
+    r"(?:\s+(?:back|now|again|terug|weer|nu|désormais|de\s+nouveau))*\s+", re.I,
+)
+# Source expressions for the existing property vocabulary.
+_ENUM_SOURCE_ALIASES = {
+    "operating_status": {
+        "in_service": ("restored", "reclosed", "re-energized", "re-energised", "en service",
+                       "in dienst", "onder spanning"),
+        "out_of_service": ("hors service", "buiten dienst", "spanningsloos", "de-energized", "de-energised"),
+        "restricted": ("beperkt", "limité", "limitée"),
+    },
+    "incident_event": {"icing": ("sectionneur gelé", "sectionneurs gelés")},
+}
+_NUMBERED_CIRCUIT = r"[0-9]{3}\.[0-9]{3}"
+_CIRCUIT_TRIP_LIST = re.compile(
+    rf"!?(?P<circuits>{_NUMBERED_CIRCUIT}(?:\s+et\s+{_NUMBERED_CIRCUIT})*)\s+déclenchés?", re.I,
+)
+_CIRCUIT_OUT = re.compile(
+    rf"!(?P<circuits>{_NUMBERED_CIRCUIT})(?:\s+[^\W\d_]+(?:-[^\W\d_]+)+)?\s+uit", re.I,
+)
+# The explicit numbered forms above require all cited aliases to resolve to circuits.
+
 CORRECTION = re.compile(r"\b(?:correction|corrects|corrige|rectification|correctie|corrigeert)\b", re.I)
 NUMBER = re.compile(r"(?<![\w.])(-?\d+(?:[.,]\d+)?)(?:\s*(GW|MW|kW)\b)?", re.I)
 
@@ -223,6 +257,12 @@ def _citation(record, fields, quote_key):
     return _source_span(record, position, position + len(quote))
 
 
+def _citation_line(body: str, citation: dict) -> str:
+    start = body.rfind("\n", 0, citation["start"]) + 1
+    end = body.find("\n", citation["end"])
+    return body[start:end if end >= 0 else None]
+
+
 def _source_id(context, index):
     if type(index) is not int or not 1 <= index <= len(context):
         raise ValueError("context citation does not refer to an available preceding record")
@@ -321,7 +361,102 @@ def messages(current: Any, context: list, config: dict, references: References) 
             {"role": "user", "content": json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)}]
 
 
-def interpret(candidate: Any, record: Any, context: list, config: dict, references: References) -> dict:
+
+def _nonfactual(text: str) -> bool:
+    return bool(NONFACTUAL.search(text) or _INDIRECT_QUESTION.search(text))
+
+
+def _assertion_clauses(body: str, citation: dict):
+    start = 0
+    for boundary in _STATEMENT_END.finditer(body):
+        if start >= citation["end"]:
+            return
+        offset, end = start, boundary.start()
+        start = boundary.end()
+        if end <= citation["start"]:
+            continue
+        statement = body[offset:end]
+        # A question governs its whole statement, including clauses across a soft line break.
+        if "?" in boundary[0] or _nonfactual(statement) or _SCHEDULED_ACTION.search(statement):
+            continue
+        clause_start = 0
+        for delimiter in _CLAUSE_END.finditer(statement):
+            lo, hi = clause_start, delimiter.start()
+            clause_start = delimiter.end()
+            if offset + lo < citation["end"] and offset + hi > citation["start"]:
+                yield offset + lo, statement[lo:hi]
+
+
+def _numbered_circuit_outages(clause: str, references: References) -> set[str]:
+    report = _CIRCUIT_TRIP_LIST.fullmatch(clause) or _CIRCUIT_OUT.fullmatch(clause)
+    if report is None:
+        return set()
+    circuits = set()
+    for number in re.findall(_NUMBERED_CIRCUIT, report["circuits"]):
+        matches = references.aliases.get(number, {})
+        if len(matches) != 1 or next(iter(matches.values())) != "circuit":
+            return set()
+        circuits.update(matches)
+    return circuits
+
+
+def _enum_supported(body: str, citation: dict, subject_id: str | None, name: str, value: Any,
+                    config: dict, references: References, antecedents: list, history: list) -> bool:
+    if subject_id is None:
+        return False
+
+    def phrases(option):
+        literal = str(option)
+        aliases = _ENUM_SOURCE_ALIASES.get(name, {}).get(literal, ())
+        options = (literal, literal.replace("_", " "), *aliases)
+        alternatives = list(map(re.escape, options))
+        if name == "operating_status" and option == "out_of_service":
+            # Dutch elliptical status reports can end in “ook uit”.
+            alternatives.append(r"ook\s+uit(?=\s*$)")
+        return re.compile(r"(?<!\w)(?:" + "|".join(alternatives) + r")(?!\w)", re.I)
+
+    patterns = [(option, phrases(option)) for option in config["properties"][name]["values"]]
+    subject_types = {kind for kind, definition in config["things"].items() if name in definition.get("properties", [])}
+
+    def subjects(passages):
+        return {identifier for matches in references.prompt_refs(passages).values()
+                for identifier, kind in matches.items() if kind in subject_types}
+
+    cited_subjects = [(when, subjects([line])) for when, line in antecedents]
+    can_use_antecedent = False
+    if set().union(*(ids for _, ids in cited_subjects)) == {subject_id} and not subjects([body]):
+        anchor = max(when for when, ids in cited_subjects if subject_id in ids)
+        intervening = [item["body"] for item in history if item["source_time"] >= anchor]
+        can_use_antecedent = subjects(intervening) <= {subject_id}
+    supported = False
+    for offset, clause in _assertion_clauses(body, citation):
+        if _ENUM_NEGATION.search(clause):
+            continue
+        if name == "operating_status" and subject_id in _numbered_circuit_outages(clause.strip(), references):
+            if value != "out_of_service":
+                return False
+            first = offset + len(clause) - len(clause.lstrip())
+            last = offset + len(clause.rstrip())
+            if citation["start"] <= first and last <= citation["end"]:
+                supported = True
+        # A nearby site in a different statement cannot supply the subject.
+        # Use the whole clause so a cropped quote cannot hide a competing asset.
+        local_subjects = subjects([clause])
+        named = local_subjects == {subject_id}
+        if not named and (local_subjects or not can_use_antecedent):
+            continue
+        for option, pattern in patterns:
+            for match in pattern.finditer(clause):
+                if not named and not _REFERENTIAL_STATE.fullmatch(clause, 0, match.start()):
+                    continue
+                if option != value:
+                    return False
+                if citation["start"] <= offset + match.start() and offset + match.end() <= citation["end"]:
+                    supported = True
+    return supported
+
+
+def interpret(candidate: Any, record: Any, context: list, history: list, config: dict, references: References) -> dict:
     if not isinstance(candidate, dict) or candidate.keys() - FIELDS:
         raise ValueError("candidate has unsupported structure")
     kind, modality = candidate.get("kind"), candidate.get("modality")
@@ -385,6 +520,7 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
         raise ValueError("name must identify a semantic type")
     value = candidate.get("value")
     literal_value = False
+    approximate_numeric_value = False
     if kind == "property":
         definition = config["properties"].get(name)
         if not subject or definition is None or not _claim_value_matches(definition, value):
@@ -393,15 +529,21 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
         if definition["datatype"] == "number":
             unit = definition.get("unit", "").casefold()
             powers = {"gw": 3, "mw": 0, "kw": -3}
-            values = set()
+            value_is_grounded = []
             for match in NUMBER.finditer(quote):
                 literal_unit = (match[2] or "").casefold()
                 if unit in powers and literal_unit not in powers:
                     continue
                 scale = powers[literal_unit] - powers[unit] if unit in powers else 0
-                values.add(Decimal(match[1].replace(",", ".")).scaleb(scale))
-            if Decimal(str(value)) not in values:
+                if Decimal(match[1].replace(",", ".")).scaleb(scale) != Decimal(str(value)):
+                    continue
+                start = cite["start"] + match.start()
+                line_start = record.body.rfind("\n", 0, start) + 1
+                prefix = record.body[line_start:start].rstrip(" \t")
+                value_is_grounded.append(not prefix.endswith(("~", "≈")))
+            if not value_is_grounded:
                 raise ValueError("numeric property value or unit is not supported by the cited span")
+            approximate_numeric_value = not any(value_is_grounded)
     elif "value" in candidate:
         literal_value = True
     value_citation = None
@@ -436,8 +578,7 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     # Check the whole source line: a cropped quote must not hide a question,
     # forecast, or relay marker visible beside it.
     start = record.body.rfind("\n", 0, cite["start"]) + 1
-    end = record.body.find("\n", cite["end"])
-    line = record.body if record.channel == "logging" else record.body[start:end if end >= 0 else None]
+    line = record.body if record.channel == "logging" else _citation_line(record.body, cite)
     if "span" in cite:
         line = quote  # PDF clause slots are only issued for evidence-only snapshots.
     assignees = references.contacts.get((record.scenario, participants.get("assignee", "").casefold()), ())
@@ -450,7 +591,7 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     proposed = _is_email_proposal(record, start, line)
     if proposed and kind == "communication" and modality != "planned":
         raise ValueError("explicitly proposed wording must be planned")
-    nonfactual = proposed or bool(NONFACTUAL.search(line))
+    nonfactual = proposed or _nonfactual(line)
     can_assert_fact = not nonfactual and not _SCHEDULED_ACTION.search(line)
     planned_work = kind == "work" and modality == "planned" and work_state in {"planned", "requested"}
     groupable = (not _NEGATION.search(line) and not qualifier
@@ -458,11 +599,19 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
                       or planned_work and not nonfactual))
     if event is not None and source_time is not None and event > source_time:
         groupable = False
+    enum_property = kind == "property" and definition["datatype"] == "enum"
+    enum_supported = True
+    if enum_property:
+        antecedents = [(available(previous[c["record_id"]]), _citation_line(previous[c["record_id"]].body, c))
+                       for c in citations]
+        enum_supported = _enum_supported(record.body, cite, resolved, name, value, config, references,
+                                        antecedents, history)
+    state_supported = enum_supported if enum_property else can_assert_fact and not _NEGATION.search(line)
     eligible = (kind == "property" and modality in {"observed", "asserted"} and compatible
                 and event is not None and source_time is not None and event <= source_time
                 # Drafts and snapshots remain evidence, not field observations.
                 and not evidence_only_source(record)
-                and can_assert_fact and not relay and not qualifier
+                and state_supported and not proposed and not relay and not qualifier and not approximate_numeric_value
                 and (corrects is not None or not CORRECTION.search(line)))
     return {"kind": kind, "name": name, "value": value, "modality": modality, "subject": subject,
             "resolved_subject_id": resolved, "resolved_subject_type": record_type,
@@ -476,4 +625,6 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
             "origin": origin_reference,
             "corrects_record_id": corrects, "time_text": phrase, "event_at": iso(event), "time_basis": basis,
             "event_date": _event_date(phrase) if event is None else None,
-            "source_available_at": iso(source_time), "projectable": eligible}
+            "source_available_at": iso(source_time), "projectable": eligible,
+            **({"projection_reason": "enum_value_not_supported"} if not enum_supported else {}),
+            **({"projection_reason": "approximate_numeric_value"} if approximate_numeric_value else {})}

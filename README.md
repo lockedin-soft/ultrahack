@@ -100,7 +100,7 @@ an asset.
 Older stored profiles without conflict policy remain readable and unchanged;
 rebuild under a new profile to evaluate their evidence for disagreements.
 
-### Synthetic grid profile and replay
+### Supplied grid world model
 
 From the repository root, with the local Python setup above and `DATABASE_URL`
 pointing at an Ultrahack database:
@@ -110,12 +110,31 @@ alembic upgrade head
 python -m backend.grid_dataset
 ```
 
-The loader registers `data/ontology/grid-v1.yaml` and imports the supplied
-station, circuit and crisis-contact CSVs under `data/1_dataset_for_teams/`.
-It prints the configuration version, projection ID and reference count. Run
-once per configuration version. To load a revised profile, pass
-`--profile path/to/profile.yaml` with a new `version`. No tables or existing
-records are cleared. The grid and rosters are synthetic.
+The loader registers the vocabulary and policies in `data/ontology/grid-v1.yaml`.
+The supplied Elia exercises under `data/1_dataset_for_teams/` provide all of
+the reference entities for this model. The loader reads the two grid CSVs and the
+registered S1, S2 and S3 rosters. Before registering any references, it
+checks those exact bytes against `data/ontology/elia-reference-manifest.json`.
+Other scenario directories are outside this reference inventory.
+
+| Entity | Source and identity |
+| --- | --- |
+| Station | `grid/stations.csv`, keyed by `geo_node_id` |
+| Circuit | `grid/circuits.csv`, keyed by `branch_uid` and linked to its two station endpoints |
+| Contact and organization | Each scenario's `roster_crisis_contacts.csv`, with contact identity by email, scenario roster entries and organization links |
+
+The profile supports incident events, operating status and interrupted load
+for stations and circuits, and availability for contacts. Reference loading
+creates a projection with an empty fact history. Scenario source records
+supply the evidence for imported facts. Projections identify the profile and
+extractor version, and facts and disputes are scoped to the source scenario.
+Stations and circuits can share identifiers across scenarios while their
+operational state stays separate.
+
+The loader prints the configuration version, projection ID and reference
+count. Run once per configuration version. To register a revised profile,
+pass `--profile path/to/profile.yaml` with a new `version`. Existing
+references and fact history are retained.
 
 Use the stable station and branch IDs (`station:<geo_node_id>`,
 `circuit:<branch_uid>`) or exact, unique aliases from the supplied data.
@@ -126,9 +145,10 @@ email as the normalized `source_id`. The profile's authority and timing
 values are exercise settings, not operating standards. It creates no tasks
 unless a separate version explicitly declares rules.
 
-With the backend running, submit the manually prepared normalized event and
-status claims for winter icing, the substation fire and the service
-interruption during the cyber/sabotage exercise:
+For a normalized-claim smoke test, submit the example payloads in
+`data/ontology/scenario-claims.json` on a test database. These fixtures cite
+the supplied exercises. The scenario importer reads the original source
+records through its own entry point below.
 
 ```sh
 curl -fsS http://127.0.0.1:8080/api/claims \
@@ -216,6 +236,73 @@ rows are not server jobs. `import_run_sources` holds per-file dispositions,
 partial-read errors and unavailable references. The client prints counts for
 those dispositions and unprocessed sources. Extraction failures and unparsed
 model responses remain in `import_extractions`. Earlier history is preserved.
+
+#### Validate locally without provider calls
+
+With `DATABASE_URL` targeting a disposable PostgreSQL instance and `pytest`
+and `httpx` installed, run:
+
+```sh
+python -m pytest -q
+```
+
+The test client creates isolated schemas and runs the migrations. The
+full-corpus test uses a deterministic empty provider to exercise all 309 files
+through parsing, evidence registration, native-tool request preparation and
+receipt storage. Set `ULTRAHACK_OFFLINE_REPORT` to a new path outside the dataset
+to retain the report. Coverage of these records measures pipeline accounting.
+Extraction accuracy requires source-reviewed proposals and actual outputs.
+
+The initial labels in [reviewed-extraction-cases.json](tests/reviewed-extraction-cases.json)
+contain six iteration and two held-out cases per scenario. The preflight tests
+verify source digests, locators, spans and split membership. Compare candidates
+and facts separately. For a mismatch record the parsed source, prepared
+request, unchanged response, acceptance or rejection, and the fact read with
+both cutoffs. Compare with a source-reviewed control through the same API.
+The fixture knowledge cutoffs are relative to the clock documented in the
+labels. Use equivalent cutoffs when comparing independent imports.
+
+#### Verify a pinned scenario
+
+Use an isolated PostgreSQL target and register the ontology and reference data as
+above. Download the LOCK-30 coverage register for the pinned corpus. Provide it
+as `--manifest` to check paths and SHA-256 digests before model dispatch. Use a
+fresh projection or database when capturing a complete set of responses. An
+existing interpretation can be reused without a new model call or response.
+
+Run the importer with your chosen scenario and add
+`--manifest lock-30-coverage-register.json --report import-report.json`.
+For an authorized live run, add `--save-responses saved-responses.jsonl`.
+The private capture preserves each attempt's final disposition after the
+budget and charge checks. A failed or stopped attempt replays as such.
+Replay with `--replay-responses` on the same importer revision, corpus
+and profile. Version 3 binds each attempt to the model/provider version, ordered
+messages and effective tool schema. Replay makes no provider calls. Earlier
+capture versions lack the complete request binding and are rejected. A
+missing saved attempt fails that record. For example, replay S2 with:
+
+```sh
+python -m backend.import_conversations --api-url http://127.0.0.1:8080 \
+  --dataset elia-exercise --scenario SYN-2027-S2 --config-version grid-v1 \
+  --manifest lock-30-coverage-register.json --replay-responses saved-responses.jsonl \
+  --report replay-report.json
+```
+
+Check the file and record outcomes in the report, including empty responses,
+reused results, exclusions, known unavailable children and unattempted
+records. A complete parse inventory can still have an incomplete extraction
+run. Compare source locations as well as file counts. For S2, reconcile 107
+scenario files and six shared files, then use the reported projection ID with
+`GET /api/facts/station:810.operating_status`, `scenario_id=SYN-2027-S2` and
+`known_at` after the import. At `valid_at=2027-02-11T08:41:00Z` expect evidence
+from `teams/General.json` at `/messages/36` with `observed_at=08:40Z` and
+`source_available_at=08:41Z`. The plan at `/messages/27` contributes no
+restoration fact. Inspect the returned evidence or the cited claim through
+`GET /api/claims/{claim_id}`. A second replay against the same target should
+reuse the interpretation and keep claim and fact counts unchanged. Supply the
+same explicit exercise and import cutoffs when comparing historical results.
+Report model misses separately from input coverage and distinguish curated
+fixture responses from recorded model output.
 
 #### Occurrence grouping and report origins
 
