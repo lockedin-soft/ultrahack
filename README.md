@@ -215,10 +215,11 @@ and `evidence`. Use a source-authored stream, entry and occurrence/revision
 identity, not a row number or a hash of the reported value. `evidence`
 describes the source field or reference supporting the classification. A
 snapshot repeat needs a unique earlier origin with that identity and matching
-content. Explicit conversational forwards also retain lineage when their
-cited origin is unambiguous. Copies and repeats retain their records and
-citations but do not project another observation or change a lifecycle.
-Unidentified origins are `unknown`, not independent witnesses.
+content. A conversational forward such as `Forwarded from message 123: …`
+links only when the native message ID identifies a unique earlier record and
+the copied passage is cited. A generic forward marker and matching text
+leave the origin unknown. Copies, repeats and unresolved forwards retain
+their citations but do not project another observation or change a lifecycle.
 
 Inspect `import_candidates.interpretation->'grouping'` and `->'origin'` for
 policy version, match reason, candidate/target evidence and lifecycle state.

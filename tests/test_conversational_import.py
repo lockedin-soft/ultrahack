@@ -561,7 +561,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
                     occurrence_reference="EQ-1", occurrence_state="open")
     boundary = report("boundary", "01:00", "Line 220.142 failure is active.", occurrence_state="active")
     assert boundary["group_id"] == opened["group_id"]
-    assert boundary["reason"] == "equipment_window" and boundary["policy_version"] == "grouping-v1"
+    assert boundary["reason"] == "equipment_window" and boundary["policy_version"] == "grouping-v2"
     assert boundary["target"]["prior_state"] == "open"
     assert boundary["target"]["anchor"]["event_at"] == "2027-01-19T13:00:00Z"
     cross = report("across", "01:01", "Line 220.142 incident EQ-1 closed.", scenario=S2,
@@ -600,7 +600,7 @@ def test_equipment_grouping_obeys_window_lifecycle_reference_and_scenario(client
         assert {candidate["group_id"] for candidate in decision["candidates"]} == {one["group_id"], two["group_id"]}
         assert "group_id" not in decision
     assert _query("SELECT extractor_version FROM import_runs") == [
-        {"extractor_version": "conversational-v3+grouping-v1/grouping-qa"}
+        {"extractor_version": "conversational-v4+grouping-v2/grouping-qa"}
     ]
 
 
@@ -712,7 +712,7 @@ def test_normalized_documents_keep_repeat_unknown_and_independent_reports(client
         result, claim_id = sources.extract(identifier, fields["evidence"], **{k: v for k, v in fields.items() if k != "evidence"})
         origin = result["origin"]
         assert (origin["type"], origin["reason"], bool(claim_id)) == (expected_type, reason, projects)
-        assert origin["policy_version"] == "grouping-v1"
+        assert origin["policy_version"] == "grouping-v2"
         if identifier in (repeat, copy):
             assert origin["record_id"] == first and origin["locator"] == "page:2/paragraph:3"
     assert len(_query("SELECT id FROM import_records WHERE id = ANY(:ids)",
@@ -725,14 +725,34 @@ def test_normalized_documents_keep_repeat_unknown_and_independent_reports(client
     assert len(_query("SELECT id FROM fact_versions")) == 4
 
 
-@pytest.mark.parametrize("ambiguous", [False, True])
-def test_conversational_forward_preserves_report_without_second_observation(client, dataset, ambiguous):
+@pytest.mark.parametrize(("source", "second_id", "reference", "reason"), [
+    ("whatsapp", None, None, "unresolved_relay"),
+    ("whatsapp", "102", None, "unresolved_relay"),
+    ("teams", "102", "101", "explicit_origin_reference"),
+    ("teams", "101", "101", "ambiguous_origin_reference"),
+    ("teams", "102", "102", "invalid_origin_reference"),  # The model cites 101.
+])
+def test_conversational_forward_preserves_report_without_second_observation(
+    client, dataset, source, second_id, reference, reason,
+):
     original = "220.142 in service."
-    messages = [f"19/01/2027, 13:00 - Amélie Masson: {original}\n"]
-    if ambiguous:
-        messages.append(f"19/01/2027, 13:01 - Sam Lee: {original}\n")
-    messages.append(f"19/01/2027, 13:02 - Sam Lee: Forwarded: {original}\n")
-    dataset.write_text("".join(messages))
+    prefix = f"Forwarded from message {reference}:" if reference else "Forwarded:"
+    entries = [(0, "101", "Amélie Masson", original)]
+    if second_id:
+        entries.append((1, second_id, "Sam Lee", original))
+    entries.append((2, "103", "Sam Lee", f"{prefix} {original}"))
+    if source == "whatsapp":
+        dataset.write_text("".join(f"19/01/2027, 13:{minute:02} - {author}: {body}\n"
+                                   for minute, _, author, body in entries), encoding="utf-8")
+    else:
+        dataset.unlink()
+        path = dataset.parent.parent / "teams" / "Operations.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"team": "Grid", "channel": "Operations", "messages": [
+            {"id": message_id, "createdDateTime": f"2027-01-19T13:{minute:02}:00Z",
+             "from": {"user": {"displayName": author}}, "body": {"content": body}}
+            for minute, message_id, author, body in entries
+        ]}), encoding="utf-8")
 
     class Model:
         version = "lineage-qa"
@@ -745,7 +765,7 @@ def test_conversational_forward_preserves_report_without_second_observation(clie
             body = request["current"]["body"]
             claim = _claim(body)
             claim["modality"] = "observed"
-            if body.startswith("Forwarded:"):
+            if body.startswith("Forwarded"):
                 earlier = request["preceding"][0]
                 claim.update(origin=earlier["record_id"], context=[{"record_id": earlier["record_id"], "quote": original}])
             return json.dumps([claim]), Decimal(0)
@@ -757,12 +777,17 @@ def test_conversational_forward_preserves_report_without_second_observation(clie
         JOIN import_records r ON r.id = e.record_id ORDER BY r.source_time
     """)
     assert first["origin"]["type"] == "independent" and first["claim_id"]
-    if ambiguous:
-        assert forwarded["origin"]["reason"] == "ambiguous_origin_reference"
-        assert set(forwarded["origin"]["candidate_record_ids"]) == {first["record_id"], others[0]["record_id"]}
-    else:
+    assert forwarded["origin"]["reason"] == reason
+    if reason == "explicit_origin_reference":
+        assert forwarded["origin"]["type"] == "copy_of"
         assert forwarded["origin"]["record_id"] == first["record_id"]
         assert forwarded["origin"]["target_citation"]["quote"] == original
+        assert forwarded["origin"]["source_reference"]["reference_text"] == prefix
+    else:
+        assert forwarded["origin"]["type"] == "unknown"
+        assert "record_id" not in forwarded["origin"]
+        if reason == "ambiguous_origin_reference":
+            assert set(forwarded["origin"]["candidate_record_ids"]) == {first["record_id"], others[0]["record_id"]}
     assert forwarded["claim_id"] is None
 
 

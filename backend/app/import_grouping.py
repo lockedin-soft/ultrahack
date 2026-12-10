@@ -8,7 +8,7 @@ from hashlib import sha256
 from fastapi import HTTPException
 from sqlalchemy import text
 
-POLICY_VERSION = "grouping-v1"
+POLICY_VERSION = "grouping-v2"
 OCCURRENCE_STATES = {"open", "active", "closed", "reopened"}
 _OPEN = {"open", "active", "reopened"}
 _WORK_TERMINAL = {"completed", "cancelled"}
@@ -66,21 +66,31 @@ def _origin(conn, scope, record, result, relay):
 
     hint = record.metadata.get("report_origin", {})
     declared = hint.get("type")
-    explicit = result["origin"].get("record_id")
+    reference = result["origin"]
+    explicit = reference.get("record_id")
+    if explicit and declared != "copy_of":
+        ids = conn.execute(text(_ORIGIN_RECORD + """
+            AND channel = :channel AND conversation = :conversation
+            AND metadata->>'team' IS NOT DISTINCT FROM :team
+            AND metadata->>'message_id' = :message_id ORDER BY id
+        """), {**scope, "channel": record.channel, "conversation": record.record.conversation,
+               "team": record.metadata.get("team"), "message_id": reference["message_id"]}).scalars().all()
+        if len(ids) != 1 or ids[0] != explicit:
+            reason = "ambiguous_origin_reference" if len(ids) > 1 else "invalid_origin_reference"
+            return decision("unknown", reason, source_reference=reference, candidate_record_ids=ids), True
     if declared == "copy_of" or explicit:
-        candidates = result["origin"].get("candidate_ids", [])
-        if declared != "copy_of" and len(candidates) > 1:
-            return decision("unknown", "ambiguous_origin_reference", candidate_record_ids=candidates), True
         target = hint["record_id"] if declared == "copy_of" else explicit
         if explicit and explicit != target:
             return decision("unknown", "conflicting_origin_references", references=[target, explicit]), True
         row = conn.execute(text(_ORIGIN_RECORD + " AND id = :target AND source_time < :available"),
                            {**scope, "target": target}).mappings().one_or_none()
         if row is None:
-            return decision("unknown", "invalid_origin_reference", reference=target, metadata=hint or None), True
+            return decision("unknown", "invalid_origin_reference", reference=target, metadata=hint or None,
+                            source_reference=reference or None), True
         cite = next((c for c in result["context"] if c["record_id"] == target), None)
         return decision("copy_of", "explicit_origin_reference", record_id=target, path=row["path"],
-                        locator=row["locator"], target_citation=cite, metadata=hint or None), True
+                        locator=row["locator"], target_citation=cite, metadata=hint or None,
+                        source_reference=reference or None), True
 
     if declared == "snapshot_entry":
         if not scope["available"]:
