@@ -308,6 +308,13 @@ def test_audited_payloads_are_reported_unavailable(scenario, path, kind):
     ("11:14", "The response team arrived at 11:16.", "11:16"),
     ("11:14", "NCCN and CCB will be notified at 11:18.", None),
     ("11:14", "Were NCCN and CCB notified at 11:18?", None),
+    ("11:14", "Yesterday the response team arrived at 17:00.", None),
+    ("11:14", "The response team arrived yesterday at 17:00.", None),
+    ("11:14", "The response team arrived at 17:00 yesterday.", None),
+    ("11:14", "On 2027-02-24, the response team arrived at 17:00.", None),
+    ("11:14", "The response team arrived at 11:18, but repairs will start later.", "11:18"),
+    ("11:14", "The response team could be delayed, but it arrived at 11:18.", "11:18"),
+    ("11:14", "Yesterday the team arrived at 17:00, but the road reopened today at 11:18.", "11:18"),
 ])
 def test_teams_availability_uses_reported_chronology(message_id, clock, body, event_clock):
     authored = f"2027-02-25T{clock}:00+01:00"

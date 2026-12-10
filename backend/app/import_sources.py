@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -32,13 +32,18 @@ _JABBER = re.compile(r"^\[(?P<clock>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] (?P<t
 _TURN = re.compile(r"^\[(?P<clock>\d{2}:\d{2}:\d{2})\] (?P<text>.*)")
 _PHOTO = re.compile(r"^\[photo: (?P<name>[^\r\n\]]+)\]\r?$", re.MULTILINE)
 _ATTACHMENT_REFERENCES = ("Notification form attached.", "IOCs attached (hashes, IPs, domains).")
+_EVENT_DAY = r"(?:yesterday|today|tomorrow|\d{4}-\d{2}-\d{2})\b"
+_LEADING_EVENT_DAY = re.compile(rf"^\s*(?:on\s+)?(?P<day>{_EVENT_DAY})", re.IGNORECASE)
+_CLAUSE_BREAK = re.compile(r"\s*,\s*(?:and|or|but|yet|whereas)\s+|\s+(?:but|yet|whereas)\s+", re.IGNORECASE)
 _COMPLETED_EVENT_CLOCK = re.compile(
     r"\b(?:notified|informed|called|reported|confirmed|started|completed|restored|reopened|closed|arrived)"
-    r"\s+(?:at\s+)?(?P<clock>(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?![\d:])",
+    rf"\s+(?:(?:on\s+)?(?P<before>{_EVENT_DAY})\s+)?(?:at\s+)?"
+    rf"(?P<clock>(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)(?![\d:])"
+    rf"(?:\s+(?:on\s+)?(?P<after>{_EVENT_DAY}))?",
     re.IGNORECASE,
 )
 _NON_ACTUAL_EVENT = re.compile(
-    r"\b(?:not|never|will|would|should|could|might|may|must|to be|planned|expected|scheduled|if)\b|\?",
+    r"\b(?:not|never|will|would|should|could|might|may|must|to be|planned|expected|scheduled|if)\b",
     re.IGNORECASE,
 )
 _INLINE_REFERENCE = re.compile(
@@ -102,19 +107,44 @@ def _payload(kind: str, reference: str, evidence: str, reason: str) -> dict:
     return {"kind": kind, "reference": reference, "evidence": evidence, "reason": reason}
 
 
+def _reported_day(text: str | None, authored_day: date) -> date | None:
+    if text is None:
+        return authored_day
+    try:
+        match text.casefold():
+            case "yesterday":
+                return authored_day - timedelta(days=1)
+            case "today":
+                return authored_day
+            case "tomorrow":
+                return authored_day + timedelta(days=1)
+            case _:
+                return date.fromisoformat(text)
+    except (ValueError, OverflowError):
+        return None
+
+
 def _later_completed_clock(body: str, authored_at: datetime) -> str | None:
-    # Compare clock-only reports on the authored local day. A later clock
-    # does not establish a date or a corrected publication time.
-    day = authored_at.astimezone(_BRUSSELS).date().isoformat()
+    authored_day = authored_at.astimezone(_BRUSSELS).date()
     for sentence in re.split(r"(?<=[.!?;])\s+|\n+", body):
-        if _NON_ACTUAL_EVENT.search(sentence):
+        if sentence.rstrip().endswith("?"):
             continue
-        for match in _COMPLETED_EVENT_CLOCK.finditer(sentence):
-            clock = match["clock"]
-            fmt = "%H:%M:%S" if clock.count(":") == 2 else "%H:%M"
-            reported = _local_time(f"{day} {clock}", f"%Y-%m-%d {fmt}")
-            if reported is not None and reported > authored_at:
-                return clock
+        # A leading day qualifies the sentence; a day next to an event
+        # qualifies that event. A modal in a separate clause does neither.
+        leading = _LEADING_EVENT_DAY.match(sentence)
+        default_day = leading["day"] if leading else None
+        for clause in _CLAUSE_BREAK.split(sentence):
+            if _NON_ACTUAL_EVENT.search(clause):
+                continue
+            for match in _COMPLETED_EVENT_CLOCK.finditer(clause):
+                day = _reported_day(match["before"] or match["after"] or default_day, authored_day)
+                if day is None or day < authored_day:
+                    continue
+                clock = match["clock"]
+                fmt = "%H:%M:%S" if clock.count(":") == 2 else "%H:%M"
+                reported = _local_time(f"{day.isoformat()} {clock}", f"%Y-%m-%d {fmt}")
+                if reported is not None and reported > authored_at:
+                    return clock
     return None
 
 
