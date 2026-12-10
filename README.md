@@ -407,8 +407,9 @@ contains each opening report, update, review decision and explicit closure.
 #### S1 incident topics
 
 After importing S1 source evidence, run the topic projection against the same
-database and import projection. Use the existing pinned OpenRouter model and
-provider settings. Set the budget for this run explicitly.
+database and import projection. Set `OPENROUTER_MODEL` to `openai/gpt-5.4` or
+`openai/gpt-5.4-mini` and `OPENROUTER_PROVIDER` to `azure`. The topic projector
+uses the forced-tool route with zero data retention. Set a budget for each run.
 
 ```sh
 python -m backend.project_incident_topics --projection <import-projection-id> \
@@ -432,7 +433,7 @@ service calls. The backend returns excerpts with no-store caching.
 | Read | Response |
 | --- | --- |
 | `GET /api/incident-topic-incidents` | Incident IDs and trigger path and locator for mapping dashboard cards. |
-| `GET /api/incidents/{incident_id}/topics` | Topic rows, current cited statements, passage history and conflicts. The `projection_ready` flag distinguishes a materialized projection from one awaiting its first run. |
+| `GET /api/incidents/{incident_id}/topics` | Topic rows, current cited statements, passage history and conflicts. The `projection_status` field is `not_generated`, `partial` or `ready`. `projection_ready` is true when the projector has processed all eligible input at the requested cutoffs. |
 | `GET /api/incidents/{incident_id}/topics/{topic_id}/sources/{source_id}` | The exact linked passage at the same replay cutoffs, with source identity and character offsets. |
 | `GET /api/incident-topic-decisions` | Grouping outcomes, including unresolved candidates, reasons and the cutoffs at which links became visible. |
 

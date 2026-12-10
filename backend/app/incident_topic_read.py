@@ -4,15 +4,15 @@ from collections import defaultdict
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
 from .claims import _projection_config, _read_conflicts, iso, loads
-from .conflicts import Evidence, fact_evidence
+from .conflicts import fact_evidence
 from .incident_phases import display_fields
-from .incident_read import incident_snapshot, incident_sources
+from .incident_read import incident_snapshot, incident_sources, reviewed_workbook_rows
 from .incident_topic_claims import cited_claims, passage_claims
-from .incident_topic_projection import S1, topic_events
+from .incident_topic_discovery import decisions_by_record, replay_rejection
+from .incident_topic_projection import S1, projection_status, topic_events
 
 
 def _scope(scenario_id: str, projection_id: str, valid_at: datetime, known_at: datetime) -> dict:
@@ -50,16 +50,32 @@ def read_topic_decisions(engine: Engine, scenario_id: str, projection_id: str,
                          valid_at: datetime, known_at: datetime) -> dict:
     scope = _scope(scenario_id, projection_id, valid_at, known_at)
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
-        _projection_config(conn, projection_id)
+        sources = incident_sources(conn, scenario_id, projection_id)
+        _, reports, _ = incident_snapshot(conn, sources, projection_id, valid_at, known_at)
         events = topic_events(conn, scope)
+    indexed = decisions_by_record(reports)
     return {**_clock_fields(scope), "decisions": [
-        {
-            **{key: item[key] for key in ("incident_id", "topic_id", "outcome", "reason", "candidates", "claim_ids")},
-            "source": _public_source(item["source"]), "association_valid_at": iso(event["valid_at"]),
-            "association_known_at": iso(event["known_at"]), "clarified_by": item.get("clarified_by"),
-        }
+        _audit_entry(event, item, indexed)
         for event in events for item in event["decisions"]
     ]}
+
+
+def _membership_rejection(item: dict, indexed: dict) -> str | None:
+    source = item["source"]
+    return replay_rejection(source, item["incident_id"], indexed.get(source["record_id"], []),
+                            confirmed=item["confirmed"])
+
+
+def _audit_entry(event, item: dict, indexed: dict) -> dict:
+    result = {
+        **{key: item[key] for key in ("incident_id", "topic_id", "outcome", "reason", "candidates", "claim_ids")},
+        "source": _public_source(item["source"]), "association_valid_at": iso(event["valid_at"]),
+        "association_known_at": iso(event["known_at"]), "clarified_by": item.get("clarified_by"),
+    }
+    if item["incident_id"] and (reason := _membership_rejection(item, indexed)):
+        result.update(previous_incident_id=item["incident_id"], previous_topic_id=item["topic_id"],
+                      incident_id=None, topic_id=None, reason=reason, outcome="unresolved")
+    return result
 
 
 def read_incident_topics(engine: Engine, incident_id: str, scenario_id: str, projection_id: str,
@@ -67,28 +83,18 @@ def read_incident_topics(engine: Engine, incident_id: str, scenario_id: str, pro
     scope = _scope(scenario_id, projection_id, valid_at, known_at)
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
         sources = incident_sources(conn, scenario_id, projection_id)
-        incidents, reports, _ = incident_snapshot(conn, sources, projection_id, valid_at, known_at)
+        reviewed = reviewed_workbook_rows(conn, sources, projection_id, known_at)
+        incidents, reports, _ = incident_snapshot(conn, sources, projection_id, valid_at, known_at, reviewed_rows=reviewed)
         if not any(incident.id == incident_id for incident in incidents):
             raise HTTPException(404, "incident not found at this replay cutoff")
         events = topic_events(conn, scope)
-        initialized = bool(events) or conn.execute(text("""
-            SELECT EXISTS (SELECT 1 FROM incident_topic_events
-                           WHERE scenario_id = :scenario_id AND projection_id = :projection_id)
-        """), scope).scalar_one()
+        coverage = projection_status(conn, scope, sources, reviewed, visible=bool(events))
         by_topic = defaultdict(list)
+        indexed = decisions_by_record(reports)
         for event in events:
             for item in event["decisions"]:
-                if item["incident_id"] == incident_id:
+                if item["incident_id"] == incident_id and not _membership_rejection(item, indexed):
                     by_topic[item["topic_id"]].append((event, item))
-        accepted = defaultdict(list)
-        for report in reports:
-            if report.incident_id:
-                accepted[report.report.evidence.record_id].append(report)
-        # Re-evaluating the parent projection can change which incident owns a
-        # report. Never disclose a passage contradicted by that lineage.
-        for topic_id, items in by_topic.items():
-            by_topic[topic_id] = [(event, item) for event, item in items
-                                  if _still_belongs(item, accepted, incident_id)]
         record_ids = sorted({item["source"]["record_id"] for items in by_topic.values() for _, item in items})
         by_record = defaultdict(list)
         for row in cited_claims(conn, scope, record_ids):
@@ -98,16 +104,9 @@ def read_incident_topics(engine: Engine, incident_id: str, scenario_id: str, pro
         config = _projection_config(conn, projection_id)
         topics = [_render_topic(conn, config, scope, topic_id, items, by_record)
                   for topic_id, items in by_topic.items() if items]
-    return {**_clock_fields(scope), "incident_id": incident_id, "projection_ready": initialized,
+    return {**_clock_fields(scope), "incident_id": incident_id, "projection_ready": coverage == "ready",
+            "projection_status": coverage,
             "topics": sorted(topics, key=lambda topic: (topic["title"].casefold(), topic["id"]))}
-
-
-def _still_belongs(item: dict, accepted: dict, incident_id: str) -> bool:
-    source = item["source"]
-    quote = source["quote"]
-    owners = {report.incident_id for report in accepted[source["record_id"]]
-              if quote in report.report.evidence.quote or report.report.evidence.quote in quote}
-    return not owners or owners == {incident_id}
 
 
 def _render_topic(conn: Connection, config: dict, scope: dict, topic_id: str, items: list,
@@ -123,9 +122,12 @@ def _render_topic(conn: Connection, config: dict, scope: dict, topic_id: str, it
     claims_for = {item["source"]["id"]: passage_claims(item["source"], by_record[item["source"]["record_id"]])
                   for _, item in ordered}
     linked = {row["id"]: row for claims in claims_for.values() for row in claims}
-    ledger = Evidence(list(linked.values()))
-    active = {claim_id for claim_id, row in linked.items() if ledger.active(row, valid_at, known_at)}
-    conflicts = _linked_disputes(conn, config, scope, linked, active)
+    by_fact = defaultdict(set)
+    for row in linked.values():
+        by_fact[row["fact_key"]].add(row["id"])
+    ledgers = {key: fact_evidence(conn, {**scope, "fact_key": key}) for key in sorted(by_fact)}
+    active = {claim_id for claim_id, row in linked.items() if ledgers[row["fact_key"]].active(row, valid_at, known_at)}
+    conflicts = _linked_disputes(conn, config, scope, by_fact, ledgers, active)
     disputed = {side for conflict in conflicts if conflict["status"] == "open" for side in conflict["claim_ids"]}
 
     evidence = []
@@ -148,13 +150,14 @@ def _render_topic(conn: Connection, config: dict, scope: dict, topic_id: str, it
                            default=datetime.fromisoformat(source["source_time"]))
             key = observed, event["known_at"], source["id"]
             if state_key not in latest_states or key > latest_states[state_key][0]:
-                latest_states[state_key] = (key, {
+                latest_states[state_key] = (key, item["title"], {
                     "key": state_key, "text": source["quote"], "source_id": source["id"],
                     "claim_ids": sorted(eligible), "status": evidence_item["status"],
                 })
-    summaries = [state for _, state in sorted(latest_states.values(), key=lambda entry: entry[0], reverse=True)]
-    latest = next((item for _, item in reversed(ordered) if item["state_key"]), ordered[-1][1])
-    return {"id": topic_id, "title": latest["title"], "summary": summaries, "evidence": evidence, "conflicts": conflicts,
+    ranked = sorted(latest_states.values(), key=lambda entry: entry[0], reverse=True)
+    summaries = [state for _, _, state in ranked]
+    return {"id": topic_id, "title": ranked[0][1] if ranked else "Discussion",
+            "summary": summaries, "evidence": evidence, "conflicts": conflicts,
             "status": "disputed" if disputed else summaries[0]["status"] if summaries else "unconfirmed"}
 
 
@@ -168,17 +171,14 @@ def _status(item: dict, claims: list, eligible: set[str], disputed: set[str], kn
     return "confirmed" if item["confirmed"] else "unconfirmed"
 
 
-def _linked_disputes(conn: Connection, config: dict, scope: dict, linked: dict, active: set[str]) -> list[dict]:
+def _linked_disputes(conn: Connection, config: dict, scope: dict, by_fact: dict, ledgers: dict,
+                     active: set[str]) -> list[dict]:
     conflicts = []
-    by_fact = defaultdict(set)
-    for row in linked.values():
-        by_fact[row["fact_key"]].add(row["id"])
     for fact_key in sorted(key for key, claims in by_fact.items() if len(claims) > 1):
         params = {**scope, "fact_key": fact_key}
-        evidence = fact_evidence(conn, params)
-        for conflict in _read_conflicts(conn, params, evidence, config):
+        for conflict in _read_conflicts(conn, params, ledgers[fact_key], config):
             ids = [side["id"] for side in conflict["sides"]]
-            if not set(ids).issubset(linked):
+            if not set(ids).issubset(by_fact[fact_key]):
                 continue
             status = conflict["status"]
             if status == "open" and not set(ids).issubset(active):

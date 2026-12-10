@@ -405,3 +405,234 @@ def test_empty_incident_and_new_discussion_without_object_or_conversation_match(
                         headers=AUTH).raise_for_status().json()
     topic, = latest["topics"]
     assert topic["title"] == "Shelter vans" and topic["status"] == "unconfirmed"
+
+
+def _seed_message(scenario, index, instant, body, **fields):
+    return scenario({
+        "path": "teams/regression.json", "conversation": "Operations", "locator": f"/messages/{index}",
+        "body": body, "time": instant, **fields,
+    })
+
+
+def _relay_proposal(request, *, title="Relay status"):
+    incident, = request["incidents"]
+    return {
+        "quote": request["record"]["text"], "incident_id": incident["id"], "title": title,
+        "topic_id": incident["topics"][0]["id"] if incident["topics"] else None,
+        "state_key": "availability", "reason": "Same operating question",
+    }
+
+
+def _incident_route(client, projection_id, *, ref="case-a"):
+    scope = {"scenario_id": S1, "projection_id": projection_id}
+    params = {**scope, "valid_at": at("15:00").isoformat(), "known_at": at("21:00", 20).isoformat()}
+    data = client.get("/api/incident-topic-incidents", headers=AUTH, params=params).raise_for_status().json()
+    incident = next(item for item in data["incidents"] if item["reference"] == ref)
+    return scope, f"/api/incidents/{incident['id']}/topics"
+
+
+def _at_cutoffs(client, route, scope, valid="15:00", known="21:00"):
+    return client.get(route, headers=AUTH, params={
+        **scope, "valid_at": at(valid).isoformat(), "known_at": at(known, 20).isoformat(),
+    })
+
+
+def test_late_incident_ambiguity_withdraws_passage_until_rewind(client, scenario):
+    opening = "Case A: Alder Point transfer relay failed."
+    later = "Alder Point transfer relay remains isolated."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
+    _, report_id = _seed_message(scenario, 1, "13:10", later, incident=None)
+    model = RecordedModel(lambda request: [_relay_proposal(request)])
+    project_topics(main.database(), S1, projection_id, model, Decimal(1), at("13:15", 20))
+    scope, route = _incident_route(client, projection_id)
+    before, = _at_cutoffs(client, route, scope, known="13:15").json()["topics"]
+    assert before["summary"][0]["text"] == later
+    evidence = next(item for item in before["evidence"] if item["record_id"] == report_id)
+    assert evidence["status"] == "confirmed"
+
+    _seed_message(scenario, 2, "13:05", "Case B: Alder Point pump failed.", incident="case-b", known="14:00")
+    after, = _at_cutoffs(client, route, scope).json()["topics"]
+    assert after["summary"][0]["text"] == opening
+    assert {item["record_id"] for item in after["evidence"]} == {before["evidence"][0]["record_id"]}
+    source_route = f"{route}/{before['id']}/sources/{evidence['id']}"
+    assert _at_cutoffs(client, source_route, scope).status_code == 404
+    assert _at_cutoffs(client, source_route, scope, known="13:15").json()["source"]["quote"] == later
+    audit = _at_cutoffs(client, "/api/incident-topic-decisions", scope).json()
+    decision = next(item for item in audit["decisions"] if item["source"]["record_id"] == report_id)
+    assert decision["outcome"] == "unresolved" and decision["reason"] == "multiple_active_incidents"
+    assert decision["previous_topic_id"] == before["id"]
+    assert _at_cutoffs(client, route, scope, known="13:15").json()["topics"] == [before]
+
+
+def test_projection_cli_accepts_pinned_full_azure_route(client, scenario, monkeypatch, capsys):
+    import sys
+
+    from backend import project_incident_topics
+    from backend.app import import_model
+    from backend.app.import_tool import FULL_MODEL, PROVIDER
+
+    opening = "Case A: Alder Point transfer relay failed."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    monkeypatch.setenv("OPENROUTER_MODEL", FULL_MODEL)
+    monkeypatch.setenv("OPENROUTER_PROVIDER", PROVIDER)
+    monkeypatch.setenv("OPENROUTER_MAX_OUTPUT_TOKENS", "4096")
+    monkeypatch.setattr(sys, "argv", ["project_incident_topics", "--projection", projection_id,
+                                    "--known-at", at("21:00", 20).isoformat(), "--budget-usd", "6"])
+    endpoint = {
+        "tag": PROVIDER, "model_id": FULL_MODEL, "context_length": 1050000, "max_completion_tokens": 128000,
+        "safety_retention": False, "supported_parameters": [
+            "reasoning", "tools", "tool_choice", "max_completion_tokens", "structured_outputs",
+        ],
+        "pricing": {"prompt": ".0000025", "completion": ".000015", "overrides": [
+            {"min_prompt_tokens": 272000, "prompt": ".000005", "completion": ".0000225"},
+            {"min_prompt_tokens": 750000, "completion": ".000025", "request": ".003"},
+        ]},
+    }
+    completions = []
+
+    def gateway(_key, path, _error, payload=None):
+        if path == "endpoints/zdr":
+            return {"data": [endpoint]}
+        if payload is None:
+            return {"data": {"id": FULL_MODEL, "architecture": {
+                "input_modalities": ["text"], "output_modalities": ["text"],
+            }, "endpoints": [endpoint]}}
+        completions.append(payload)
+        request = json.loads(payload["messages"][-1]["content"])
+        tool = payload["tools"][0]["function"]
+        assert tool["name"] == "propose_incident_topics" and tool["strict"] is True
+        assert payload["tool_choice"]["function"]["name"] == tool["name"]
+        assert payload["max_completion_tokens"] == 4096 and "max_tokens" not in payload
+        assert payload["provider"]["zdr"] and payload["provider"]["data_collection"] == "deny"
+        assert payload["reasoning"] == {"effort": "none"} and not payload["provider"]["allow_fallbacks"]
+        proposal = {**_relay_proposal(request), "references": [], "clarifies": []}
+        return {"model": FULL_MODEL, "provider": "Azure", "usage": {"cost": ".0025", "completion_tokens": 45},
+                "choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [{"type": "function",
+                    "function": {"name": tool["name"], "arguments": json.dumps({"passages": [proposal]})}}]}}]}
+
+    monkeypatch.setattr(import_model, "_request", gateway)
+    project_incident_topics.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["complete"] is True and result["processed"] == 1
+    assert Decimal(result["charged_usd"]) == Decimal(".0025") and len(completions) == 1
+    scope, route = _incident_route(client, projection_id)
+    topic, = _at_cutoffs(client, route, scope).json()["topics"]
+    assert topic["summary"][0]["text"] == opening
+
+
+def test_exact_order_reference_survives_location_candidate_cap(client, scenario):
+    projection_id, _ = _seed_message(scenario, 0, "13:00", "Case A: Alder Point relay failed.", incident="case-a")
+    for number in range(1, 10):
+        _seed_message(scenario, number, f"13:0{number}", f"Alder Point: order P-60{number} was placed.")
+    _seed_message(scenario, 10, "13:10", "Alder Point: order P-601 was delivered.")
+
+    def respond(request):
+        quote = request["record"]["text"]
+        incident, = request["incidents"]
+        if "relay failed" in quote:
+            return []
+        identifier = quote.split("order ")[1].split()[0]
+        if "delivered" not in quote:
+            return [{**_relay_proposal(request, title=identifier), "topic_id": None, "references": [identifier]}]
+        candidates = incident["topics"]
+        assert len(candidates) == 8
+        assert candidates[0]["title"] == "P-601"
+        assert "exact_reference" in candidates[0]["retrieved_by"]
+        return [{**_relay_proposal(request, title=identifier), "references": [identifier]}]
+
+    project_topics(main.database(), S1, projection_id, RecordedModel(respond), Decimal(1), at("21:00", 20))
+    scope, route = _incident_route(client, projection_id)
+    topics = _at_cutoffs(client, route, scope).json()["topics"]
+    assert len(topics) == 9
+    order = next(item for item in topics if item["title"] == "P-601")
+    assert len(order["evidence"]) == 2 and "delivered" in order["summary"][0]["text"]
+
+
+def _seed_relay_claim(client, projection_id, record_id, quote, instant, value, **fields):
+    response = client.post("/api/claims", json={
+        "scenario_id": S1, "projection_id": projection_id, "config_version": "grid-v1",
+        "subject_ref": "station:test", "property": "operating_status", "value": value,
+        "source_id": "lead", "observed_at": at(instant).isoformat(), "recorded_at": at(instant, 20).isoformat(),
+        "provenance": {"citation": {"record_id": record_id, "quote": quote, "start": 0, "end": len(quote)}},
+        **fields,
+    })
+    assert response.is_success, response.text
+    return response.json()["claim"]["id"]
+
+
+def test_unlinked_correction_invalidates_state_at_both_cutoffs(client, scenario):
+    opening = "Case A: Alder Point relay failed and switching is blocked."
+    old = "Alder Point relay is out of service."
+    correction = "Correction: Alder Point relay is in service."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
+    _, old_id = _seed_message(scenario, 1, "13:01", old)
+    _, correction_id = _seed_message(scenario, 2, "13:02", correction)
+    claim_id = _seed_relay_claim(client, projection_id, old_id, old, "13:01", "out_of_service")
+    _seed_relay_claim(client, projection_id, correction_id, correction, "13:02", "in_service",
+                      corrects_claim_id=claim_id)
+
+    def respond(request):
+        if request["record"]["text"] == correction:
+            return [{"quote": correction, "reason": "Unresolved topic membership"}]
+        return [_relay_proposal(request)]
+
+    project_topics(main.database(), S1, projection_id, RecordedModel(respond), Decimal(1), at("21:00", 20))
+    scope, route = _incident_route(client, projection_id)
+    for clocks in ({"valid": "13:01"}, {"known": "13:01"}):
+        before, = _at_cutoffs(client, route, scope, **clocks).json()["topics"]
+        assert before["summary"][0]["text"] == old
+    after, = _at_cutoffs(client, route, scope).json()["topics"]
+    assert after["summary"][0]["text"] == opening
+    assert {item["quote"]: item["status"] for item in after["evidence"]} == {
+        opening: "confirmed", old: "superseded",
+    }
+
+
+def test_retracted_claim_cannot_supply_title(client, scenario):
+    opening = "Case A: Alder Point relay failed and switching is blocked."
+    restoration = "Alder Point relay is back in service."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
+    _, record_id = _seed_message(scenario, 1, "13:01", restoration)
+    claim = _seed_relay_claim(client, projection_id, record_id, restoration, "13:01", "in_service")
+    model = RecordedModel(lambda request: [_relay_proposal(
+        request, title="Relay restored" if request["record"]["text"] == restoration else "Relay status",
+    )])
+    project_topics(main.database(), S1, projection_id, model, Decimal(1), at("21:00", 20))
+    with main.database().begin() as conn:
+        conn.execute(text("UPDATE claims SET retracted_at = :at WHERE id = :id"), {"at": at("13:05", 20), "id": claim})
+    scope, route = _incident_route(client, projection_id)
+    before, = _at_cutoffs(client, route, scope, known="13:04").json()["topics"]
+    after, = _at_cutoffs(client, route, scope).json()["topics"]
+    assert before["title"] == "Relay restored" and before["summary"][0]["text"] == restoration
+    assert after["id"] == before["id"] and after["title"] == "Relay status"
+    assert after["summary"][0]["text"] == opening and after["evidence"][-1]["status"] == "retracted"
+
+
+def test_partial_projection_checks_both_cutoffs_and_resumes(client, scenario):
+    projection_id, _ = _seed_message(scenario, 0, "13:00", "Case A: Alder Point relay failed.", incident="case-a")
+    _seed_message(scenario, 1, "13:05", "Alder Point relay was tested.", known="14:00")
+
+    class ChargedModel(RecordedModel):
+        def complete(self, messages):
+            output, _ = super().complete(messages)
+            return output, Decimal(".001")
+
+    model = ChargedModel(lambda request: [_relay_proposal(request)])
+    scope, route = _incident_route(client, projection_id)
+    initial = _at_cutoffs(client, route, scope).json()
+    assert initial["projection_ready"] is False
+    partial = project_topics(main.database(), S1, projection_id, model, Decimal(".001"), at("21:00", 20))
+    assert partial["processed"] == 1 and partial["complete"] is False
+    incomplete = _at_cutoffs(client, route, scope).json()
+    assert incomplete["projection_ready"] is False and incomplete["projection_status"] == "partial"
+    assert _at_cutoffs(client, route, scope, valid="13:04").json()["projection_ready"] is True
+    assert _at_cutoffs(client, route, scope, known="13:05").json()["projection_ready"] is True
+    complete = project_topics(main.database(), S1, projection_id, model, Decimal(".001"), at("21:00", 20))
+    assert complete["processed"] == 1 and complete["complete"] is True
+    snapshot = _at_cutoffs(client, route, scope).json()
+    assert snapshot["projection_ready"] is True and snapshot["projection_status"] == "ready"
+    assert len(snapshot["topics"][0]["evidence"]) == 2
+    _seed_message(scenario, 2, "13:15", "Alder Point relay was inspected again.", known="21:05")
+    assert _at_cutoffs(client, route, scope).json()["projection_ready"] is True
+    assert _at_cutoffs(client, route, scope, known="21:05").json()["projection_status"] == "partial"

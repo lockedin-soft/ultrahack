@@ -89,6 +89,44 @@ def topic_events(conn: Connection, scope: dict, *, cutoff: bool = True):
     return conn.execute(text(_EVENTS + filters + " ORDER BY known_at, valid_at, record_id"), scope).mappings().all()
 
 
+def _reviewed_openings(sources, reviewed_rows) -> list:
+    return [(row["known_at"], report) for row in reviewed_rows
+            if (report := sources.reviewed_workbook_opening(row)) and sources.authorize(report)]
+
+
+def _pending_records(conn: Connection, scope: dict, known_at: datetime, openings: list):
+    params = {**scope, "known_at": known_at, "reviewed": [report.evidence.record_id for _, report in openings]}
+    return conn.execute(_PENDING, params).mappings()
+
+
+def _source_time(row, sources) -> datetime | None:
+    meta = row["metadata"]
+    if not row["body"].strip() or any(meta.get(flag) for flag in ("parse_error", "row_hidden", "unsupported_content")):
+        return None
+    workbook = sources.workbook_entry(row)
+    if workbook:
+        return workbook.at
+    return None if meta.get("time_uncertainty") else row["source_time"]
+
+
+def projection_status(conn: Connection, scope: dict, sources, reviewed_rows, *, visible: bool) -> str:
+    if not visible and not conn.execute(text("""
+        SELECT EXISTS (SELECT 1 FROM incident_topic_events
+                       WHERE scenario_id = :scenario_id AND projection_id = :projection_id)
+    """), scope).scalar_one():
+        return "not_generated"
+    # Check unprocessed inputs rather than the most recent saved event. A
+    # budget stop or a new backdated receipt can leave a gap behind that event.
+    openings = _reviewed_openings(sources, reviewed_rows)
+    for row in _pending_records(conn, scope, scope["known_at"], openings):
+        source_time = _source_time(row, sources)
+        if source_time is not None and _reviewed_opening_cutoff(
+            row["body"], source_time, openings, row["available_known_at"],
+        ) <= scope["valid_at"]:
+            return "partial"
+    return "ready"
+
+
 def project_topics(engine: Engine, scenario_id: str, projection_id: str, model: TopicModel,
                    budget: Decimal, known_at: datetime) -> dict:
     if scenario_id != S1:
@@ -100,7 +138,7 @@ def project_topics(engine: Engine, scenario_id: str, projection_id: str, model: 
     allowance = ModelBudget(model, budget)
 
     # Take the scope lock before establishing the repeatable-read snapshot.
-    # Readers see the previous complete projection until this batch commits.
+    # Readers see the previous projection until this batch commits.
     with engine.connect() as session:
         lock_key = f"incident-topics:{scenario_id}:{projection_id}"
         lock_args = {"scope_key": lock_key}
@@ -128,27 +166,18 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
     history = [(row["valid_at"], row["decisions"]) for row in saved]
     last_known = saved[-1]["known_at"] if saved else None
     reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], known_at)
-    openings = [(row["known_at"], report) for row in reviewed
-                if (report := sources.reviewed_workbook_opening(row)) and sources.authorize(report)]
+    openings = _reviewed_openings(sources, reviewed)
     processed = 0
-    pending = conn.execute(_PENDING, {**scope, "known_at": known_at,
-                                     "reviewed": [report.evidence.record_id for _, report in openings]}).mappings()
-    for row in pending:
-        meta = row["metadata"]
-        workbook = sources.workbook_entry(row)
-        if not row["body"].strip() or any(meta.get(flag) for flag in (
-            "parse_error", "row_hidden", "unsupported_content",
-        )) or (workbook is None and meta.get("time_uncertainty")):
-            continue
-        valid_at = workbook.at if workbook else row["source_time"]
+    for row in _pending_records(conn, scope, known_at, openings):
+        valid_at = _source_time(row, sources)
         if valid_at is None:
             continue
         recorded = row["available_known_at"]
         if last_known is not None and recorded < last_known:
             recorded = last_known + timedelta(microseconds=1)
         record = TopicRecord(row["id"], scope["scenario_id"], row["path"], row["locator"],
-                             row["channel"], row["conversation"], row["body"], valid_at, meta)
-        association_valid_at = _reviewed_opening_cutoff(record, openings, row["available_known_at"])
+                             row["channel"], row["conversation"], row["body"], valid_at, row["metadata"])
+        association_valid_at = _reviewed_opening_cutoff(record.body, valid_at, openings, row["available_known_at"])
         incidents, reports, _ = incident_snapshot(conn, sources, scope["projection_id"],
                                                   association_valid_at, row["available_known_at"],
                                                   reviewed_rows=reviewed)
@@ -176,10 +205,10 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
     return processed, True
 
 
-def _reviewed_opening_cutoff(record: TopicRecord, openings: list, known_at: datetime) -> datetime:
+def _reviewed_opening_cutoff(body: str, source_time: datetime, openings: list, known_at: datetime) -> datetime:
     # A discussion can refer to an event before its reviewed opening, such as a
     # forecast. The link first appears when the incident itself is visible.
     matching = [report.available_at for learned, report in openings
-                if learned <= known_at and timedelta(0) < report.available_at - record.source_time <= timedelta(hours=1)
-                and system_references(record.body, report.subjects)]
-    return matching[0] if len(matching) == 1 else record.source_time
+                if learned <= known_at and timedelta(0) < report.available_at - source_time <= timedelta(hours=1)
+                and system_references(body, report.subjects)]
+    return matching[0] if len(matching) == 1 else source_time

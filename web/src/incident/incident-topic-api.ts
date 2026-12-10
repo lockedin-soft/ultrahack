@@ -46,6 +46,7 @@ type IncidentIndexEntry = {
 export type TopicSnapshot = ReplayResponse & {
   incident_id: string;
   projection_ready: boolean;
+  projection_status?: 'not_generated' | 'partial' | 'ready';
   topics: Topic[];
 };
 

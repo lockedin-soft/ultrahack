@@ -66,6 +66,7 @@ export function IncidentTopics({ tab, date, now, token, onOpen }: {
   }, [tab, validAt, knownAt, token, attempt]);
 
   const data = result?.validAt === validAt && result.knownAt === knownAt && result.token === token ? result.data : undefined;
+  const partial = typeof data === 'object' && data.projection_status === 'partial';
   const snapshot = typeof data === 'object' && data.projection_ready ? data : undefined;
   const selected = snapshot?.topics.find(({ id }) => id === topicId);
   useEffect(() => {
@@ -125,9 +126,11 @@ export function IncidentTopics({ tab, date, now, token, onOpen }: {
             : data === 'ambiguous' ? 'Multiple incident records match this dashboard card.'
             : data === 'unmapped' ? 'No matching incident record at this replay time.'
             : data === 'unavailable' ? 'Topics are unavailable.'
+            : partial ? 'Topic processing is incomplete at this replay time.'
             : !data.projection_ready ? 'The topic projection has not been generated.'
             : 'No topics reported by this replay time.'}</p>
-          {data === 'unavailable' && <Button variant="outline" size="sm" onClick={() => { setResult(undefined); setAttempt((previous) => previous + 1); }}>Retry</Button>}
+          {(data === 'unavailable' || partial)
+            && <Button variant="outline" size="sm" onClick={() => { setResult(undefined); setAttempt((previous) => previous + 1); }}>Retry</Button>}
         </div>
       )}
     </div>

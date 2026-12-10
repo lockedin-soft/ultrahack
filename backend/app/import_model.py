@@ -15,6 +15,7 @@ from typing import Any
 from .import_tool import DOCUMENT_TOOL, FULL_MODEL, MODEL, PROFILE, PROVIDER, TOOL
 
 
+TOPIC_TOOL = "propose_incident_topics"
 _SLUG = r"[a-z0-9][a-z0-9._-]*"
 _MILLION = 1_000_000
 _RESPONSE_LIMIT = 2 * 1024 * 1024
@@ -270,7 +271,7 @@ class OpenRouter:
     def complete(self, messages: list[dict[str, str]], *, tool: dict | None = None) -> tuple[str, Decimal]:
         self.estimate(messages, tool=tool)
         name = tool["function"]["name"] if tool is not None else None
-        if tool is not None and name not in (TOOL, DOCUMENT_TOOL):
+        if tool is not None and name not in (TOOL, DOCUMENT_TOOL, TOPIC_TOOL):
             raise ValueError("Unrecognized import proposal tool.")
         payload = {
             "model": self._model,
