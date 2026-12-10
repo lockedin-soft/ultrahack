@@ -1,157 +1,136 @@
-# Import examples by data type
+# What we get from the exercise files
 
-**Start with a [call note](#call-note-txt) or an [EEComm snapshot](#eecomm-pdf).**
-Each block shows the source, the parsed record, the model request, and the
-proposal. Text and fields are shortened. The Jabber proposal is illustrative.
+**Start with the [19:25 call](#call-note-txt) and the [17:55 EEComm PDF](#eecomm-pdf).**
+Both report on the storm. The call updates two circuits. The PDF preserves a
+plan that had yet to be activated.
 
 ## Messages and speech
 
 ### Call note (.txt)
 
 ```text
-File       CALL NOTE — 19:25. From: Camille. To: Julien. Logged by: Jolien.
-           Line 8: 220.142 back since 18:48. 220.143 down. Correct the 19:00 statement.
-Parser     locator=L1-L8, caller=Camille, recipient=Julien, logger=Jolien, time=19:25 Brussels
-Model in   body=<whole note>, metadata=<parsed fields>, preceding=[]
-Model out  line=8 → 220.142 in_service since 18:48, 220.143 out_of_service, correction_needed
+CALL NOTE  —  2027-01-19 19:25
+CCC vérifie avec CC-Sud: 220.142 en service depuis 18h48, 220.143 hors service. Communiqué 19h00 à corriger.
 ```
 
-The API stores the two statuses and keeps the correction request as evidence.
+At **19:25**, the call reported that **220.142 had been back since 18:48** and
+**220.143 was still down**. S1 saved both statuses. The note also says the
+19:00 public statement needs correcting. That stayed as a request.
+[220.142 claim](https://ultrahack.lockedin.software/env/s1/api/claims/b3e3576b-af04-4fd0-a33b-8d542bea20cf) · [220.143 claim](https://ultrahack.lockedin.software/env/s1/api/claims/7164140c-4474-4b43-80aa-224c7fc360d5)
 
 ### Teams (.json)
 
-```text
-File       messages[10].body.content = "220.135: tripped 16:42, patrol on its way."
-Parser     locator=/messages/10, sender=Mathieu, message_time=16:47 Brussels
-Model in   body="220.135: tripped 16:42, patrol on its way." + metadata and earlier messages
-Model out  subject=220.135, name=operating_status, value=out_of_service
-```
+> 220.135: tripped 16:42, patrol on its way.
+
+The message arrived at **16:47**. S1 saved **220.135 out of service** with a
+reported trip time of **16:42**. The patrol is on its way.
 
 ### WhatsApp (.txt)
 
 ```text
-File       19/01/2027, 18:49 - Amélie Masson: 220.142 en service! Merci à tous.
-Parser     locator=L18, sender=Amélie, message_time=18:49 Brussels
-Model in   body="220.142 en service! Merci à tous." + metadata and earlier messages
-Model out  subject=220.142, value=in_service, modality=observed
+19/01/2027, 18:49 - Amélie Masson: 220.142 en service! Merci à tous.
 ```
+
+S1 saved another report that **220.142 was back in service**. This message
+gives the **18:49 message time**. The call above gives the earlier
+**18:48 restoration time**.
 
 ### Jabber (.txt)
 
 ```text
-File       Lars: "Jabber room open. Teams/SharePoint/Pulse are down."
-Parser     locator=L2, sender=Lars, message_time=11:22 Brussels
-Model in   body="Jabber room open. Teams/SharePoint/Pulse are down." + metadata
-Model out  Example proposal: a communications outage report citing L2
+[2027-02-25 11:22:00] <Lars Dewaele> Jabber room open. Teams/SharePoint/Pulse are down. Use this + phones.
 ```
+
+This S3 message records **which tools were reported down** and **where the
+team moved its coordination**. The importer can read the message, sender,
+and time. There is no saved model result for this excerpt.
 
 ### Briefing transcript (.txt)
 
-```text
-File       Koenraad at 14:01:15: "All planned works are postponed."
-Parser     locator=L7, speaker=Koenraad, turn_clock=14:01:15, source_time=null
-Model in   body="All planned works are postponed." + speaker and turn clock
-Model out  kind=work, name=planned_works_postponed
-```
+> [14:01:15] Koenraad Verbist: All planned works are postponed.
 
-The turn clock says when Koenraad spoke. The transcript’s availability time is unknown.
+This is a **decision to postpone planned work**. S1 kept it as a work report.
+**14:01:15** is when Koenraad spoke during the briefing. The transcript’s
+publication time is unknown.
 
 ### Email (.eml)
 
-```text
-File       From: Julien Lambotte. Date: 15:31. Body: Arlon–Bastogne links 220.142 and 220.143 lost.
-Parser     locator=mime:1, plain-text body, sender and recipient fields, subject and time
-Model in   line_id=3, text="Arlon–Bastogne links 220.142 and 220.143 lost." + header metadata
-Model out  220.142 out_of_service, 220.143 out_of_service
-```
+> Suite à la perte des liaisons 220.142 et 220.143 Arlon-Bastogne (15h12)
+
+The email was sent at **15:31** and reported losing **both Arlon–Bastogne
+lines at 15:12**. S1 saved an outage report for each line.
 
 ## Logs, snapshots, and broadcasts
 
 ### EEComm (.pdf)
 
 ```text
-File       17:55 snapshot, page 1: "Tranches 7+8 PREPARED (not activated)."
-Parser     locator=page:1, text=<page text>, snapshot_time=17:55 Brussels, author=CCP secretary
-Model in   numbered lines + excerpt p2="Tranches 7+8 PREPARED (not activated)." + metadata
-Model out  span=p2, kind=work, modality=planned, name=work_update
+Evening peak shortfall up to 700 MW: tranches 7+8 PREPARED (not
+activated)
 ```
 
-EEComm proposals stay as snapshot evidence. This one records preparation.
+The **17:55 snapshot** reports a possible shortfall and says two tranches
+were prepared. S1 kept this as **planned work**, with the original passage
+as evidence. There is no activation event from this snapshot.
 
 ### Excel log (.xlsx)
 
-```text
-File       Nevele sheet, row 20: "18u53 CCNO open schatting: over ca. 40 min 1 rijstrook vrij."
-Parser     sheet="380-141 Nevele", row=20, text and cell locators
-Model in   numbered row text="Estimate: one lane free in about 40 minutes." + cell metadata
-Model out  name=lane_reopening, modality=forecast
-```
+> 18u53 CCNO open schatting: over ca. 40 min 1 rijstrook vrij (CCI)
+
+Row 20 of the Nevele sheet gives an **estimate** that one lane will be free
+in about 40 minutes. S1 kept a **reopening forecast** tied to that row.
 
 ### Social posts (.csv)
 
-```text
-File       X post by @KMI_synthetic: "Strong coastal winds and icing in the Ardennes."
-Parser     locator=row:2, account=@KMI_synthetic, platform=X, timestamp=14:12 Brussels
-Model in   numbered post text + account, platform and time
-Model out  kind=communication, name=weather_warning
-```
+> Code oranje voor windstoten tot 110 km/u aan de kust en ijzel in de Ardennen vanaf 14u. #stormAurel
+
+The post warns of **coastal gusts up to 110 km/h** and **icing in the
+Ardennes from 14:00**. S1 kept it as a weather warning.
 
 ### SMS broadcast (.csv)
 
-```text
-File       Actito to all crisis staff: "Crisis staff on standby report to crisis rooms."
-Parser     locator=row:2, system=Actito, audience="All crisis staff", timestamp=14:03 Brussels
-Model in   numbered message text + system, audience and time
-Model out  kind=work, name=report_to_crisis_rooms, modality=planned
-```
+> Crisis staff on standby report to crisis rooms.
+
+The message asks staff **to report to the crisis rooms**. S1 kept the
+instruction as planned work. Staff arrival would need its own evidence.
 
 ## Documents and notes
 
 ### Word form (.docx)
 
-```text
-File       Table cell: "evening peak shortfall up to 700 MW 18:00–19:00"
-Parser     locator=word/document.xml, with a locator for the source table cell
-Model in   line 16="evening peak shortfall up to 700 MW 18:00–19:00" + document metadata
-Model out  name=interrupted_load_mw, value=700
-```
+> evening peak shortfall up to 700 MW 18:00-19:00
 
-The API kept this proposal as evidence.
+This is an **estimated shortfall of up to 700 MW**. The model proposed
+`interrupted_load_mw: 700`, which reads like an actual interruption.
+S1 kept the proposal as evidence without creating a grid fact.
 
 ### Word press release (.docx)
 
-```text
-File       Paragraph 6 reports that North Sea wind farms stopped during the storm.
-Parser     locator=word/document.xml, paragraph and table locators, date marker=15:40
-Model in   numbered release text + publication or draft metadata when available
-Model out  kind=occurrence, name=generation_outage, citing paragraph 6
-```
+> Ongeveer 1.900 MW windproductie is tijdelijk niet beschikbaar.
+
+The release reports **about 1,900 MW of wind generation temporarily
+unavailable**. The import kept a generation-outage report citing the release.
 
 ### HTML press article (.html)
 
-```text
-File       Article from De Dagelijkse Stroom: "A high-voltage line fell onto the E40 near Nevele."
-Parser     locator=paragraph:1, visible text with paragraph locators, outlet and publication time
-Model in   line 5=<E40 report> + title, outlet and publication metadata
-Model out  name=line_fell_on_roadway, modality=hearsay
-```
+> Op de E40 in Nevele is een hoogspanningskabel op de rijbaan gevallen.
+
+The article reports that a **high-voltage line fell onto the E40 near
+Nevele**. S1 recorded it as a secondary report, labeled `hearsay`.
 
 ### Whiteboard or synoptic notes (.txt)
 
-```text
-File       Whiteboard: "Nevele 380.141: conductor on E40."
-Parser     locator=L1-L6, title and author, time=16:50 Brussels
-Model in   numbered note text + metadata. A board export also gets a snapshot marker.
-Model out  name=line_contact_with_roadway, citing L4
-```
+> Nevele 380.141: geleider op E40, 1,8 km.
 
-## Inputs that skip the model
+The whiteboard ties the **conductor on the E40** to **line 380.141**. S1 kept
+that association as an occurrence report. The later synoptic board export
+is a snapshot and stays as supporting evidence.
 
-```text
-Grid CSVs + contact rosters + ontology YAML → asset IDs, aliases, people and validation rules
-Grid GeoJSON                              → line and station geometry for the map
-Prepared claims JSON                      → direct API write, e.g. station:328 incident_event=icing
-```
+## Data loaded directly
 
-The model proposes a result with a citation. The API decides whether it
-qualifies as a reported fact. [Source routing](../backend/import_dataset.py) · [Model request builder](../backend/app/import_interpretation.py)
+- **Grid CSVs and rosters** supply named stations, circuit aliases, and contacts. For example, `220.142` resolves to `circuit:243-328`.
+- **Ontology YAML** defines supported fields such as `operating_status`.
+- **Grid GeoJSON** supplies station and line geometry for the map.
+- **Prepared claims JSON** contains claims ready to replay, such as `incident_event: icing` for `station:328`.
+
+[Dataset files](../data/1_dataset_for_teams) · [Source routing](../backend/import_dataset.py)
