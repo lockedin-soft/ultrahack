@@ -54,7 +54,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
   ];
 
   return (
-    <div className="min-h-full bg-background">
+    <div className="font-display-scope min-h-full bg-background">
       <header className="border-b bg-strip">
         <div className="grid gap-x-8 gap-y-5 px-4 py-5 narrow:px-6 mid:grid-cols-[minmax(0,1fr)_auto]">
           <div className="min-w-0">

@@ -136,7 +136,7 @@ export const foundations: DocEntry[] = [
     slug: 'typography',
     title: 'Typography',
     // ds-allow: the docs name the font family as text
-    description: 'Use Chakra Petch for headings and the wordmark. Use Inter for body text, controls and figures.',
+    description: 'Use Chakra Petch for headings and the wordmark. Use Inter for body text, controls and figures. Card screens that follow the card design (the incident dashboard) use Outfit for all their text.',
     sections: [
       {
         title: 'Families',
@@ -148,6 +148,8 @@ export const foundations: DocEntry[] = [
             [<code>font-heading</code>, 'Chakra Petch 400', <span className="font-heading text-base font-normal">Decisions</span>],
             // ds-allow: the type table names the font family as text
             [<code>.t</code>, 'Inter 600 with tabular figures', <span className="t text-base">14:38:12 · 12.4 bar</span>],
+            // ds-allow: the type table names the font family as text
+            [<code>font-display</code>, 'Outfit 400–700 with tabular figures. Put font-display-scope on a screen root: its text, headings and .t then use Outfit', <span className="font-display-scope text-base font-medium">Conductor down across the E40 · <span className="t">15:50</span></span>],
           ]} />
         ),
       },
