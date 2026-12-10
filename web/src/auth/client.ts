@@ -1,6 +1,8 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
-const returnRouteKey = 'axiom.auth.return-route';
+import { storageKey } from '@/lib/storage-key';
+
+const returnRouteKey = storageKey('axiom.auth.return-route');
 const callbackParams = ['code', 'error', 'error_code', 'error_description'];
 
 type WorkspaceAuth = { client: SupabaseClient; callbackError?: string };
@@ -15,11 +17,15 @@ export function workspaceAuth() {
 }
 
 async function initialize(): Promise<WorkspaceAuth> {
-  const response = await fetch('/api/auth/config', { signal: AbortSignal.timeout(8_000) });
+  const response = await fetch(`${import.meta.env.BASE_URL}api/auth/config`, { signal: AbortSignal.timeout(8_000) });
   if (!response.ok) throw new Error('Workspace sign-in is unavailable.');
   const { url, publishableKey } = await response.json();
   const client = createClient(url, publishableKey, {
-    auth: { flowType: 'pkce', detectSessionInUrl: false },
+    auth: {
+      flowType: 'pkce',
+      detectSessionInUrl: false,
+      ...(import.meta.env.BASE_URL !== '/' && { storageKey: storageKey(`sb-${new URL(url).hostname}-auth-token`) }),
+    },
   });
 
   const page = new URL(window.location.href);

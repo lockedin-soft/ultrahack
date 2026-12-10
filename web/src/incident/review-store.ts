@@ -4,10 +4,11 @@
   kept per tab in sessionStorage. A backend replaces both later; the events keep their shape.
 */
 import { useCallback, useSyncExternalStore } from 'react';
+import { storageKey } from '@/lib/storage-key';
 import type { ResolutionDraft, ResolutionEvent } from './conflict-review';
 
-const EVENTS_KEY = 'axiom.resolutions.v1';
-const ACTING_KEY = 'axiom.acting-as';
+const EVENTS_KEY = storageKey('axiom.resolutions.v1');
+const ACTING_KEY = storageKey('axiom.acting-as');
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());

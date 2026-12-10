@@ -1,0 +1,5 @@
+host: ultrahack.lockedin.software
+ingressClassName: traefik
+tlsSecretName: ultrahack-tls
+imagePullSecret: ultrahack-registry
+supabaseSecretName: ultrahack-supabase

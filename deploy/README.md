@@ -122,3 +122,17 @@ Argo CD `PreSync` and Helm pre-install/pre-upgrade hooks run `alembic upgrade he
 - Roll back the app only to a release that supports the **current database schema**. In the operator's source of truth for the Argo CD Application, change `spec.source.targetRevision` from `0.x` to the exact previous chart version (for example `0.41.1`) and apply it. Argo CD syncs that version using its matching image. Leave the exact version pinned until ready to resume automatic selection; then restore `0.x` and apply it. With Helm, run `helm rollback ultrahack <revision> --namespace ultrahack --wait`. An app rollback does not downgrade Alembic or undo a migration, including one that completed before a later rollout failure. If revisions are incompatible, fix forward or make a separate database recovery plan. Downtime is acceptable.
 - Upgrading, rolling back or removing the application does not touch the database release or its storage. The database StatefulSet retains `data-ultrahack-db-0` after database release removal; keep the namespace and PVC intact. Reusing the same database release name and namespace reattaches that claim. Do not change the PostgreSQL major version against existing data without a database upgrade plan.
 - **No HA or automated backups.** A retained PVC persists across restarts and release changes, not volume loss or corruption. Deleting the namespace or PVC can delete the data; what happens to the backing volume also depends on the PV reclaim policy.
+
+## Pre-backend demo
+
+A push to `demo/pre-backend` runs `Ultrahack demo delivery`. The workflow builds
+the fixture-backed workspace for `/demo/` and checks the image before publishing
+it to `ghcr.io/lockedin-soft/ultrahack-demo`. It publishes the matching
+`oci://ghcr.io/lockedin-soft/charts/ultrahack-demo` chart last. Argo CD's
+`ultrahack-demo` Application in homelab-gitops follows the latest `0.x` chart.
+
+The demo runs a separate service and exposes the workspace and its sign-in
+configuration at https://ultrahack.lockedin.software/demo/. It uses the existing
+Supabase project with separate browser session and fixture state. Include that
+exact URL, with the trailing slash, in Supabase Auth Redirect URLs. The GitOps
+registry reader needs pull access to the demo image and chart packages.

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { storageKey } from '@/lib/storage-key';
 
 const read = (key: string) => {
   try {
@@ -17,7 +18,8 @@ const write = (key: string, value: number) => {
  * It is saved when the screen closes or the tab is hidden; the first visit starts at the clock's time on opening,
  * so facts that arrive while the viewer watches show as new until they mark them seen.
  */
-export function useLastSeen(key: string, now: number) {
+export function useLastSeen(name: string, now: number) {
+  const key = storageKey(name);
   const nowRef = useRef(now);
   nowRef.current = now;
   const [seen, setSeen] = useState(() => read(key) ?? now);

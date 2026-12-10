@@ -1,0 +1,60 @@
+name: Ultrahack demo delivery
+
+on:
+  push:
+    branches: [demo/pre-backend]
+
+permissions: {}
+
+concurrency:
+  group: ultrahack-demo-delivery
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.19.0
+      - name: Prepare Belgium basemap
+        run: |
+          cli="$RUNNER_TEMP/go-pmtiles.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/go-pmtiles_1.31.2_Linux_x86_64.tar.gz \
+            --output "$cli"
+          echo "3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f  $cli" | sha256sum --check
+          tar -xzf "$cli" -C "$RUNNER_TEMP" pmtiles
+          mkdir -p web/public/tiles
+          "$RUNNER_TEMP/pmtiles" extract https://build.protomaps.com/20261208.pmtiles \
+            web/public/tiles/ultrahack.pmtiles --bbox=2.5,49.45,6.45,51.55 --maxzoom=10
+          "$RUNNER_TEMP/pmtiles" verify web/public/tiles/ultrahack.pmtiles
+      - name: Build and verify demo release
+        id: build
+        run: |
+          version="0.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          image="ghcr.io/lockedin-soft/ultrahack-demo:$version"
+          docker build --target demo --build-arg FRONTEND_BASE=/demo/ \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          bash scripts/demo-smoke.sh "$image"
+          helm lint deploy/charts/ultrahack-demo
+          helm package deploy/charts/ultrahack-demo --version "$version" --app-version "$GITHUB_SHA" \
+            --destination "$RUNNER_TEMP"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Publish image, then chart
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/lockedin-soft/ultrahack-demo:$VERSION"
+          helm push "$RUNNER_TEMP/ultrahack-demo-$VERSION.tgz" oci://ghcr.io/lockedin-soft/charts
