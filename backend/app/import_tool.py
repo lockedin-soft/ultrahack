@@ -2,6 +2,7 @@
 
 from .import_document_evidence import MODALITIES, schema
 from .equipment_observations import EQUIPMENT_STATES
+from .people_evidence import PEOPLE_EVENT
 
 MODEL = "openai/gpt-5.4-mini"
 FULL_MODEL = "openai/gpt-5.4"
@@ -30,7 +31,7 @@ def _strict_parameters(node: dict) -> None:
 
 def definition(properties: dict, evidence_only: bool, *, pending_resource=False, proposal_lines=(),
                other_lines=(), links=(), occurrence_refs=(), line_ids=None, spans=(), preparations=(),
-               context_sources=(), action_scopes=(), equipment_status=False) -> dict:
+               context_sources=(), action_scopes=(), equipment_status=False, personnel=False) -> dict:
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
@@ -103,6 +104,13 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
                 "subject": fields["subject"], "component": {"type": "string"}, "value": {"type": "string"},
                 "time_text": fields["time_text"],
             }, "required": [*required, "subject", "component", "value"]})
+        if personnel:
+            variants.append({**item, "properties": {
+                "kind": {"enum": ["personnel"]}, "name": {"enum": [PEOPLE_EVENT]},
+                "modality": {"enum": ["observed", "asserted"]}, "line": common["line"],
+                "subject": fields["subject"], "person": {"type": "string"}, "value": {"type": "string"},
+                "time_text": fields["time_text"], "assignment": {"type": "string"}, "on_site": {"type": "boolean"},
+            }, "required": [*required, "subject", "value"]})
         if proposal_lines:
             variants.insert(0, {**document, "properties": {"line": {"type": "integer", "enum": list(proposal_lines)},
                 "kind": {"enum": ["communication"]}, "modality": {"enum": ["planned"]},

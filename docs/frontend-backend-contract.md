@@ -8,7 +8,7 @@ Keep the Dashboard, Map, incident pages, and Activity screens. Replace their fix
 | --- | --- | --- |
 | Map and Reported facts | `/api/facts` lists current values by stable asset ID. The keyed read returns the report, evidence, and conflicts. The Winter storm Aurel Map already uses these reads. | Provide a replay catalog and a timestamp index for the map replay. Expose actual isolation, planned work, or restoration evidence before enabling those labels from backend data. |
 | Dashboard | The map and assets-out count use the facts snapshot. `grid-v3` exposes figure facts and the press feed. `/api/incidents` supplies incidents and workbook actions for the action counts. | Provide crisis metadata and the verified crisis-wide customer outage total. |
-| Incident detail | The map, log, and fact conflicts use the reported assets. `/api/incidents` supplies stable IDs, asset membership, phase markers, workbook actions, and a site diagram with reported equipment conditions. | Provide incident people and detailed switchyard wiring where source schematics exist. |
+| Incident detail | The map, log, and fact conflicts use the reported assets. `/api/incidents` supplies stable IDs, phases, actions, people, and a site diagram with reported equipment conditions. | Provide detailed switchyard wiring where source schematics exist. |
 | Activity and incident log | The replay can use claim history from the projected fact keys available at the end of replay. | The full log needs an authorized chronological feed with display text, source attribution, incident links, and a stable cursor. `/api/source-evidence` uses an importer credential and pages by record ID. |
 | Assistant, search, notifications, settings | The workspace can sign users in. | Each feature needs its own contract when it is wired. The replay reads below cover the operational screens above. |
 
@@ -29,7 +29,7 @@ Use the same `scenario_id`, `projection_id`, `valid_at`, and `known_at` for ever
 | `GET /api/facts?scenario_id=…&projection_id=…&valid_at=…&known_at=…&include_press=true` | Adds `press_updates`, ordered newest first, from source-backed releases, press statements and recorded answers. Each item has `id`, `at`, `kind`, `status`, `lang`, `title`, `to`, `by`, and `source` with the original record ID, path and locator. Count only items with `status: sent` in the sent total. |
 | `GET /api/facts?fact_key=…&scenario_id=…&projection_id=…&valid_at=…&known_at=…` | `{ fact_key, scenario_id, projection_id, config_version, observation_time, knowledge_time, fact, evidence, conflicts }`. A missing current value is `fact: null`. Use the evidence item with the current `claim_id` for its source and citation. The `/api/facts/{fact_key}` route is equivalent in FastAPI. |
 | `GET /api/tasks?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | Rule-generated tasks with a subject, triggering claim, optional assignee role, and due time. |
-| `GET /api/incidents?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | The protected incident read returns a stable `title`, ordered `phase_markers`, `closed_at`, `actions`, and `site` alongside each incident, with top-level `crisis_actions` and `unassigned_actions`. A phase marker carries `at`, `available_at`, `state`, `text`, `report_id`, and source evidence. |
+| `GET /api/incidents?scenario_id=…&projection_id=…&valid_at=…&known_at=…` | The protected incident read returns a stable `title`, ordered `phase_markers`, `closed_at`, `actions`, `people`, and `site` alongside each incident, with top-level `crisis_actions` and `unassigned_actions`. A phase marker carries `at`, `available_at`, `state`, `text`, `report_id`, and source evidence. |
 
 Workbook actions carry `id`, `title`, `owner`, `recorded_at`, `scope`,
 `incident_id`, `reported_status`, `reported_status_text`, `closed_at`,
@@ -55,6 +55,16 @@ playhead. An entry carries `at`, `available_at`, `state`, `status`, the reported
 is unknown. Attach reports about components such as disconnectors to their
 registered station node when the grid has no separate component IDs. A report
 that a component is ready for switching leaves energization unknown.
+
+Each entry in `people` contains the contact `id`, `name`, `role`, `team`, and
+`organisation` from the scenario roster. The `first_seen_at` and
+`first_seen_source` fields identify the earliest linked report that names
+the person in a confirmed role or that the person authored. The backend links
+reports through existing incident membership or an unambiguous grid asset or
+site mention. Assignments and `presence_history` include the reported time,
+source availability time, location, and cited evidence. `on_site` reflects
+the latest reported presence at the playhead and is null before any presence
+report. A roster role or email recipient has no effect on on-site status.
 
 Treat `source_available_at` on a fact or claim as optional for compatibility with the shared S1 deployment. Imported evidence can also supply it in `provenance`. The map renders `out_of_service`, `restricted`, and `in_service` using its existing status styles. A station or circuit with no status stays neutral.
 

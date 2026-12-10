@@ -20,6 +20,7 @@ from sqlalchemy import Connection, Engine, text
 from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, _retract_claims, dumps, iso, parse_time, submit_claim, utc_now
 from .equipment_observations import EQUIPMENT_GUIDANCE, equipment_mentions
+from .people_evidence import PEOPLE_GUIDANCE, grid_targets
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
 from .import_interpretation import (ASSET_WORK_STATE_GUIDANCE, CONTEXT_LIMIT, DOCUMENT_CHANNELS,
@@ -379,6 +380,15 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
         payload = json.loads(prompt[1]["content"])
         payload["equipment_mentions"] = list(components)
         prompt[1]["content"] = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    personnel = (not action and not evidence_only_source(record) and bool(workbook or available(record))
+                 and (attribution["status"] == "resolved" or any(
+                     "contact" in matches.values() for matches in refs.prompt_refs([record.body]).values()
+                 )) and (workbook is not None or any(grid_targets(refs, record.body))))
+    if personnel:
+        prompt[0]["content"] = PEOPLE_GUIDANCE + "\n\n" + prompt[0]["content"]
+        payload = json.loads(prompt[1]["content"])
+        payload["roster_sender"] = attribution["reported"] if attribution["status"] == "resolved" else None
+        prompt[1]["content"] = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     tool = None
     pending = False
     proposals = ()
@@ -466,6 +476,7 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                                spans=tuple(key for key, clause in clauses.items() if not clause.preparation),
                                preparations=tuple(key for key, clause in clauses.items() if clause.preparation),
                                equipment_status=equipment_status,
+                               personnel=personnel,
                                context_sources=tuple(range(1, len(context) + 1))
                                if config["properties"].keys() & ASSET_WORK_STATE_GUIDANCE.keys() else ())
     history_ids = [item["id"] for item in history]

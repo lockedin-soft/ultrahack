@@ -22,6 +22,7 @@ from .import_document_evidence import NAMES as DOCUMENT_EVIDENCE_NAMES
 from .import_grouping import OCCURRENCE_STATES, evidence_only_source
 from .import_pdf_spans import pdf_spans
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
+from .people_evidence import PEOPLE_EVENT, grid_target, grid_targets, roster_person
 from .press_updates import PRESS_GUIDANCE, press_source, press_update
 
 VERSION = "conversational-v13"
@@ -30,11 +31,11 @@ DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
 CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
-KINDS = {"property", "occurrence", "relation", "communication", "work", "equipment"}
+KINDS = {"property", "occurrence", "relation", "communication", "work", "equipment", "personnel"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}
 FIELDS = {"kind", "modality", "evidence", "line", "span", "subject", "name", "value", "time_text", "context", "qualifier",
           "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state",
-          "component"}
+          "component", "person", "assignment", "on_site"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
 _INDIRECT_QUESTION = re.compile(
@@ -258,9 +259,12 @@ class References:
         return roster.get("role", attributes.get("role")) if roster is not None else None
 
     def author(self, record: Any) -> dict:
-        labels = record.metadata.get("attribution", {})
+        return self.source_author(record.scenario, record.metadata)
+
+    def source_author(self, scenario: str, metadata: dict) -> dict:
+        labels = metadata.get("attribution", {})
         reported = labels.get("sender_email") or labels.get("sender") or labels.get("speaker")
-        candidates = sorted(self.contacts.get((record.scenario, reported.casefold()), ())) if reported else []
+        candidates = sorted(self.contacts.get((scenario, reported.casefold()), ())) if reported else []
         return {"reported": reported, "candidate_ids": candidates,
                 "status": "resolved" if len(candidates) == 1 else "ambiguous" if candidates else "unresolved"}
 
@@ -637,10 +641,13 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
     dashboard_figure = (kind == "property" and name in FIGURE_GUIDANCE
                         and name in config["things"].get("crisis", {}).get("properties", ()))
     equipment = kind == "equipment"
+    personnel = kind == "personnel"
     if equipment != (name in EQUIPMENT_STATES) or ("component" in candidate and not equipment):
         raise ValueError("unsupported equipment condition")
+    if personnel != (name == PEOPLE_EVENT) or (not personnel and candidate.keys() & {"person", "assignment", "on_site"}):
+        raise ValueError("unsupported personnel event")
     scoped_occurrence = workbook if kind == "occurrence" else None
-    if not equipment and (kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE):
+    if not equipment and not personnel and (kind != "property" or name not in ASSET_WORK_STATE_GUIDANCE):
         workbook = None
     cite = _citation(record, candidate, "evidence")
     quote = cite["quote"]
@@ -675,8 +682,12 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
 
     scope = workbook or scoped_occurrence
     subject_context = [scope.subject] if scope else []
+    if personnel:
+        subject_context.append(record.body)
     subject = None if dashboard_figure else grounded("subject", [quote, *subject_context, *(c["quote"] for c in citations)])
-    if workbook and not {"station", "circuit"}.intersection(references.aliases.get((subject or "").casefold(), {}).values()):
+    if workbook and not personnel and not {"station", "circuit"}.intersection(
+        references.aliases.get((subject or "").casefold(), {}).values()
+    ):
         subject = workbook.subject
     qualifier = grounded("qualifier", [quote])
     candidate_time = candidate.get("time_text")
@@ -774,6 +785,8 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         subject = resolved
     compatible = name in config["things"].get(record_type, {}).get("properties", [])
     source_time = workbook.at if workbook else available(record)
+    if personnel and phrase is None:
+        event, basis = source_time, "reported_current"
     enum_property = kind == "property" and definition["datatype"] == "enum" and not dashboard_figure
     enum_supported = True
     if enum_property:
@@ -799,6 +812,34 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
         raise ValueError("explicitly proposed wording must be planned")
     nonfactual = proposed or _nonfactual(line)
     can_assert_fact = not nonfactual and not _SCHEDULED_ACTION.search(line)
+    attribution = references.author(record)
+    if personnel:
+        assets, sites = grid_target(references, subject or "")
+        if workbook:
+            scope_supported = workbook.asset_id in assets
+        else:
+            # Use the narrowest passage that identifies the location.
+            reported_scope = next(
+                (target for passage in (value or "", quote, record.body)
+                 if any(target := grid_targets(references, passage))),
+                (set(), set()),
+            )
+            scope_supported = (assets, sites) == reported_scope
+        person_id = roster_person(references, record.scenario, attribution, candidate.get("person"), value or "")
+        assignment = grounded("assignment", [value or ""])
+        on_site = candidate.get("on_site")
+        if (not person_id or not (assets or sites) or not scope_supported or value_citation is None
+                or (on_site is not None and type(on_site) is not bool) or (not assignment and on_site is None)
+                or (is_workbook_row(record) and not workbook)
+                or evidence_only_source(record) or proposed or relay or qualifier
+                or modality not in {"observed", "asserted"} or event is None or source_time is None
+                or event > source_time or _nonfactual(value)
+                or not any(_assertion_clauses(record.body, value_citation))):
+            raise ValueError("personnel event requires a cited report about one roster contact and a known site or asset")
+        personnel_event = {
+            "person_id": person_id, "asset_ids": sorted(assets), "site_ids": sorted(sites),
+            "assignment": assignment, "on_site": on_site,
+        }
     if equipment:
         passage = quote
         if workbook:
@@ -818,7 +859,7 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
                 or event > source_time):
             raise ValueError("equipment condition requires a current, cited observation on a known grid asset")
     planned_work = kind == "work" and modality == "planned" and work_state in {"planned", "requested"}
-    groupable = (not equipment and not _NEGATION.search(line) and not qualifier
+    groupable = (not equipment and not personnel and not _NEGATION.search(line) and not qualifier
                  and (can_assert_fact and modality in {"observed", "asserted", "action_taken"}
                       or planned_work and not nonfactual))
     if event is not None and source_time is not None and event > source_time:
@@ -840,7 +881,7 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
             "resolved_subject_id": resolved, "resolved_subject_type": record_type,
             "candidate_ids": sorted(matches), "qualifier": qualifier,
             "citation": cite, "value_citation": value_citation, "context": citations, "participants": participants,
-            "attribution": references.author(record),
+            "attribution": attribution,
             "work_reference": work_reference, "work_state": work_state,
             "resolved_assignee_id": next(iter(assignees)) if len(assignees) == 1 else None,
             "occurrence_reference": occurrence_reference, "occurrence_state": occurrence_state,
@@ -850,6 +891,7 @@ def interpret(candidate: Any, record: Any, context: list, history: list, config:
             "event_date": _event_date(phrase) if event is None else None,
             "source_available_at": iso(source_time), "projectable": eligible,
             **({"component": component, "component_type": next(iter(types))} if equipment else {}),
+            **({"personnel_event": personnel_event} if personnel else {}),
             **({"dashboard_figure": {"approximate": estimated, "scope": record_type,
                                     "label": references.attributes[resolved].get("label") if resolved else None}}
                if dashboard_figure else {}),

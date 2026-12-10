@@ -204,6 +204,8 @@ def _group(conn, scope, result, config, blocked, evidence_only):
         return decision("unresolved", "non_original_report")
     if kind == "equipment":
         return decision("unresolved", "equipment_observation")
+    if kind == "personnel":
+        return decision("unresolved", "personnel_observation")
     if not result["groupable"]:
         return decision("unresolved", "non_factual_report")
 
@@ -281,7 +283,7 @@ def apply_grouping(conn, projection, record, result, config, relay):
     result["origin"] = {**origin, "policy_version": POLICY_VERSION}
     if blocked:
         result["projectable"] = False
-    if result["kind"] in {"occurrence", "work", "equipment"}:
+    if result["kind"] in {"occurrence", "work", "equipment", "personnel"}:
         result["grouping"] = {
             **_group(conn, scope, result, config, blocked, evidence_only), "policy_version": POLICY_VERSION,
         }
