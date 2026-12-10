@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 from .claims import _config, iso
 from .incident_actions import actions_at
 from .incident_flow import Report, replay
+from .incident_people import people_at
 from .incident_phases import display_fields
 from .incident_site import equipment_states_at, site_diagram
 from .incident_sources import IncidentSources
@@ -27,7 +28,8 @@ _INTERPRETATIONS = text("""
           AND e.status IN ('accepted', 'rejected_candidates')
         ORDER BY e.record_id, e.imported_at DESC, e.id DESC
     )
-    SELECT r.id AS record_id, r.path, r.sha256, r.channel, r.metadata, r.body, r.locator, r.source_time_text, c.interpretation,
+    SELECT r.id AS record_id, r.path, r.sha256, r.channel, r.metadata, r.body, r.locator, r.source_time, r.source_time_text,
+           c.interpretation,
            (f.id IS NOT NULL AND (f.retracted_at IS NULL OR f.retracted_at > :known_at)) AS active_claim
     FROM latest l
     JOIN import_records r ON r.id = l.record_id
@@ -68,6 +70,7 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
 
     incidents, decisions = replay(scenario_id, reports, sources.authorize, as_of=valid_at)
     actions = actions_at(rows, incidents, sources, valid_at)
+    people = people_at(rows, incidents, sources.references, scenario_id, valid_at)
     references = sources.references.attributes
     equipment_states = equipment_states_at(rows, valid_at)
     cases = []
@@ -77,6 +80,7 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
             **asdict(incident), "subjects": sorted(incident.subjects),
             "related_incident_ids": sorted(incident.related_incident_ids),
             "actions": actions["incident", incident.id],
+            "people": people.get(incident.id, []),
             "site": site_diagram(incident.subjects, references, equipment_states, display["title"]),
             **display,
         })

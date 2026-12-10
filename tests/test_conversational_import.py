@@ -2539,3 +2539,76 @@ def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connec
     )
     assert status["component_type"] == "disconnector"
     assert status["source"]["locator"] == "'SUD Bastogne 220 kV'!D10"
+
+
+def test_incident_people_use_linked_report_time_and_cited_personnel_updates(client, dataset):
+    version = "grid-v3"
+    profile = (DATA.parent / "ontology" / f"{version}.yaml").read_text()
+    client.post("/api/configurations", json={"yaml": profile}).raise_for_status()
+    inputs = grid_dataset._reference_inputs(DATA)
+    contacts = {"Maxime Gillet", "Amélie Masson", "Koenraad Verbist", "Cpt. Marc Thiry", "Julien Lambotte"}
+    references = [
+        *(row for row in grid_dataset._grid_records(inputs) if row["id"] in {"station:327", "station:328"}),
+        *(row for row in grid_dataset._roster_records(inputs) if row.get("name") in contacts),
+    ]
+    client.post("/api/reference-records", json={"config_version": version, "records": references}).raise_for_status()
+
+    def register(relative, locators):
+        channel, filename = relative.split("/", 1)
+        records = [asdict(record) for record in _sample(S1, relative) if record.locator in locators]
+        assert len(records) == len(locators)
+        for record in records:
+            if record["source_time"] is not None:
+                record["source_time"] = record["source_time"].isoformat()
+        return _submit_source_records(
+            client, filename, S1, records, channel=channel, with_context=False, version=version,
+            source_digest=sha256((DATA / SCENARIOS[S1] / relative).read_bytes()).hexdigest(),
+        )
+
+    projection, _, workbook = register("logging/Crisis_Logging_SYN-2027-S1.xlsx", {"'SUD Bastogne 220 kV'!2:2"})
+    assert workbook(0, [{"kind": "occurrence", "name": "operating_restriction", "modality": "asserted",
+                         "occurrence_state": "open", "line": 1}])[0]["rejection"] is None
+    _, _, chat = register("whatsapp/WhatsApp Chat - CC Sud terrain.txt", {"L3", "L4", "L5"})
+    chat(0, [])
+    chat(1, [])
+    update = {"kind": "personnel", "name": "personnel_update", "modality": "observed",
+              "subject": "Bastogne", "line": 1, "on_site": True}
+    _, _, teams = register("teams/General.json", {"/messages/14"})
+    unnamed, = teams(0, [{**update, "subject": "Bastogne 220 kV", "value": "Technicien en route", "on_site": False}])
+    assert unnamed["rejection"]
+    arrived, invented = chat(2, [
+        {**update, "value": "Arrivé Bastogne.", "person": "Maxime Gillet"},
+        {**update, "value": "Arrivé Bastogne.", "person": "Amélie Masson"},
+    ])
+    assert arrived["rejection"] is None and invented["rejection"]
+    relative = "email/1636_EXERCISE_Request_heat_guns_substation_Ba.eml"
+    _, _, email = register(relative, {"mime:1"})
+    report, = _sample(S1, relative)
+    clause = "Our technician on site is Maxime Gillet"
+    line = next(index for index, text in enumerate(report.body.splitlines(), 1) if clause in text)
+    named, = email(0, [{**update, "modality": "asserted", "subject": "Bastogne 220 kV", "line": line,
+                       "value": clause, "person": "Maxime Gillet", "assignment": clause}])
+    assert named["rejection"] is None
+
+    def people(at):
+        response = client.get("/api/incidents", headers=AUTH, params={
+            "scenario_id": S1, "projection_id": projection, "valid_at": f"2027-01-19T{at}:00+01:00",
+            "known_at": datetime.now(UTC).isoformat(),
+        }).raise_for_status().json()
+        case, = response["incidents"]
+        return {person["name"]: person for person in case["people"]}
+
+    before = people("16:02")
+    assert set(before) == {"Amélie Masson", "Julien Lambotte"}
+    assert before["Julien Lambotte"]["on_site"] is None
+    arrival = people("16:03")["Maxime Gillet"]
+    assert arrival["first_seen_at"] == "2027-01-19T15:03:00Z"
+    assert arrival["first_seen_source"]["locator"] == "L5" and arrival["on_site"] is True
+    assert arrival["assignments"] == []
+    confirmed = people("16:36")
+    assert "Cpt. Marc Thiry" not in confirmed and confirmed["Koenraad Verbist"]["on_site"] is None
+    technician = confirmed["Maxime Gillet"]
+    assert technician["role"] == "Substation technician Bastogne"
+    assert technician["first_seen_at"] == arrival["first_seen_at"]
+    assignment, = technician["assignments"]
+    assert assignment["at"] == "2027-01-19T15:36:00Z" and assignment["text"] == clause
