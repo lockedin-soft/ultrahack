@@ -4,7 +4,7 @@ from .import_document_evidence import KINDS, MODALITIES, schema
 
 MODEL = "openai/gpt-5.4-mini"
 PROVIDER = "azure"
-PROFILE = "forced-evidence-v2"
+PROFILE = "forced-evidence-v3"
 TOOL = "propose_evidence"
 
 
@@ -33,11 +33,9 @@ def definition(properties: dict, evidence_only: bool) -> dict:
         names = {"type": "string", "enum": sorted(properties)}
         value = {"type": ["string", "number", "boolean"]}
         fields.update({
-            "kind": {"enum": [*KINDS, "property"]}, "modality": {"enum": list(MODALITIES)},
-            "name": {"type": "string"}, "subject": {"type": "string"}, "value": value,
-            "qualifier": {"type": "string"}, "time_text": {"type": "string"},
-            "work_reference": {"type": "string"}, "work_state": {"type": "string"},
-            "occurrence_reference": {"type": "string"}, "occurrence_state": {"type": "string"},
+            "name": {"type": "string"}, "subject": {"type": "string"},
+            "qualifier": {"type": "string", "description": "Explicit uncertainty, condition or scope only; otherwise null."},
+            "time_text": {"type": "string", "description": "Exact clock from this line for this event only; otherwise null."},
             "observations": {"type": "array", "items": {
                 "type": "object", "properties": {"name": names, "value": value},
                 "required": ["name", "value"], "additionalProperties": False,
@@ -46,14 +44,21 @@ def definition(properties: dict, evidence_only: bool) -> dict:
         roles = ("actor", "assignee", "requester", "reporter", "resource", "recipient", "team")
         fields["participants"] = {"type": "object", "properties": {role: {"type": "string"} for role in roles},
                                   "additionalProperties": False}
-        nonproperty = {**fields, "kind": {"enum": list(KINDS)}, "value": {"type": "string"}}
-        property_fields = {key: fields[key] for key in (
-            "modality", "line", "subject", "value", "qualifier", "time_text", "context", "corrects", "origin",
-        )}
-        property_fields.update(kind={"enum": ["property"]}, name=names)
+        held_back = {"observations", "participants"}
+        common = {key: field for key, field in fields.items() if key not in held_back}
+        property_fields = {key: field for key, field in common.items() if key != "value_span"}
+        property_fields.update(kind={"enum": ["property"]}, name=names, value=value)
+        work_state = ("offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled")
+        occurrence_state = ("open", "active", "closed", "reopened")
         required = item["required"]
         parameters["properties"]["candidates"]["items"] = {"anyOf": [
-            {**item, "properties": nonproperty},
+            {**item, "properties": {**common, "kind": {"enum": ["communication", "relation"]}}},
+            {**item, "properties": {**common, "kind": {"enum": ["work"]}, "participants": fields["participants"],
+                                   "work_state": {"enum": list(work_state)},
+                                   "work_reference": {"type": "string"}}},
+            {**item, "properties": {**common, "kind": {"enum": ["occurrence"]}, "observations": fields["observations"],
+                                   "occurrence_state": {"enum": list(occurrence_state)},
+                                   "occurrence_reference": {"type": "string"}}},
             {**item, "properties": property_fields, "required": sorted([*required, "subject", "value"])},
         ]}
     _strict_parameters(parameters)

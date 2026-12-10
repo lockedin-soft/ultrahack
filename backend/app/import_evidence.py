@@ -21,7 +21,8 @@ from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, dumps, iso, submit_claim, utc_now
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
-from .import_interpretation import CONTEXT_LIMIT, DOCUMENT_CHANNELS, VERSION, References, available, candidate_parts, interpret, messages
+from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS, DOCUMENT_VALUE_GUIDANCE, VALUE_GUIDANCE,
+                                    VERSION, References, available, candidate_parts, interpret, messages)
 from .import_sources import Record
 from .import_tool import PROFILE, definition as tool_definition, remove_omitted_slots, validate_selectors
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence
@@ -334,11 +335,16 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
     prompt = messages(record, context, config, refs)
     if _tool_run(run):
         prompt[0]["content"] = (prompt[0]["content"]
+                                .replace(VALUE_GUIDANCE, DOCUMENT_VALUE_GUIDANCE)
                                 .replace("Return only a JSON array ([] if none).", "")
                                 .replace('Return only {"candidates":[...]} (an empty array if none).', ""))
         prompt[0]["content"] += ("\nUse the required evidence proposal tool once. Put the candidates in its "
                                  "candidates array (empty only if no passage supports evidence). "
-                                 "Use null for unsupported optional fields.")
+                                 "Use null for unsupported optional fields. Use value only for typed properties; "
+                                 "use value_span or null for other kinds. Use proposed_communication for draft wording. "
+                                 "A correction of an earlier report is communication with corrects and context unless "
+                                 "it explicitly supplies a configured state. An asset alias is not an event reference. "
+                                 "Do not fill qualifier for ordinary completed observations without qualification.")
     key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(refs.author(record)))
     return config, refs, prompt, key
 
