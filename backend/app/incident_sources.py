@@ -269,10 +269,12 @@ class IncidentSources:
             action, kind = "close", "incident_closure"
         elif restored:
             action, kind = "update", "service_restoration"
-        elif (entry.status == "open" and impact and result.get("kind") == "occurrence"
-              and result.get("name") != "service_restoration"
-              and result.get("modality") in _FACTUAL and result.get("occurrence_state") in {"open", "active", "reopened"}
-              and (result.get("groupable") or outage_stations) and not _RECOVERED_TRIP.search(entry.description)):
+        elif (entry.status == "open" and impact and not _RECOVERED_TRIP.search(entry.description)
+              and (result.get("kind") == "occurrence" and result.get("name") != "service_restoration"
+                   and result.get("modality") in _FACTUAL and result.get("occurrence_state") in {"open", "active", "reopened"}
+                   and (result.get("groupable") or outage_stations)
+                   or result.get("kind") == "equipment" and result.get("name") == "equipment_restricted"
+                   and impact == "restriction")):
             action, kind = "impact", impact
         else:
             return None
@@ -294,7 +296,10 @@ class IncidentSources:
         state = result.get("occurrence_state")
         action = None
         restored = set()
-        if result["kind"] == "occurrence":
+        if result["kind"] == "equipment" and kind == "equipment_restricted":
+            if any(_CAPABILITY_LOSS.search(clause) for _, clause in _assertion_clauses(row["body"], result["citation"])):
+                action, kind = "impact", "restriction"
+        elif result["kind"] == "occurrence":
             if (state == "closed" or kind == "service_restoration") and result.get("groupable"):
                 restored = self._status_assets(row["body"], result["citation"], _POWER_RESTORED)
             if kind == "service_restoration":

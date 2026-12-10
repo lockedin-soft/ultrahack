@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -16,7 +17,7 @@ from openpyxl import Workbook
 from pypdf import PdfWriter
 from sqlalchemy import text
 
-from backend import import_conversations
+from backend import grid_dataset, import_conversations
 from backend.app import import_evidence, import_model, main
 from backend.app.import_interpretation import available
 from backend.app.import_sources import parse_source
@@ -2482,3 +2483,59 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert closed["id"] == opened["id"] and closed["closure"]["evidence"]["record_id"] == ids[4]
     assert closed["closed_at"] == "2027-01-19T13:04:00Z"
     assert closed["phase_markers"] == still_open["phase_markers"]
+
+
+def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connections(client, dataset):
+    version = "grid-v3"
+    client.post("/api/configurations", json={"yaml": (DATA.parent / "ontology" / f"{version}.yaml").read_text()}).raise_for_status()
+    grid = grid_dataset._reference_inputs(DATA)
+    asset_ids = {"station:327", "station:328", "station:1160", "circuit:327-328"}
+    references = [row for row in grid_dataset._grid_records(grid) if row["id"] in asset_ids]
+    client.post("/api/reference-records", json={"config_version": version, "records": references}).raise_for_status()
+    workbook = "Crisis_Logging_SYN-2027-S1.xlsx"
+    relative = f"logging/{workbook}"
+    locators = {"'SUD Bastogne 220 kV'!2:2", "'SUD Bastogne 220 kV'!8:8", "'SUD Bastogne 220 kV'!10:10"}
+    records = [asdict(record) for record in _sample(S1, relative) if record.locator in locators]
+    assert len(records) == 3
+    projection, _, submit = _submit_source_records(
+        client, workbook, S1, records, channel="logging", with_context=False, version=version,
+        source_digest=sha256((DATA / SCENARIOS[S1] / relative).read_bytes()).hexdigest(),
+    )
+    condition = {"kind": "equipment", "modality": "observed", "line": 1,
+                 "subject": "Bastogne 220 kV", "component": "sectionneurs"}
+    frozen, = submit(0, [{**condition, "name": "equipment_restricted", "value": "sectionneurs gelés"}])
+    assert frozen["rejection"] is None and frozen["claim_id"] is None
+    portable, = submit(1, [
+        {**condition, "name": "equipment_in_service", "component": "canons à chaleur des pompiers",
+         "value": "canons à chaleur des pompiers arrivés et en service"},
+    ])
+    assert portable["rejection"]
+    ready, invented, forecast = submit(2, [
+        {**condition, "name": "equipment_ready", "value": "sectionneurs dégelés"},
+        {**condition, "name": "equipment_ready", "value": "manoeuvres possibles"},
+        {**condition, "name": "equipment_ready", "value": "sectionneurs dégelés", "modality": "forecast"},
+    ])
+    assert ready["rejection"] is None and invented["rejection"] and forecast["rejection"]
+
+    def snapshot(at):
+        response = client.get("/api/incidents", headers=AUTH, params={
+            "scenario_id": S1, "projection_id": projection, "valid_at": at,
+            "known_at": datetime.now(UTC).isoformat(),
+        }).raise_for_status().json()
+        case, = response["incidents"]
+        nodes = {node["id"]: node for group in case["site"]["groups"] for node in group["nodes"]}
+        return case, nodes
+
+    case, before = snapshot("2027-01-19T17:19:00Z")
+    assert case["title"] == "Bastogne 220 kV operating restriction"
+    assert set(before) == asset_ids - {"station:1160"}
+    assert case["site"]["links"] == [["station:327", "circuit:327-328"], ["circuit:327-328", "station:328"]]
+    assert before["station:327"]["states"] == before["circuit:327-328"]["states"] == []
+    assert [state["state"] for state in before["station:328"]["states"]] == ["atRisk"]
+    _, after = snapshot("2027-01-19T17:20:00Z")
+    status = after["station:328"]["states"][-1]
+    assert (status["state"], status["at"], status["available_at"]) == (
+        "underControl", "2027-01-19T17:20:00Z", "2027-01-19T17:20:00Z",
+    )
+    assert status["component_type"] == "disconnector"
+    assert status["source"]["locator"] == "'SUD Bastogne 220 kV'!D10"

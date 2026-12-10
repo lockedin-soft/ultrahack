@@ -19,6 +19,7 @@ from sqlalchemy import Connection, Engine, text
 
 from ..import_dataset import DATASET_ID, SCENARIOS, Disposition, shared_source
 from .claims import _config, _retract_claims, dumps, iso, parse_time, submit_claim, utc_now
+from .equipment_observations import EQUIPMENT_GUIDANCE, equipment_mentions
 from .import_document_evidence import validate_candidate as validate_document_candidate
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
 from .import_interpretation import (ASSET_WORK_STATE_GUIDANCE, CONTEXT_LIMIT, DOCUMENT_CHANNELS,
@@ -363,10 +364,21 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
         }
         sources = IncidentSources(record.scenario, refs, {})
         action = sources.workbook_action(row)
-        if not action and config["properties"].keys() & ASSET_WORK_STATE_GUIDANCE.keys():
+        if not action and config["properties"].keys() & (ASSET_WORK_STATE_GUIDANCE.keys() | {"operating_status"}):
             workbook = sources.workbook_status_scope(row)
     history = _registered_history(conn, run["id"], record, context)
     prompt = messages(record, context, config, refs, workbook, history=history)
+    components = equipment_mentions(record.body[workbook.start:workbook.end] if workbook else record.body)
+    equipment_status = (bool(components) and "operating_status" in config["properties"] and not evidence_only_source(record)
+                        and (workbook is not None or record.channel != "logging" and any(
+                            len(matches) == 1 and next(iter(matches.values())) in {"station", "circuit"}
+                            for matches in refs.prompt_refs([record.body]).values()
+                        )))
+    if equipment_status:
+        prompt[0]["content"] += EQUIPMENT_GUIDANCE
+        payload = json.loads(prompt[1]["content"])
+        payload["equipment_mentions"] = list(components)
+        prompt[1]["content"] = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     tool = None
     pending = False
     proposals = ()
@@ -453,6 +465,7 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                                occurrence_refs=occurrence_refs, line_ids=line_ids,
                                spans=tuple(key for key, clause in clauses.items() if not clause.preparation),
                                preparations=tuple(key for key, clause in clauses.items() if clause.preparation),
+                               equipment_status=equipment_status,
                                context_sources=tuple(range(1, len(context) + 1))
                                if config["properties"].keys() & ASSET_WORK_STATE_GUIDANCE.keys() else ())
     history_ids = [item["id"] for item in history]

@@ -200,8 +200,12 @@ def _group(conn, scope, result, config, blocked, evidence_only):
         return decision("anchor", reason, group_id=sha256(key.encode()).hexdigest(), reference=reference,
                         state=state or (None if work else "open"), **details)
 
-    if blocked or not result["groupable"]:
-        return decision("unresolved", "non_original_report" if blocked else "non_factual_report")
+    if blocked:
+        return decision("unresolved", "non_original_report")
+    if kind == "equipment":
+        return decision("unresolved", "equipment_observation")
+    if not result["groupable"]:
+        return decision("unresolved", "non_factual_report")
 
     event = datetime.fromisoformat(result["event_at"]) if result["event_at"] else None
     opens_work = work and (state == "assigned" or state in {"planned", "requested"} and reference is not None)
@@ -277,7 +281,7 @@ def apply_grouping(conn, projection, record, result, config, relay):
     result["origin"] = {**origin, "policy_version": POLICY_VERSION}
     if blocked:
         result["projectable"] = False
-    if result["kind"] in {"occurrence", "work"}:
+    if result["kind"] in {"occurrence", "work", "equipment"}:
         result["grouping"] = {
             **_group(conn, scope, result, config, blocked, evidence_only), "policy_version": POLICY_VERSION,
         }
