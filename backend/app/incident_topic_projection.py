@@ -163,7 +163,7 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
     saved = topic_events(conn, scope, cutoff=False)
     if any(row["version"] != version for row in saved):
         raise ValueError("Topic model or prompt version differs from the saved projection")
-    history = [(row["valid_at"], row["decisions"]) for row in saved]
+    history = [(row["valid_at"], row["known_at"], row["decisions"]) for row in saved]
     last_known = saved[-1]["known_at"] if saved else None
     reviewed = reviewed_workbook_rows(conn, sources, scope["projection_id"], known_at)
     openings = _reviewed_openings(sources, reviewed)
@@ -181,7 +181,11 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
         incidents, reports, _ = incident_snapshot(conn, sources, scope["projection_id"],
                                                   association_valid_at, row["available_known_at"],
                                                   reviewed_rows=reviewed)
-        prior = [item for visible, entries in history if visible <= association_valid_at for item in entries]
+        prior = [
+            item for visible_at, learned_at, entries in history
+            if visible_at <= association_valid_at and learned_at <= row["available_known_at"]
+            for item in entries
+        ]
         discovery = Discovery(record, sources.references, incidents, reports, prior)
         if not discovery.displayed:
             decisions = discovery.unmatched("no_verified_incident_context")
@@ -199,7 +203,7 @@ def _project(conn: Connection, scope: dict, known_at: datetime, version: str,
                 item["claim_ids"] = sorted(claim["id"] for claim in passage_claims(item["source"], claims))
         conn.execute(_INSERT, {**scope, "record_id": record.id, "valid_at": association_valid_at, "known_at": recorded,
                                "version": version, "decisions": dumps(decisions)})
-        history.append((association_valid_at, decisions))
+        history.append((association_valid_at, recorded, decisions))
         last_known = recorded
         processed += 1
     return processed, True

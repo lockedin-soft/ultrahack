@@ -91,7 +91,9 @@ def scenario(client, monkeypatch):
             """), {"known": known, "id": record_id}).scalar_one_or_none()
             if "incident" in record:
                 interpretation = report(body, record["incident"], instant, "Alder Point")
-                interpretation["citation"]["locator"] = locator
+                quote = record.get("incident_quote", body)
+                start = body.index(quote)
+                interpretation["citation"].update(quote=quote, start=start, end=start + len(quote), locator=locator)
                 conn.execute(text("""
                     INSERT INTO import_candidates (extraction_id, ordinal, candidate_json, interpretation)
                     VALUES (:extraction, 0, '{}', CAST(:interpretation AS jsonb))
@@ -437,16 +439,21 @@ def _at_cutoffs(client, route, scope, valid="15:00", known="21:00"):
     })
 
 
-def test_late_incident_ambiguity_withdraws_passage_until_rewind(client, scenario):
+@pytest.mark.parametrize("overlapping", [False, True])
+def test_late_incident_ambiguity_withdraws_passage_until_rewind(client, scenario, overlapping):
     opening = "Case A: Alder Point transfer relay failed."
     later = "Alder Point transfer relay remains isolated."
+    incident_quote = f"Dispatch reports {later}" if overlapping else later
+    topic_quote = f"{later} Repairs continue." if overlapping else later
+    body = f"{incident_quote} Repairs continue." if overlapping else later
     projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
-    _, report_id = _seed_message(scenario, 1, "13:10", later, incident=None)
-    model = RecordedModel(lambda request: [_relay_proposal(request)])
+    _, report_id = _seed_message(scenario, 1, "13:10", body, incident=None, incident_quote=incident_quote)
+    model = RecordedModel(lambda request: [{**_relay_proposal(request),
+                                            "quote": topic_quote if request["record"]["text"] == body else opening}])
     project_topics(main.database(), S1, projection_id, model, Decimal(1), at("13:15", 20))
     scope, route = _incident_route(client, projection_id)
     before, = _at_cutoffs(client, route, scope, known="13:15").json()["topics"]
-    assert before["summary"][0]["text"] == later
+    assert before["summary"][0]["text"] == topic_quote
     evidence = next(item for item in before["evidence"] if item["record_id"] == report_id)
     assert evidence["status"] == "confirmed"
 
@@ -456,7 +463,7 @@ def test_late_incident_ambiguity_withdraws_passage_until_rewind(client, scenario
     assert {item["record_id"] for item in after["evidence"]} == {before["evidence"][0]["record_id"]}
     source_route = f"{route}/{before['id']}/sources/{evidence['id']}"
     assert _at_cutoffs(client, source_route, scope).status_code == 404
-    assert _at_cutoffs(client, source_route, scope, known="13:15").json()["source"]["quote"] == later
+    assert _at_cutoffs(client, source_route, scope, known="13:15").json()["source"]["quote"] == topic_quote
     audit = _at_cutoffs(client, "/api/incident-topic-decisions", scope).json()
     decision = next(item for item in audit["decisions"] if item["source"]["record_id"] == report_id)
     assert decision["outcome"] == "unresolved" and decision["reason"] == "multiple_active_incidents"
@@ -636,3 +643,106 @@ def test_partial_projection_checks_both_cutoffs_and_resumes(client, scenario):
     _seed_message(scenario, 2, "13:15", "Alder Point relay was inspected again.", known="21:05")
     assert _at_cutoffs(client, route, scope).json()["projection_ready"] is True
     assert _at_cutoffs(client, route, scope, known="21:05").json()["projection_status"] == "partial"
+
+
+def test_clarification_requires_eligible_support_at_both_cutoffs(client, scenario):
+    opening = "Case A: Alder Point relay failed."
+    fragment = "This one is damaged."
+    support = "Dispatch confirms the damaged item is Alder Point's relay."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
+    _, fragment_id = _seed_message(scenario, 1, "13:04", fragment)
+    _, support_id = _seed_message(scenario, 2, "13:10", support, incident=None)
+
+    def respond(request):
+        quote = request["record"]["text"]
+        if quote == fragment:
+            return [{"quote": fragment, "reason": "The object isn't identified"}]
+        proposal = _relay_proposal(request)
+        if quote == support:
+            candidate, = request["unresolved"]
+            proposal["clarifies"] = [{"id": candidate["id"], "quote": fragment}]
+        return [proposal]
+
+    project_topics(main.database(), S1, projection_id, RecordedModel(respond), Decimal(1), at("13:15", 20))
+    scope, route = _incident_route(client, projection_id)
+    before, = _at_cutoffs(client, route, scope, known="13:15").json()["topics"]
+    items = {item["record_id"]: item for item in before["evidence"]}
+    assert items[fragment_id]["clarified_by"] == items[support_id]["id"]
+    fragment_route = f"{route}/{before['id']}/sources/{items[fragment_id]['id']}"
+    support_route = f"{route}/{before['id']}/sources/{items[support_id]['id']}"
+
+    _seed_message(scenario, 3, "13:05", "Case B: Alder Point pump failed.", incident="case-b", known="14:00")
+    after, = _at_cutoffs(client, route, scope).json()["topics"]
+    assert [item["quote"] for item in after["evidence"]] == [opening]
+    for source_route in (fragment_route, support_route):
+        assert _at_cutoffs(client, source_route, scope).status_code == 404
+        assert _at_cutoffs(client, source_route, scope, known="13:15").status_code == 200
+    audit_route = "/api/incident-topic-decisions"
+    audit_before = _at_cutoffs(client, audit_route, scope, known="13:15").json()["decisions"]
+    assert any(item["source"]["record_id"] == fragment_id and item["outcome"] == "clarified" for item in audit_before)
+    audit_after = _at_cutoffs(client, audit_route, scope).json()["decisions"]
+    revised = next(item for item in audit_after if item["source"]["record_id"] == fragment_id
+                   and item.get("previous_topic_id"))
+    assert revised["outcome"] == "unresolved" and revised["reason"] == "clarifying_passage_unavailable"
+    assert revised["clarified_by"] is None and revised["previous_clarified_by"] == items[support_id]["id"]
+    assert _at_cutoffs(client, route, scope, known="13:15").json()["topics"] == [before]
+    assert _at_cutoffs(client, fragment_route, scope, valid="13:09", known="13:15").status_code == 404
+
+
+def test_backfill_model_context_respects_both_replay_cutoffs(scenario):
+    opening = "Case A: Alder Point relay failed."
+    known_order = "Alder Point: order P-609 placed."
+    later_order = "Alder Point: order P-610 placed."
+    future_observation = "Alder Point: order P-611 placed."
+    backfill = "Delivery confirmed."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a", known="14:00")
+    _seed_message(scenario, 1, "13:01", known_order, known="14:05")
+    _seed_message(scenario, 2, "13:02", later_order, known="17:00")
+    _seed_message(scenario, 3, "13:20", future_observation, known="14:10")
+
+    def respond(request):
+        quote = request["record"]["text"]
+        if quote == backfill:
+            titles = {topic["title"] for incident in request["incidents"] for topic in incident["topics"]}
+            assert known_order in titles
+            assert later_order not in titles and future_observation not in titles
+            assert "P-610" not in json.dumps(request) and "P-611" not in json.dumps(request)
+            return [{"quote": backfill, "reason": "No order named"}]
+        return [{**_relay_proposal(request, title=quote), "topic_id": None}]
+
+    model = RecordedModel(respond)
+    project_topics(main.database(), S1, projection_id, model, Decimal(1), at("17:00", 20))
+    _seed_message(scenario, 4, "13:10", backfill, known="15:00")
+    result = project_topics(main.database(), S1, projection_id, model, Decimal(1), at("15:00", 20))
+    assert result["processed"] == 1 and model.calls[-1]["record"]["text"] == backfill
+
+
+def test_disputed_linked_claim_keeps_unresolved_peer_out_of_evidence(client, scenario):
+    opening = "Case A: Alder Point relay failed."
+    linked = "Alder Point relay is out of service."
+    peer = "Alder Point relay is in service."
+    projection_id, _ = _seed_message(scenario, 0, "13:00", opening, incident="case-a")
+    _, linked_id = _seed_message(scenario, 1, "13:01", linked)
+    _, peer_id = _seed_message(scenario, 2, "13:02", peer)
+    linked_claim = _seed_relay_claim(client, projection_id, linked_id, linked, "13:01", "out_of_service")
+    peer_claim = _seed_relay_claim(client, projection_id, peer_id, peer, "13:02", "in_service", source_id="peer")
+
+    def respond(request):
+        if request["record"]["text"] == peer:
+            return [{"quote": peer, "reason": "Incident membership unknown"}]
+        return [_relay_proposal(request)]
+
+    project_topics(main.database(), S1, projection_id, RecordedModel(respond), Decimal(1), at("21:00", 20))
+    scope, route = _incident_route(client, projection_id)
+    for clocks in ({"valid": "13:01"}, {"known": "13:01"}):
+        before, = _at_cutoffs(client, route, scope, **clocks).json()["topics"]
+        assert before["status"] == "unconfirmed" and before["conflicts"] == []
+    after, = _at_cutoffs(client, route, scope).json()["topics"]
+    assert after["status"] == after["summary"][0]["status"] == after["evidence"][-1]["status"] == "disputed"
+    assert [item["quote"] for item in after["evidence"]] == [opening, linked]
+    conflict, = after["conflicts"]
+    assert conflict["status"] == "open" and conflict["claim_ids"] == [linked_claim]
+    fact = _at_cutoffs(client, "/api/facts/station:test.operating_status", scope).raise_for_status().json()
+    ledger_conflict, = fact["conflicts"]
+    assert ledger_conflict["id"] == conflict["id"] and ledger_conflict["status"] == "open"
+    assert {side["id"] for side in ledger_conflict["sides"]} == {linked_claim, peer_claim}

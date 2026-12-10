@@ -11,7 +11,7 @@ from .conflicts import fact_evidence
 from .incident_phases import display_fields
 from .incident_read import incident_snapshot, incident_sources, reviewed_workbook_rows
 from .incident_topic_claims import cited_claims, passage_claims
-from .incident_topic_discovery import decisions_by_record, replay_rejection
+from .incident_topic_discovery import decisions_by_record, membership_rejections
 from .incident_topic_projection import S1, projection_status, topic_events
 
 
@@ -53,28 +53,30 @@ def read_topic_decisions(engine: Engine, scenario_id: str, projection_id: str,
         sources = incident_sources(conn, scenario_id, projection_id)
         _, reports, _ = incident_snapshot(conn, sources, projection_id, valid_at, known_at)
         events = topic_events(conn, scope)
-    indexed = decisions_by_record(reports)
     return {**_clock_fields(scope), "decisions": [
-        _audit_entry(event, item, indexed)
-        for event in events for item in event["decisions"]
+        _audit_entry(event, item, rejection)
+        for event, item, rejection in _checked_entries(events, reports)
     ]}
 
 
-def _membership_rejection(item: dict, indexed: dict) -> str | None:
-    source = item["source"]
-    return replay_rejection(source, item["incident_id"], indexed.get(source["record_id"], []),
-                            confirmed=item["confirmed"])
+def _checked_entries(events, reports):
+    entries = [(event, item) for event in events for item in event["decisions"]]
+    rejections = membership_rejections([item for _, item in entries], decisions_by_record(reports))
+    for (event, item), rejection in zip(entries, rejections, strict=True):
+        yield event, item, rejection
 
 
-def _audit_entry(event, item: dict, indexed: dict) -> dict:
+def _audit_entry(event, item: dict, rejection: str | None) -> dict:
     result = {
         **{key: item[key] for key in ("incident_id", "topic_id", "outcome", "reason", "candidates", "claim_ids")},
         "source": _public_source(item["source"]), "association_valid_at": iso(event["valid_at"]),
         "association_known_at": iso(event["known_at"]), "clarified_by": item.get("clarified_by"),
     }
-    if item["incident_id"] and (reason := _membership_rejection(item, indexed)):
+    if rejection:
         result.update(previous_incident_id=item["incident_id"], previous_topic_id=item["topic_id"],
-                      incident_id=None, topic_id=None, reason=reason, outcome="unresolved")
+                      incident_id=None, topic_id=None, reason=rejection, outcome="unresolved")
+        if item.get("clarified_by"):
+            result.update(previous_clarified_by=item["clarified_by"], clarified_by=None)
     return result
 
 
@@ -90,11 +92,9 @@ def read_incident_topics(engine: Engine, incident_id: str, scenario_id: str, pro
         events = topic_events(conn, scope)
         coverage = projection_status(conn, scope, sources, reviewed, visible=bool(events))
         by_topic = defaultdict(list)
-        indexed = decisions_by_record(reports)
-        for event in events:
-            for item in event["decisions"]:
-                if item["incident_id"] == incident_id and not _membership_rejection(item, indexed):
-                    by_topic[item["topic_id"]].append((event, item))
+        for event, item, rejection in _checked_entries(events, reports):
+            if item["incident_id"] == incident_id and not rejection:
+                by_topic[item["topic_id"]].append((event, item))
         record_ids = sorted({item["source"]["record_id"] for items in by_topic.values() for _, item in items})
         by_record = defaultdict(list)
         for row in cited_claims(conn, scope, record_ids):
@@ -127,7 +127,7 @@ def _render_topic(conn: Connection, config: dict, scope: dict, topic_id: str, it
         by_fact[row["fact_key"]].add(row["id"])
     ledgers = {key: fact_evidence(conn, {**scope, "fact_key": key}) for key in sorted(by_fact)}
     active = {claim_id for claim_id, row in linked.items() if ledgers[row["fact_key"]].active(row, valid_at, known_at)}
-    conflicts = _linked_disputes(conn, config, scope, by_fact, ledgers, active)
+    conflicts = _linked_disputes(conn, config, scope, by_fact, ledgers)
     disputed = {side for conflict in conflicts if conflict["status"] == "open" for side in conflict["claim_ids"]}
 
     evidence = []
@@ -171,18 +171,21 @@ def _status(item: dict, claims: list, eligible: set[str], disputed: set[str], kn
     return "confirmed" if item["confirmed"] else "unconfirmed"
 
 
-def _linked_disputes(conn: Connection, config: dict, scope: dict, by_fact: dict, ledgers: dict,
-                     active: set[str]) -> list[dict]:
+def _linked_disputes(conn: Connection, config: dict, scope: dict, by_fact: dict, ledgers: dict) -> list[dict]:
     conflicts = []
-    for fact_key in sorted(key for key, claims in by_fact.items() if len(claims) > 1):
+    for fact_key in sorted(by_fact):
+        if len(ledgers[fact_key].rows) < 2:
+            continue
         params = {**scope, "fact_key": fact_key}
         for conflict in _read_conflicts(conn, params, ledgers[fact_key], config):
-            ids = [side["id"] for side in conflict["sides"]]
-            if not set(ids).issubset(by_fact[fact_key]):
+            sides = conflict["sides"]
+            ids = [side["id"] for side in sides if side["id"] in by_fact[fact_key]]
+            if not ids:
                 continue
             status = conflict["status"]
-            if status == "open" and not set(ids).issubset(active):
+            if status == "open" and not all(side["active"] for side in sides):
                 status = "superseded"
+            # Keep the dispute visible without disclosing any unlinked side.
             conflicts.append({"id": conflict["id"], "claim_ids": ids, "status": status,
-                              "resolution": conflict["resolution"]})
+                              "resolution": conflict["resolution"] if len(ids) == len(sides) else None})
     return conflicts

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from .claims import iso
 from .import_interpretation import References, _source_span, _span
-from .incident_flow import Decision, Incident
+from .incident_flow import Decision, Evidence, Incident
 
 VERSION = "incident-topics-v1"
 MAX_SOURCE_CHARS = 12_000
@@ -150,10 +150,14 @@ def decisions_by_record(decisions: list[Decision]) -> dict[str, list[Decision]]:
     return indexed
 
 
+def _overlaps(source: dict, evidence: Evidence) -> bool:
+    start = evidence.start
+    return (evidence.record_id == source["record_id"] and start is not None and bool(evidence.quote)
+            and start < source["end"] and source["start"] < start + len(evidence.quote))
+
+
 def replay_rejection(source: dict, incident_id: str, decisions: list[Decision], *, confirmed: bool = False) -> str | None:
-    quote = source["quote"]
-    matching = [decision for decision in decisions
-                if (support := decision.report.evidence.quote) and (quote in support or support in quote)]
+    matching = [decision for decision in decisions if _overlaps(source, decision.report.evidence)]
     review = next((decision.reason for decision in matching if decision.outcome == "review"
                    and (confirmed or decision.reason in {"multiple_active_incidents", "continuation_unresolved"})), None)
     if review:
@@ -162,16 +166,24 @@ def replay_rejection(source: dict, incident_id: str, decisions: list[Decision], 
     return "incident_membership_changed" if owners and owners != {incident_id} else None
 
 
-def _owners(accepted: list[Decision], quote: str, body: str) -> set[str]:
-    start = body.find(quote)
-    end = start + len(quote)
-    owners = set()
-    for decision in accepted:
-        support = decision.report.evidence.quote
-        offset = body.find(support)
-        if support and offset >= 0 and offset < end and start < offset + len(support):
-            owners.add(decision.incident_id)
-    return owners
+def membership_rejections(items: list[dict], indexed: dict[str, list[Decision]]) -> list[str | None]:
+    direct = [
+        replay_rejection(item["source"], item["incident_id"], indexed.get(item["source"]["record_id"], []),
+                         confirmed=item["confirmed"])
+        if item["incident_id"] else None
+        for item in items
+    ]
+    # Clarifications are created from a direct passage in the same topic.
+    # The supporting passage must still be visible and eligible at this replay.
+    support = {
+        (item["incident_id"], item["topic_id"], item["source"]["id"])
+        for item, reason in zip(items, direct, strict=True)
+        if item["topic_id"] and not reason and not item.get("clarified_by")
+    }
+    for index, item in enumerate(items):
+        if (parent := item.get("clarified_by")) and (item["incident_id"], item["topic_id"], parent) not in support:
+            direct[index] = direct[index] or "clarifying_passage_unavailable"
+    return direct
 
 
 def _on_thread(record: TopicRecord, item: dict) -> bool:
@@ -231,11 +243,8 @@ class Discovery:
                         if subject.startswith("system:")}
         self.entities.update(system_references(f"{self.record.body} {context}", self.systems))
         by_incident = defaultdict(lambda: defaultdict(list))
-        for item in self.prior:
-            if item["topic_id"] and not replay_rejection(
-                item["source"], item["incident_id"], indexed.get(item["source"]["record_id"], []),
-                confirmed=item["confirmed"],
-            ):
+        for item, rejection in zip(self.prior, membership_rejections(self.prior, indexed), strict=True):
+            if item["topic_id"] and not rejection:
                 by_incident[item["incident_id"]][item["topic_id"]].append(item)
         self.linked_prior = [item for topics in by_incident.values() for items in topics.values() for item in items]
         self.choices = {}
@@ -257,7 +266,7 @@ class Discovery:
         self.displayed = ranked[:MAX_INCIDENTS]
         self.topic_ids = {identifier: {topic["id"] for topic in self.choices[identifier][2]}
                           for identifier in self.displayed}
-        linked = {item["source"]["id"] for item in self.prior if item["topic_id"]}
+        linked = {item["source"]["id"] for item in self.linked_prior}
         self.unresolved = {
             item["source"]["id"]: item for item in reversed(self.prior)
             if item["outcome"] == "unresolved" and item["source"]["id"] not in linked
@@ -309,9 +318,10 @@ class Discovery:
         }
         return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
 
-    def _eligible_incidents(self, quote: str) -> set[str]:
-        if owners := _owners(self.accepted, quote, self.record.body):
+    def _eligible_incidents(self, span: dict) -> set[str]:
+        if owners := {decision.incident_id for decision in self.accepted if _overlaps(span, decision.report.evidence)}:
             return owners
+        quote = span["quote"]
         if explicit := {i.id for i in self.incidents if _incident_reference(i, self.record, quote)}:
             return explicit
         if replies := {p["incident_id"] for p in self.linked_prior if _reply(self.record, p)}:
@@ -383,15 +393,14 @@ class Discovery:
             return self._entry(span, proposal.reason)
         if reason := replay_rejection(span, proposal.incident_id, self.record_decisions):
             return self._entry(span, reason)
-        eligible = self._eligible_incidents(quote)
+        eligible = self._eligible_incidents(span)
         if eligible != {proposal.incident_id} or proposal.incident_id not in self.topic_ids:
             return self._entry(span, "ambiguous_or_unverified_incident")
         if proposal.topic_id and proposal.topic_id not in self.topic_ids[proposal.incident_id]:
             return self._entry(span, "topic_outside_candidate_scope")
         if not (proposal.title and proposal.title.strip() and proposal.state_key and proposal.state_key.strip()):
             return self._entry(span, "missing_topic_state")
-        owners = _owners(self.accepted, quote, self.record.body)
-        accepted = next((decision for decision in self.accepted if decision.incident_id in owners), None)
+        accepted = next((decision for decision in self.accepted if _overlaps(span, decision.report.evidence)), None)
         entry = self._entry(span, proposal.reason, accepted)
         topic_id = proposal.topic_id or stable_id(proposal.incident_id, entry["source"]["id"])
         return {
