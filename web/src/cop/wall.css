@@ -1,0 +1,198 @@
+@reference "../index.css";
+
+.cop-wall {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-rows: auto 1fr auto;
+  gap: --spacing(3);
+  padding: --spacing(4);
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.cop-header {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: --spacing(6);
+  padding: --spacing(1) --spacing(2) --spacing(3);
+  border-bottom: 1px solid var(--border);
+}
+
+.cop-situation {
+  max-width: 38ch;
+  color: var(--text-secondary);
+}
+
+.cop-clock {
+  display: grid;
+  gap: --spacing(1);
+  border-left: 1px solid var(--border);
+  padding-left: --spacing(5);
+}
+
+.cop-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr) minmax(0, 1.65fr);
+  align-items: stretch;
+  gap: --spacing(3);
+}
+
+.cop-rail {
+  display: grid;
+  align-content: start;
+  gap: --spacing(3);
+  min-width: 0;
+}
+
+.cop-panel {
+  min-width: 0;
+  padding: --spacing(3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.cop-heading,
+.cop-map-heading {
+  margin-bottom: --spacing(2);
+  font-size: var(--text-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.cop-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: --spacing(1.5);
+}
+
+.cop-metric {
+  padding: --spacing(2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--background);
+}
+
+.cop-metric:first-child,
+.cop-metric:nth-child(2),
+.cop-metric:last-child {
+  grid-column: 1 / -1;
+}
+
+.cop-metric dt {
+  margin-bottom: --spacing(0.5);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.cop-map {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.cop-map-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: --spacing(1) --spacing(3);
+  margin: 0;
+  padding: --spacing(3) --spacing(4);
+}
+
+.cop-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: --spacing(2) --spacing(5);
+  padding: --spacing(2) --spacing(4);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.cop-legend li {
+  display: flex;
+  align-items: center;
+  gap: --spacing(2);
+}
+
+.cop-swatch {
+  width: --spacing(5);
+  border-top: 2px solid var(--map-boundary);
+}
+
+.cop-swatch[data-state="out"] { border-color: var(--op-out); }
+.cop-swatch[data-state="n0"] { border-top: 2px dashed var(--op-degraded); }
+.cop-swatch[data-state="earthed"] { border-top: 2px dotted var(--op-info); }
+
+.cop-assets {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--text-ui);
+}
+
+.cop-assets th,
+.cop-assets td {
+  padding: --spacing(0.75) --spacing(1);
+  border-bottom: 1px solid var(--border);
+}
+
+.cop-assets thead th,
+.cop-assets td:nth-last-child(-n+2) {
+  color: var(--text-secondary);
+}
+
+.cop-assets tbody th {
+  font-weight: var(--font-weight-medium);
+}
+
+.cop-assets .cop-earthed {
+  color: var(--op-info);
+}
+
+.cop-decision {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: --spacing(1.5) --spacing(2);
+  gap: --spacing(1) --spacing(2);
+  background: var(--background);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}
+
+.cop-feed {
+  display: grid;
+  gap: --spacing(1);
+  font-size: var(--text-sm);
+}
+
+.cop-update {
+  padding-block: --spacing(1);
+}
+
+.cop-update + .cop-update {
+  border-top: 1px solid var(--border);
+}
+
+.cop-footer {
+  display: grid;
+  grid-template-columns: 1.25fr 0.8fr 1.15fr 1.15fr;
+  gap: --spacing(3);
+}
+
+@media (width < theme(--breakpoint-full)) {
+  .cop-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cop-map { grid-column: 1 / -1; grid-row: 1; }
+  .cop-footer { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (width < theme(--breakpoint-narrow)) {
+  .cop-header { grid-template-columns: 1fr auto; gap: --spacing(3); }
+  .cop-situation { grid-column: 1 / -1; grid-row: 2; }
+  .cop-clock { padding-left: --spacing(2); }
+  .cop-body, .cop-footer { grid-template-columns: minmax(0, 1fr); }
+}

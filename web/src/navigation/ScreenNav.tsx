@@ -1,8 +1,8 @@
 import { MenuIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
-export type Screen = { id: string; label: string };
+export type Screen = { id: string; label: string; href?: string };
 
 export type ScreenNavProps = {
   screens: Screen[];
@@ -17,7 +17,11 @@ export type ScreenNavProps = {
 export function ScreenTabs({ screens, current, onSelect, label }: ScreenNavProps) {
   return (
     <nav aria-label={label} className="appbar-tabs">
-      {screens.map(({ id, label: text }) => (
+      {screens.map(({ id, label: text, href }) => href ? (
+        <Button key={id} asChild variant="outline" size="lg">
+          <a href={href} target="_blank" rel="noopener" aria-label={`${text} (opens in a new tab)`}>{text}</a>
+        </Button>
+      ) : (
         <Button key={id} variant={current === id ? 'default' : 'outline'} size="lg" onClick={() => onSelect(id)}
           aria-current={current === id ? 'page' : undefined}>{text}</Button>
       ))}
@@ -36,12 +40,17 @@ export function ScreenMenu({ screens, current, onSelect, label }: ScreenNavProps
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label={label}>
         <DropdownMenuRadioGroup value={current}>
-          {screens.map(({ id, label: text }) => (
+          {screens.filter(({ href }) => !href).map(({ id, label: text }) => (
             <DropdownMenuRadioItem key={id} value={id} onSelect={() => onSelect(id)}>
               {text}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {screens.filter(({ href }) => href).map(({ id, label: text, href }) => (
+          <DropdownMenuItem key={id} asChild>
+            <a href={href} target="_blank" rel="noopener" aria-label={`${text} (opens in a new tab)`}>{text}</a>
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
