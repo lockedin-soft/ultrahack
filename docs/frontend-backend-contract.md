@@ -44,6 +44,16 @@ These are request and response contracts for the backend work. The existing fact
 
 The three scoped reads accept `projection_id`, `valid_at`, and `known_at` as query parameters. For these proposed reads, `scope` echoes the effective required parameters using the names in `ReplayScope`. The existing facts reads echo the cutoffs as `observation_time` and `knowledge_time`.
 
+### S1 incident catalog
+
+`GET /api/workspace/scenarios/SYN-2027-S1/incidents` returns the S1 workbook incidents,
+with stable IDs, worksheet titles, grid asset IDs, and timestamped worksheet updates.
+Each update carries the source row locator, original text, and original row status.
+`solved_at` is set only when a timestamped row records that the incident tab was
+marked green. This read uses the original workbook and grid reference files.
+The client filters the incident history by the playhead and joins the asset IDs
+to the existing scoped facts reads.
+
 ### Required payloads
 
 ```ts

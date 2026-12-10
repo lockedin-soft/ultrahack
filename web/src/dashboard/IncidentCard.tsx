@@ -29,7 +29,7 @@ export function IncidentCard({ incident, now, onOpen }: {
     <article className={cn('group/card tile relative flex h-full flex-col overflow-hidden rounded-lg transition-colors hover:border-line-strong focus-within:border-primary', isSolved && 'opacity-80')}>
       <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1" style={{ background: tone.colour }} />
       <div className="flex items-center gap-2 border-b bg-strip py-2 pr-3 pl-4">
-        {isSolved ? <Badge variant="normal" shape="square" size="tag"><CircleCheck />Solved</Badge> : <StateBadge state={phase.state} />}
+        {isSolved ? <Badge variant="normal" shape="square" size="tag"><CircleCheck />Solved</Badge> : <StateBadge state={phase.state} label={phase.label} />}
         <span className="text-2xs text-muted-foreground">{incident.region}</span>
         <span className="ml-auto flex items-center gap-1.5 text-xs text-text-secondary">
           <Clock3 aria-hidden="true" className="size-3.5 text-muted-foreground" />

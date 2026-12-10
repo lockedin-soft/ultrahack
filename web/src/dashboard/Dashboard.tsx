@@ -28,13 +28,14 @@ const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: strin
  * the most severe first. A side column holds the crisis map, what needs attention, the latest facts (new ones since the viewer
  * last looked are marked) and what was sent to the press.
  */
-export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportStatus, onOpen, onOpenMap }: {
+export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportStatus, incidentStatus, onOpen, onOpenMap }: {
   crisis: Crisis;
   crisisMap: IncidentMapData;
   now: number;
   clock: ReactNode;
   reportMinute?: number;
   reportStatus: 'loading' | 'unavailable' | 'ready';
+  incidentStatus: 'loading' | 'unavailable' | 'ready';
   onOpen: (id: string) => void;
   onOpenMap: () => void;
 }) {
@@ -43,6 +44,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
     .sort((a, b) => SEVERITY[phaseAt(a.phases, now)!.state] - SEVERITY[phaseAt(b.phases, now)!.state] || a.number - b.number);
   const closed = live.filter((incident) => solved(incident, now));
   const upcoming = crisis.incidents.length - live.length;
+  const incidentNote = incidentStatus === 'loading' ? 'Loading incidents…' : 'Incidents are unavailable.';
   const assets = [...crisisMap.lines, ...crisisMap.stations];
   const out = assets.filter(({ state }) => state === 'out').length;
   const assetNote = reportMinute === undefined ? 'Awaiting reports'
@@ -71,7 +73,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
   const figure = (label: string) => figureAt(crisis.figures.find((f) => f.label === label)!, now) ?? '—';
 
   const kpis = [
-    { label: 'Open incidents', value: String(open.length), note: `${closed.length} solved · ${upcoming} not started`, tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
+    { label: 'Open incidents', value: incidentStatus === 'ready' ? String(open.length) : '—', note: incidentStatus === 'ready' ? `${closed.length} solved · ${upcoming} not started` : incidentNote, tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
     { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
     { label: 'Customers without power', value: figure('Customers without power'), note: 'DSO figures', tone: 'text-foreground' },
     { label: 'Offshore lost', value: figure('Offshore lost'), note: `imports ${figure('Imports')}`, tone: 'text-foreground' },
@@ -99,7 +101,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
         <div className="grid items-start gap-5 full:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <section aria-labelledby="incidents" className="grid gap-3">
             <h2 id="incidents" className="flex items-center gap-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">
-              <Siren aria-hidden="true" className="size-3.5" />Incidents · {open.length} open
+              <Siren aria-hidden="true" className="size-3.5" />Incidents{incidentStatus === 'ready' && ` · ${open.length} open`}
             </h2>
             {open.length ? (
               <ul className="grid gap-3 compact:grid-cols-2">
@@ -107,7 +109,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
                   <li key={incident.id}><IncidentCard incident={incident} now={now} onOpen={() => onOpen(incident.id)} /></li>
                 ))}
               </ul>
-            ) : <p className="tile rounded-lg p-4 text-muted-foreground">No incident open at {clockOf(now)}.</p>}
+            ) : <p className="tile rounded-lg p-4 text-muted-foreground">{incidentStatus === 'ready' ? `No incident open at ${clockOf(now)}.` : incidentNote}</p>}
             {closed.length > 0 && (
               <>
                 <h2 className="mt-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">Solved · {closed.length}</h2>

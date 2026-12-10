@@ -15,7 +15,7 @@ import { seconds } from '@/incident/model';
 import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap';
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
-import { clock, incidentAssetIds, minutes, type GridData } from '@/map/grid-adapter';
+import { clock, minutes, type GridData } from '@/map/grid-adapter';
 import { gridSubjects, reportedAssets } from '@/map/reported-assets';
 import { useWinterStormFacts } from '@/map/use-winter-storm-facts';
 import { readReplayHistory, type FactDetail } from '@/map/winter-storm-facts';
@@ -25,21 +25,24 @@ import { PLACEHOLDER as P } from './placeholder-data';
 import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
 import { WINTER_STORM as CRISIS } from './winter-storm/crisis';
 import { PEOPLE, personId, REVIEWERS, SEED_EVENTS } from './winter-storm/reviews';
+import { readS1Incidents, sourceIncidentViews } from './winter-storm/source-incidents';
 
 declare const __BELGIUM_MAP_DATA__: GridData;
 const CRISIS_START = seconds(CRISIS.start);
 const CRISIS_END = seconds(CRISIS.end);
 const grid = __BELGIUM_MAP_DATA__;
 const subjects = gridSubjects(grid);
-const winterStorm = scenarios.find(({ id }) => id === CRISIS.scenarioId);
-if (!winterStorm) throw new Error('Winter storm map metadata is missing');
-const incidentMembers = new Map(CRISIS.incidents.map(({ id, mapAssets }) => [id, incidentAssetIds(winterStorm, mapAssets)]));
+const legacyIncidentSheets = new Map(CRISIS.incidents.map(({ id, tab }) => [id, tab]));
 
 /** #/incidents/<id> opens one incident on top of the Dashboard, so the browser's back button returns to the tiles. */
 const INCIDENT_HASH = '#/incidents/';
 const incidentFromHash = () => {
-  const id = window.location.hash.startsWith(INCIDENT_HASH) ? decodeURIComponent(window.location.hash.slice(INCIDENT_HASH.length)) : undefined;
-  return CRISIS.incidents.some((incident) => incident.id === id) ? id : undefined;
+  if (!window.location.hash.startsWith(INCIDENT_HASH)) return undefined;
+  try {
+    return decodeURIComponent(window.location.hash.slice(INCIDENT_HASH.length)) || undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 const replaySpeeds = [15, 30, 120];
@@ -65,6 +68,22 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const openIncident = (id: string) => { window.location.hash = `${INCIDENT_HASH}${encodeURIComponent(id)}`; window.scrollTo(0, 0); };
   const closeIncident = () => { if (incidentId) window.location.hash = '#/'; };
   const setScreen = (id: string) => { closeIncident(); setScreenState(id); };
+  const [sourceIncidents, setSourceIncidents] = useState<Awaited<ReturnType<typeof readS1Incidents>> | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    readS1Incidents(controller.signal).then((incidents) => {
+      if (!controller.signal.aborted) setSourceIncidents(incidents);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSourceIncidents(null);
+    });
+    return () => controller.abort();
+  }, []);
+  const incidentStatus = sourceIncidents === undefined ? 'loading' : sourceIncidents === null ? 'unavailable' : 'ready';
+  const incidents = useMemo(() => sourceIncidentViews(sourceIncidents ?? [], CRISIS.incidents), [sourceIncidents]);
+  const incidentMembers = useMemo(() => new Map(incidents.map(({ id, mapAssets }) => [id, new Set(mapAssets.flatMap((ref) => {
+    const asset = subjects.get(ref);
+    return asset ? [asset.id] : [];
+  }))])), [incidents]);
   const [history, setHistory] = useState<FactDetail[] | null>();
   useEffect(() => {
     const controller = new AbortController();
@@ -76,7 +95,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     return () => controller.abort();
   }, []);
   const historyStatus = history === undefined ? 'loading' : history === null ? 'unavailable' : 'ready';
-  const backendCrisis = useMemo(() => withBackendReports(CRISIS, history ?? [], subjects, incidentMembers), [history]);
+  const backendCrisis = useMemo(() => withBackendReports({ ...CRISIS, incidents }, history ?? [], subjects, incidentMembers), [history, incidents, incidentMembers]);
   const activityFacts = useMemo(() => activityFactsFromHistory(CRISIS.date, history ?? [], subjects), [history]);
 
   // The crisis clock: every Dashboard and incident screen shows what was known at `now`. It opens at the scenario's initial moment and runs live.
@@ -92,7 +111,8 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const [actingAs, setActingAs] = useActingAs(personId('Hilde Vanroose'));
   const [conflictId, setConflictId] = useState<string>();
   const crisis = useMemo(() => applyResolutions(backendCrisis, reviewEvents, PEOPLE, clockMinute * 60 + 59), [backendCrisis, reviewEvents, clockMinute]);
-  const incident = crisis.incidents.find(({ id }) => id === incidentId);
+  const legacySheet = incidentId ? legacyIncidentSheets.get(incidentId) : undefined;
+  const incident = crisis.incidents.find(({ id, tab }) => id === incidentId || tab === legacySheet);
   const reviews: ReviewContextValue = {
     crisis, events: reviewEvents, people: PEOPLE, roster: ROSTER, now, actingAs, setActingAs, openConflict: setConflictId,
   };
@@ -118,7 +138,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const crisisMaps = useMemo<Record<string, IncidentMapData> | undefined>(() => screen === 'dashboard' ? ({
     all: incidentMapData(grid, assets),
     ...Object.fromEntries(Array.from(incidentMembers, ([id, memberIds]) => [id, incidentMapData(grid, assets, memberIds)])),
-  }) : undefined, [screen, assets]);
+  }) : undefined, [screen, assets, incidentMembers]);
   const events = useMemo(() => {
     if (mapUsesBackend) return crisis.log.map(({ at }) => minutes(at));
     const loggedTimes = new Map<string, number>();
@@ -242,7 +262,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           {screen === 'activity' && <ActivityReplay facts={activityFacts} reportStatus={historyStatus} />}
           {crisisMaps && !incident && (
             <Dashboard crisis={crisis} crisisMap={crisisMaps.all} now={now} clock={crisisClock}
-              reportMinute={replay.snapshot?.minute} reportStatus={historyStatus} onOpen={openIncident} onOpenMap={openOnMap} />
+              reportMinute={replay.snapshot?.minute} reportStatus={historyStatus} incidentStatus={incidentStatus} onOpen={openIncident} onOpenMap={openOnMap} />
           )}
           {crisisMaps && incident && (
             <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incident.mapAssets.length ? crisisMaps[incident.id] : crisisMaps.all}

@@ -16,7 +16,6 @@ from typing import Any
 from fastapi import HTTPException
 
 from .app.claims import add_reference_records, load_configuration
-from .app.main import database
 from .import_dataset import DEFAULT_ROOT, SCENARIOS, load_manifest
 
 
@@ -71,6 +70,11 @@ def _grid_records(inputs: dict[str, bytes]) -> Iterator[dict[str, Any]]:
         }
 
 
+def read_grid_references(dataset: Path) -> Iterator[dict[str, Any]]:
+    """Read the same grid identifiers without loading scenario contact records."""
+    return _grid_records({path: (dataset / path).read_bytes() for path in (_STATIONS, _CIRCUITS)})
+
+
 def _roster_records(inputs: dict[str, bytes]) -> Iterator[dict[str, Any]]:
     organisations: dict[str, str] = {}
     contacts: dict[str, dict[str, dict[str, str]]] = defaultdict(dict)
@@ -97,6 +101,8 @@ def _roster_records(inputs: dict[str, bytes]) -> Iterator[dict[str, Any]]:
 
 
 def main() -> None:
+    from .app.main import database
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, default=_DEFAULT_PROFILE, help="versioned ontology YAML (default: grid-v1)")
     args = parser.parse_args()

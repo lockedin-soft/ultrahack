@@ -24,6 +24,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY alembic.ini ./
 COPY backend backend
 COPY migrations migrations
+COPY data/1_dataset_for_teams/grid/stations.csv data/1_dataset_for_teams/grid/circuits.csv data/1_dataset_for_teams/grid/
+COPY data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/logging/Crisis_Logging_SYN-2027-S1.xlsx data/1_dataset_for_teams/SYN-2027-S1_Winter_storm_icing/logging/
 COPY --from=frontend-build /src/web/dist web/dist
 
 EXPOSE 8080
