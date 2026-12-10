@@ -7,6 +7,10 @@ image:
 database:
   secretName: ""
 
+supabase:
+  # Existing Secret with project_url and publishable_key.
+  secretName: ""
+
 ingress:
   enabled: false
   className: ""

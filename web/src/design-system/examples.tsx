@@ -275,11 +275,12 @@ export const examples: DocEntry[] = [
       },
       {
         title: 'Sizes',
-        preview: <><Button size="xs">Extra small</Button><Button size="sm">Small</Button><Button>Default</Button><Button size="lg">Large</Button></>,
+        preview: <><Button size="xs">Extra small</Button><Button size="sm">Small</Button><Button>Default</Button><Button size="lg">Large</Button><Button size="xl">Extra large</Button></>,
         code: `<Button size="xs">Extra small</Button>
 <Button size="sm">Small</Button>
 <Button>Default</Button>
-<Button size="lg">Large</Button>`,
+<Button size="lg">Large</Button>
+<Button size="xl">Extra large</Button>`,
       },
       {
         title: 'With icon',

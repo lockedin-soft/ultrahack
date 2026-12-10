@@ -44,7 +44,9 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/ultrahack",
 )
-FRONTEND_DIR = Path(os.getenv("FRONTEND_DIR", "/app/web/dist"))
+FRONTEND_DIR = Path(os.environ["FRONTEND_DIR"]) if "FRONTEND_DIR" in os.environ else (
+    Path(__file__).resolve().parents[2] / "web" / "dist"
+)
 
 app = FastAPI(title="Ultrahack generic ontology backend", docs_url="/docs", redoc_url=None)
 _engine: Engine | None = None
@@ -77,6 +79,19 @@ def _authorize_import_audit(authorization: Annotated[str | None, Header()] = Non
         authorize_supabase_audit(config, header)
         return
     raise HTTPException(401, "audit bearer token required", headers={"WWW-Authenticate": "Bearer"})
+
+
+@app.get("/api/auth/config")
+def workspace_auth_config() -> JSONResponse:
+    config = audit_auth_config()
+    if config is None:
+        raise HTTPException(
+            503, "workspace sign-in is unavailable", headers={"Cache-Control": "no-store"}
+        )
+    return JSONResponse(
+        {"url": config.origin, "publishableKey": config.publishable_key},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/audit-login", response_class=HTMLResponse)

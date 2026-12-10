@@ -12,7 +12,7 @@ fi
 
 rendered="$(helm template ultrahack "$chart" --namespace ultrahack \
   "${image_values[@]}" \
-  --set-string image.pullSecret=ultrahack-registry,database.secretName=ultrahack-db \
+  --set-string image.pullSecret=ultrahack-registry,database.secretName=ultrahack-db,supabase.secretName=ultrahack-supabase \
   --set ingress.enabled=true \
   --set-string ingress.className=smoke-ingress,ingress.host=ultrahack.example.invalid,ingress.tlsSecretName=ultrahack-tls)"
 if [[ $# -gt 0 ]]; then
@@ -22,6 +22,10 @@ if [[ $# -gt 0 ]]; then
     exit 1
   fi
 fi
+
+grep --fixed-strings --quiet 'mountPath: /run/ultrahack-supabase' <<<"$rendered"
+grep --fixed-strings --quiet 'secretName: "ultrahack-supabase"' <<<"$rendered"
+
 helm template ultrahack-db deploy/charts/ultrahack-db --namespace ultrahack \
   --set-string postgres.secretName=ultrahack-db,storage.className=smoke-storage,storage.size=1Gi \
   >/dev/null

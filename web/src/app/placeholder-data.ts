@@ -100,13 +100,7 @@ export const PLACEHOLDER = {
   live: { liveLabel: 'Live', offLabel: 'Not live' },
 
   user: {
-    name: 'Alex Doe',
     triggerLabel: 'Open the user menu',
     menuLabel: 'User menu',
-    items: [
-      { id: 'profile', label: 'Profile' },
-      { id: 'preferences', label: 'Preferences' },
-      { id: 'sign-out', label: 'Sign out', separatorBefore: true },
-    ],
   },
 };

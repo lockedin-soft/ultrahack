@@ -352,13 +352,30 @@ GHCR releases, and automatic deployment through Argo CD.
 Tailwind CSS theme, local fonts and shared UI components. The `@/` import alias
 resolves to `web/src/`.
 
-The home page opens the Map tab. The `#/design-system` route shows the design
-tokens, components and live examples.
+The home page requires Google sign-in through Supabase. After sign-in, the
+workspace and the `#/design-system` reference are available. The gate controls
+access through the browser UI. The demo assets are served as static files, and
+the backend APIs use their own access rules.
+
+For local sign-in, set `ULTRAHACK_SUPABASE_URL` and
+`ULTRAHACK_SUPABASE_PUBLISHABLE_KEY` in the repository root's `.env` file.
+Use the project URL and publishable key from a Supabase project with Google
+enabled. In Supabase Auth Redirect URLs, add the exact workspace URL,
+including the trailing slash. Vite uses `http://127.0.0.1:5173/` and Compose
+serves the built app at `http://127.0.0.1:8080/`.
+
+Compose reads these settings from `.env`. For Vite development, start FastAPI
+from the repository root with the same file. Vite proxies the auth
+configuration request to FastAPI.
+
+```sh
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8080 --env-file .env
+```
 
 ```sh
 cd web
 npm ci                # installs the npm workspace from the root lock file
-npm run dev           # http://127.0.0.1:5173/#/design-system
+npm run dev -- --strictPort  # http://127.0.0.1:5173/
 npm run typecheck
 npm run check:ds      # design system lint; run it before a push
 npm run build
