@@ -106,8 +106,11 @@ helm upgrade --install ultrahack oci://ghcr.io/lockedin-soft/charts/ultrahack --
 
 For Google sign-in, provision a namespace-local Secret with two keys,
 `project_url` and `publishable_key`, from the Google-enabled Supabase
-project. The chart mounts `ultrahack-supabase` by default. Override
-`supabase.secretName` in Helm or Argo CD if the Secret uses another name.
+project. On the Vault-backed cluster, apply
+`deploy/argocd/ultrahack-supabase.yaml` so External Secrets Operator syncs
+those fields from `secret/apps/ultrahack-supabase`. The chart mounts the
+resulting `ultrahack-supabase` Secret by default. Override `supabase.secretName`
+in Helm or Argo CD if the Secret uses another name.
 The deployment uses the settings for both workspace sign-in and import
 audit. Add the ingress root URL (with its trailing slash) and the ingress
 `/audit-login` URL to the project's Supabase Auth Redirect URLs.
