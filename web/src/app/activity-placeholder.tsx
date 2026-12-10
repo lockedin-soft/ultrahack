@@ -15,11 +15,11 @@ const reportTimes = [...new Map(WINTER_STORM_FACTS.flatMap(({ reports }) =>
   reports.map(({ id, at }) => [id, seconds(at)] as const))).values()];
 const milestoneLabels: Record<string, string> = {
   '13:45': 'Code orange',
-  '14:50': 'Offshore stops',
-  '15:12': 'Both circuits trip',
+  '14:50': 'Offshore wind loss',
+  '15:12': 'Arlon at N-0',
   '16:55': 'Federal response',
-  '18:15': 'Margin restored',
-  '19:46': 'Peak passes',
+  '18:15': 'Peak margin restored',
+  '19:46': 'Peak without shedding',
   '20:47': 'Shift handover',
 };
 const milestones = WINTER_STORM.phases.map(({ at, text }) => ({
