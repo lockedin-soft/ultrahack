@@ -49,3 +49,25 @@ Ask the database owner for a minimally scoped export: run/projection/config/extr
 - Join the continuation inventory to canonical terminal receipts across both runs by full key. Do not count `no_run_receipt` as reuse without that match. Require distinct covered counts of S1 561, S2 543 and S3 513 for complete extraction coverage; classify terminal mixed/all-rejected/empty separately from missing/failed/ambiguous. Check no duplicate record membership, multiple successful rows per key, duplicate claims or duplicate fact versions for unchanged input. For repeat proof use offline saved-response replay or invariant checks, never a second paid invocation. Compare S1 IDs and as-of results to the baseline.
 - Audit source-linked evidence: exact citations/locators and attribution; event/observation time, source availability and import time; no later data in earlier `valid_at`/`known_at` reads; scenario and projection isolation; planned work and draft/snapshot text do not become completed actions or new observations. Start with failed, empty, all-rejected and mixed outputs; inspect source-backed corrections, copied-vs-independent reports and grouping provenance. Confirm the ingest generated no operational tasks or outbound messages using task checks and action/egress logs (provider calls accounted for separately).
 - Record per-record gaps and label an unresolved run incomplete. When a complete run exists, pass the immutable manifest, sanitized reconciliation, revisions/run IDs, ledger and read-only evidence to LOCK-36; do not make its final reference-fidelity judgment here.
+
+## Read-only audit API
+
+The backend enables `GET /api/import-runs/{run_id}/records` when configured
+with a dedicated `ULTRAHACK_AUDIT_TOKEN`. Use that credential as a bearer token
+on the private audit API.
+
+```sh
+curl -fsSG "$AUDIT_API_BASE/api/import-runs/333e6e96-d722-46af-8c30-d07b377d1a71/records" \
+  -H "Authorization: Bearer $ULTRAHACK_AUDIT_TOKEN" \
+  --data-urlencode scenario_id=SYN-2027-S1 \
+  --data-urlencode outcome=all_rejected
+```
+
+- `all_rejected` returns receipts with rejected proposals and zero accepted ones.
+- `empty_response` returns accepted receipts with zero stored proposals.
+- Each result includes the source record, extraction receipt, stored native
+  tool arguments when available, proposals and rejection reasons, and the
+  original preceding records in order.
+- Use `limit` to set the page size (default 10, maximum 50). Pass
+  `next_after` from the response as `after` to fetch the next page. A null
+  cursor means the page is the last one.
