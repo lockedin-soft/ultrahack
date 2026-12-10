@@ -4,7 +4,7 @@ from .import_document_evidence import MODALITIES, schema
 
 MODEL = "openai/gpt-5.4-mini"
 PROVIDER = "azure"
-PROFILE = "forced-evidence-v4"
+PROFILE = "forced-evidence-v5"
 TOOL = "propose_evidence"
 DOCUMENT_TOOL = "propose_document_evidence"
 
@@ -27,7 +27,7 @@ def _strict_parameters(node: dict) -> None:
 
 
 def definition(properties: dict, evidence_only: bool, *, pending_resource=False, proposal_lines=(),
-               other_lines=(), links=(), occurrence_refs=()) -> dict:
+               other_lines=(), links=(), occurrence_refs=(), line_ids=None, spans=(), preparations=()) -> dict:
     parameters = schema()
     item = parameters["properties"]["candidates"]["items"]
     fields = item["properties"]
@@ -38,14 +38,26 @@ def definition(properties: dict, evidence_only: bool, *, pending_resource=False,
     document = {**item, "properties": flat}
     variants = [document]
     if evidence_only:
-        variants.extend({**document, "properties": {**flat, "context": fields["context"], link: fields[link]},
-                         "required": sorted([*required, "context", link])} for link in links)
+        if line_ids is not None:
+            if line_ids:
+                flat["line"] = {"type": "integer", "enum": list(line_ids)}
+            else:
+                variants = []
+            for ids, mode in ((spans, flat["modality"]), (preparations, {"enum": ["planned"]})):
+                if ids:
+                    clause = {key: value for key, value in flat.items() if key != "line"}
+                    clause.update(span={"type": "string", "enum": list(ids)}, modality=mode)
+                    variants.append({**document, "properties": clause, "required": sorted(clause)})
+        variants += [{**form, "properties": {**form["properties"], "context": fields["context"], link: fields[link]},
+                      "required": sorted([*form["required"], "context", link])}
+                     for form in variants for link in links]
     else:
         names = {"type": "string", "enum": sorted(properties)}
         value = {"type": ["string", "number", "boolean"]}
         fields.update({
             "name": {"type": "string"}, "subject": {"type": "string"},
-            "qualifier": {"type": "string", "description": "Explicit uncertainty, condition or scope only; otherwise null."},
+            "qualifier": {"type": "string", "description": "Verbatim uncertainty, condition or scope only. "
+                          "A clock, route, method or equipment detail is not uncertainty. Use null for those."},
             "time_text": {"type": "string", "description": "Exact clock from this line for this event only; otherwise null."},
             "observations": {"type": "array", "items": {
                 "type": "object", "properties": {"name": names, "value": value},
@@ -100,8 +112,9 @@ def remove_omitted_slots(candidate, evidence_only):
 
 
 def validate_selectors(candidate) -> None:
-    if not isinstance(candidate, dict) or type(candidate.get("line")) is not int or candidate["line"] < 1:
-        raise ValueError("tool evidence requires a positive integer line selector")
+    if not isinstance(candidate, dict) or ("span" not in candidate
+            and (type(candidate.get("line")) is not int or candidate["line"] < 1)):
+        raise ValueError("tool evidence requires a positive integer line selector or PDF clause")
     if "evidence" in candidate or any(key in candidate and type(candidate[key]) is not int for key in ("origin", "corrects")):
         raise ValueError("tool evidence requires indexed selectors, not literal citations")
     if "context" in candidate and (not isinstance(candidate["context"], list) or any(

@@ -17,6 +17,7 @@ from ..import_dataset import LOCAL_ZONE
 from .claims import _claim_value_matches, iso, loads
 from .import_document_evidence import NAMES as DOCUMENT_EVIDENCE_NAMES
 from .import_grouping import OCCURRENCE_STATES, evidence_only_source
+from .import_pdf_spans import pdf_spans
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
 
 VERSION = "conversational-v10"
@@ -27,7 +28,7 @@ CONTEXT_LIMIT = 6
 MODALITIES = {"observed", "asserted", "action_taken", "planned", "question", "forecast", "hearsay", "conditional", "denied"}
 KINDS = {"property", "occurrence", "relation", "communication", "work"}
 WORK_STATES = {"offered", "requested", "planned", "assigned", "started", "in_progress", "completed", "cancelled"}
-FIELDS = {"kind", "modality", "evidence", "line", "subject", "name", "value", "value_span", "time_text", "context", "qualifier",
+FIELDS = {"kind", "modality", "evidence", "line", "span", "subject", "name", "value", "value_span", "time_text", "context", "qualifier",
           "participants", "work_reference", "work_state", "origin", "corrects", "occurrence_reference", "occurrence_state"}
 NONFACTUAL = re.compile(r"\?|\b(?:might|could|will|would|planned|propose|forecast|worst case|if|tomorrow|"
                         r"demain|prévu|pourrait|si|morgen|gepland|zou|indien)\b", re.I)
@@ -165,10 +166,14 @@ def _span(record: Any, quote: Any) -> dict:
     start = record.body.find(quote)
     if start < 0 or record.body.find(quote, start + 1) >= 0:
         raise ValueError("evidence quote must occur exactly once in the cited record")
-    end = start + len(quote)
+    return _source_span(record, start, start + len(quote))
+
+
+def _source_span(record, start, end):
     segments = [part["locator"] for part in record.metadata.get("segments", [])
                 if part["start"] < end and start < part["end"]]
-    citation = {"record_id": record.id, "locator": record.locator, "start": start, "end": end, "quote": quote}
+    citation = {"record_id": record.id, "locator": record.locator, "start": start, "end": end,
+                "quote": record.body[start:end]}
     if len(segments) == 1:
         citation["locator"] = segments[0]
     elif segments:
@@ -189,6 +194,17 @@ def _line_quote(record, index):
 
 
 def _citation(record, fields, quote_key):
+    if "span" in fields:
+        if "line" in fields or quote_key in fields:
+            raise ValueError("use only one evidence selector for a PDF clause")
+        selector = fields["span"]
+        span = pdf_spans(record).get(selector) if isinstance(selector, str) else None
+        if span is None:
+            raise ValueError("unknown PDF clause selector")
+        if span.preparation and fields.get("modality") != "planned":
+            raise ValueError("explicit non-activated preparation is planned evidence")
+        return {**_source_span(record, span.start, span.end), "span": selector,
+                "first_line": span.first_line, "last_line": span.last_line}
     if "line" not in fields:
         return _span(record, fields.get(quote_key))
     line = _line_quote(record, fields["line"])
@@ -414,6 +430,8 @@ def interpret(candidate: Any, record: Any, context: list, config: dict, referenc
     start = record.body.rfind("\n", 0, cite["start"]) + 1
     end = record.body.find("\n", cite["end"])
     line = record.body if record.channel == "logging" else record.body[start:end if end >= 0 else None]
+    if "span" in cite:
+        line = quote  # PDF clause slots are only issued for evidence-only snapshots.
     assignees = references.contacts.get((record.scenario, participants.get("assignee", "").casefold()), ())
     relay = bool(RELAY.search(line)) or origin is not None
     forward = _FORWARD_REFERENCE.match(line) if origin is not None else None

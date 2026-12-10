@@ -24,6 +24,7 @@ from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_sourc
 from .import_interpretation import (CONTEXT_LIMIT, DOCUMENT_CHANNELS, DOCUMENT_VALUE_GUIDANCE, VALUE_GUIDANCE,
                                     VERSION, CORRECTION, RELAY, References, available, candidate_parts,
                                     email_proposal_lines, interpret, messages)
+from .import_pdf_spans import pdf_spans
 from .import_sources import Record
 from .import_tool import PROFILE, definition as tool_definition, remove_omitted_slots, validate_selectors
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence, pending_resource_row
@@ -359,6 +360,11 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                 "An asset alias is not an event reference. Mark scheduled actions as planned. "
                 "A correction of an earlier report is communication with corrects and context unless it supplies configured state."
             )
+            prompt[0]["content"] += (
+                " Qualifier is only a verbatim uncertainty or condition, not a way or means of restoration. "
+                "Report an observed restoration as an occurrence and its explicit state separately. "
+                "Use null for occurrence_state unless the source explicitly states the lifecycle of the occurrence."
+            )
             if proposals:
                 prompt[0]["content"] += ("\nUse only planned proposed_communication for the marked draft wording lines. "
                                          "Evaluate the other lines independently for actual observations.")
@@ -366,12 +372,29 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
         occurrence_refs = tuple(dict.fromkeys(re.findall(
             r"(?i:\b(?:incident|event|case|ticket|reference|ref)\s*(?:id|no\.?)?\s*[:#]\s*)([\w-]+)", record.body
         ))) if not narrow else ()
+        clauses = pdf_spans(record) if narrow else {}
+        line_ids = None
+        if clauses:
+            payload = json.loads(prompt[1]["content"])
+            current = payload["current"]
+            covered = {line for clause in clauses.values() for line in range(clause.first_line, clause.last_line + 1)}
+            current["lines"] = [line for line in current["lines"] if line["line_id"] not in covered]
+            line_ids = tuple(line["line_id"] for line in current["lines"])
+            current["clauses"] = [{"span": key, "text": record.body[clause.start:clause.end]}
+                                  for key, clause in clauses.items()]
+            prompt[1]["content"] = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+            prompt[0]["content"] += (
+                " For clauses use the span ID, not a line. Each clause is separate evidence. "
+                "Keep preparation explicitly not activated as planned; a separate publication is not activation."
+            )
         tool = tool_definition(config["properties"], narrow, pending_resource=pending, proposal_lines=proposals,
                                other_lines=tuple(i for i, line in enumerate(lines, 1)
                                                  if line.strip() and i not in proposals),
                                links=tuple(name for name, marker in (("corrects", CORRECTION), ("origin", RELAY))
                                            if context and marker.search(record.body)),
-                               occurrence_refs=occurrence_refs)
+                               occurrence_refs=occurrence_refs, line_ids=line_ids,
+                               spans=tuple(key for key, clause in clauses.items() if not clause.preparation),
+                               preparations=tuple(key for key, clause in clauses.items() if clause.preparation))
     key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(refs.author(record)))
     return config, refs, prompt, key, tool, pending, proposals
 
@@ -514,7 +537,7 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
                 validate_document_candidate(part)
             if pending and (part["kind"], part["modality"], part["name"]) != ("work", "planned", "work_update"):
                 raise ValueError("awaited workbook resources require planned work evidence")
-            if native_tool and proposals and shaped["line"] in proposals:
+            if native_tool and proposals and shaped.get("line") in proposals:
                 validate_document_candidate(part)
                 if (part["kind"], part["modality"], part["name"]) != ("communication", "planned", "proposed_communication"):
                     raise ValueError("draft wording requires planned communication evidence")

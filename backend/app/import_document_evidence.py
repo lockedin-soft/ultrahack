@@ -21,11 +21,14 @@ def schema() -> dict:
 
 
 def validate_candidate(candidate) -> None:
-    if not isinstance(candidate, dict) or not _REQUIRED <= candidate.keys() <= _REQUIRED | _OPTIONAL:
+    if not isinstance(candidate, dict):
+        raise ValueError("unsupported document evidence fields")
+    required = (_REQUIRED - {"line"} | {"span"}) if "span" in candidate else _REQUIRED
+    if not required <= candidate.keys() <= required | _OPTIONAL:
         raise ValueError("unsupported document evidence fields")
     if candidate["kind"] not in KINDS or candidate["modality"] not in MODALITIES or candidate["name"] not in NAMES:
         raise ValueError("unsupported document evidence kind, modality or name")
-    if type(candidate["line"]) is not int or candidate["line"] < 1:
+    if "line" in candidate and (type(candidate["line"]) is not int or candidate["line"] < 1):
         raise ValueError("source line must be a positive integer")
     if "context" in candidate and (not isinstance(candidate["context"], list)
             or any(not isinstance(link, dict) or link.keys() != {"source", "line"}
