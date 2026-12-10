@@ -1,3 +1,6 @@
+import { ChevronDown } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import scenarioClaims from '../../../data/ontology/scenario-claims.json';
 import { minutes } from './grid-adapter';
 import type { Scenario } from './incident-timeline';
@@ -48,35 +51,38 @@ export function AssetFacts({ scenario, subjectRef, minute }: {
   }
 
   return (
-    <section aria-label="Dataset facts" className="mt-2 border-t border-line-strong pt-2">
-      <h3 className="font-semibold text-foreground">Dataset facts</h3>
-      {facts.length ? (
-        <ul className="mt-1.5 grid gap-2">
-          {Array.from(reports, ([key, [report, ...otherFacts]]) => (
-            <li key={key} className="grid gap-1">
-              <dl className="grid gap-1">
-                {[report, ...otherFacts].map((fact) => (
-                  <div key={fact.index}>
-                    <dt className="inline font-medium text-foreground">
-                      {propertyLabels[fact.property] ?? fact.property.replaceAll('_', ' ')}
-                    </dt>
-                    <dd className="inline text-foreground">{' · '}{fact.value.replaceAll('_', ' ')}</dd>
-                    {fact.provenance.impact && <dd>{fact.provenance.impact}</dd>}
-                  </div>
-                ))}
-              </dl>
-              <p className="text-muted-foreground">
-                Reported by {reporterNames[report.source_id] ?? report.source_id}
-                {' · Logged '}<time dateTime={report.recorded_at}>{report.recordedTime}</time>
-              </p>
-              <p className="wrap-anywhere text-2xs text-muted-foreground" title={report.provenance.file}>
-                {report.provenance.file.split('/').slice(-2).join('/')}
-                {report.provenance.message_id && ` · #${report.provenance.message_id}`}
-              </p>
-            </li>
-          ))}
-        </ul>
-      ) : <p className="mt-1 text-muted-foreground">No matched facts at this replay time.</p>}
-    </section>
+    <Collapsible className="group/reports border-t border-line-strong pt-2">
+      <CollapsibleTrigger asChild>
+        <Button size="sm" className="w-full justify-between">
+          Reported facts
+          <ChevronDown aria-hidden="true" className="transition-transform group-data-[state=open]/reports:rotate-180" />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="mt-2 text-xs">
+        {facts.length ? (
+          <ul className="grid gap-2">
+            {Array.from(reports, ([key, [report, ...otherFacts]]) => (
+              <li key={key} className="grid gap-1.5 rounded-md border bg-card p-2.5">
+                <dl className="grid gap-1">
+                  {[report, ...otherFacts].map((fact) => (
+                    <div key={fact.index}>
+                      <dt className="inline font-medium text-foreground">
+                        {propertyLabels[fact.property] ?? fact.property.replaceAll('_', ' ')}
+                      </dt>
+                      <dd className="inline text-foreground">{' · '}{fact.value.replaceAll('_', ' ')}</dd>
+                      {fact.provenance.impact && <dd>{fact.provenance.impact}</dd>}
+                    </div>
+                  ))}
+                </dl>
+                <p className="wrap-anywhere text-muted-foreground">
+                  Reported by {reporterNames[report.source_id] ?? report.source_id}
+                  {' · Logged '}<time dateTime={report.recorded_at}>{report.recordedTime}</time>
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-muted-foreground">No reported facts at this replay time.</p>}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

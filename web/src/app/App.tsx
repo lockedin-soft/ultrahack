@@ -150,8 +150,7 @@ export function App() {
         {screen === 'map' && (
           <>
             <div className="min-h-0 flex-1">
-              <BelgiumGridMap scenario={scenario} minute={Math.floor(minute)} selectedId={selectedId} onSelect={setSelectedId}
-                onDetails={(id) => console.info('map details', id)}>
+              <BelgiumGridMap scenario={scenario} minute={Math.floor(minute)} selectedId={selectedId} onSelect={setSelectedId}>
                 <MapOptionPicker options={scenarios} value={scenario.id} label="Incident scenario" onValueChange={(id) => {
                   const next = scenarios.find((item) => item.id === id);
                   if (!next) return;

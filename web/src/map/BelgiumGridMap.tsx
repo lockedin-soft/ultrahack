@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { AssetFacts } from './AssetFacts';
 import { InteractiveMap } from './InteractiveMap';
 import { bounds, incidentLines, legend, situationAt, stateLook, views, type GridData } from './grid-adapter';
@@ -14,13 +15,20 @@ const fallbackBasemap = {
 };
 const tilesUrl = __HAS_MAP_TILES__ ? `${import.meta.env.BASE_URL}tiles/ultrahack.pmtiles` : undefined;
 
-export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, onSelect, onDetails, children }: {
+const statusBadge = {
+  out: 'out',
+  atRisk: 'degraded',
+  restored: 'normal',
+  planned: 'outline',
+  underControl: 'out',
+} as const;
+
+export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, onSelect, children }: {
   scenario: (typeof gridScenarios)[number];
   minute: number;
   selectedId?: string;
   selectedCircuit?: string;
   onSelect: (id: string | undefined) => void;
-  onDetails?: (id: string) => void;
   children?: ReactNode;
 }) {
   const station = selectedId ? stationsById.get(selectedId) : undefined;
@@ -40,21 +48,24 @@ export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, 
         id: station.id,
         title: station.label,
         details: (
-          <>
-            {[station.station, station.municipality, `${station.voltage} kV`].filter(Boolean).join(' · ')}
+          <div className="grid gap-2">
+            <p className="text-xs text-text-secondary">
+              {[station.station, station.municipality, `${station.voltage} kV`].filter(Boolean).join(' · ')}
+            </p>
             {stationState && (
-              <span className="mt-1.5 grid gap-0.5">
-                <span className="font-medium text-foreground">
-                  {stateLook[stationState.state].tag} {stateLook[stationState.state].label} since {stationState.since}
-                </span>
-                <span>{stationState.change.note}</span>
-                <span className="text-2xs wrap-anywhere text-muted-foreground">{stationState.change.source}</span>
-              </span>
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <Badge variant={statusBadge[stationState.state]} shape="square" weight="strong">
+                    {stateLook[stationState.state].label}
+                  </Badge>
+                  <span className="text-xs text-text-secondary tabular-nums">Since {stationState.since}</span>
+                </div>
+                <p>{stationState.change.note}</p>
+              </>
             )}
-            <AssetFacts scenario={scenario} subjectRef={station.subjectRef} minute={minute} />
-          </>
+            <AssetFacts key={`${scenario.id}:${station.id}`} scenario={scenario} subjectRef={station.subjectRef} minute={minute} />
+          </div>
         ),
-        actions: onDetails ? [{ label: 'View details', onClick: () => onDetails(station.id) }] : [],
       }}
       onClose={() => onSelect(undefined)}>
       {children}
