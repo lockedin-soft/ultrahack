@@ -11,12 +11,10 @@ export const PLACEHOLDER = {
 
   screensLabel: 'Screens',
   screens: [
-    { id: 'overview', label: 'Overview' },
+    { id: 'incidents', label: 'Incidents' },
     { id: 'activity', label: 'Activity' },
     { id: 'settings', label: 'Settings' },
   ] satisfies Screen[],
-  /** The screen where the bar floats over full-bleed content and shows the live status. */
-  floatingScreen: 'overview',
 
   context: {
     menuLabel: 'Data view',

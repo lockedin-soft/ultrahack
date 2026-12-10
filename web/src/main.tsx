@@ -8,16 +8,21 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 const DesignSystem = lazy(() => import('@/design-system/DesignSystem').then((m) => ({ default: m.DesignSystem })));
 const DS_HASH = '#/design-system';
 
-/** Shows the design system reference while the hash is #/design-system, otherwise the app. */
-function Root() {
-  const [ds, setDs] = useState(() => window.location.hash.startsWith(DS_HASH));
+/** The current location hash, kept in step with hashchange. */
+function useHash() {
+  const [hash, setHash] = useState(() => window.location.hash);
   useEffect(() => {
-    const onHash = () => setDs(window.location.hash.startsWith(DS_HASH));
+    const onHash = () => setHash(window.location.hash);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  if (ds) return <Suspense fallback={null}><DesignSystem /></Suspense>;
-  return <App />;
+  return hash;
+}
+
+function Root() {
+  const hash = useHash();
+  if (hash.startsWith(DS_HASH)) return <Suspense fallback={null}><DesignSystem /></Suspense>;
+  return <App hash={hash} />;
 }
 
 const root = document.getElementById('root');
