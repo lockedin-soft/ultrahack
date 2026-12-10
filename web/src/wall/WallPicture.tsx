@@ -13,14 +13,24 @@ import './wall.css';
 
 type PictureProps = { picture: WallPicture };
 type ClockState = 'Running' | 'Replaying' | 'Paused' | 'Replay complete';
-const figures: { id: FigureId; label: string }[] = [
-  { id: 'load', label: 'Load / evening peak' },
-  { id: 'margin', label: 'Minimum margin' },
-  { id: 'offshore', label: 'Offshore' },
-  { id: 'imports', label: 'Imports' },
-  { id: 'shedding', label: 'Load shedding' },
-  { id: 'assets', label: 'Assets out' },
-  { id: 'attention', label: 'Needs attention' },
+const figureGroups: { label: string; lead: boolean; figures: { id: FigureId; label: string }[] }[] = [
+  {
+    label: 'Headline figures', lead: true,
+    figures: [
+      { id: 'load', label: 'Load / evening peak' },
+      { id: 'assets', label: 'Assets out' },
+      { id: 'attention', label: 'Needs attention' },
+    ],
+  },
+  {
+    label: 'Supply and response', lead: false,
+    figures: [
+      { id: 'margin', label: 'Minimum margin' },
+      { id: 'offshore', label: 'Offshore' },
+      { id: 'imports', label: 'Imports' },
+      { id: 'shedding', label: 'Load shedding' },
+    ],
+  },
 ];
 
 function duration(start: string, end: string) {
@@ -39,35 +49,40 @@ function Blank({ children }: { children: ReactNode }) {
 
 function Figures({ picture }: PictureProps) {
   return (
-    <Card variant="strip" className="border p-0">
-      <dl aria-label="Key figures" className="wall-figures grid grid-cols-2 gap-px bg-border narrow:grid-cols-4 full:grid-cols-7">
-        {figures.map(({ id, label }) => {
-          const figure = picture.figures[id];
-          return (
-            <div key={id} className="min-w-0 bg-strip px-3 py-2 full:px-4">
-              <dt className="text-ui font-medium text-text-secondary">{figure?.label ?? label}</dt>
-              <dd className="mt-1 grid min-w-0 gap-1">
-                {figure && 'amount' in figure ? (
-                  <p className="leading-none">
-                    <span className={cn(
-                      'font-display text-display font-semibold full:text-counter',
-                      id === 'assets' && figure.amount !== '0' && 'text-op-out-foreground',
-                    )}>{figure.amount}</span>
-                    {figure.unit && <> <span className="text-md font-medium text-text-secondary">{figure.unit}</span></>}
-                  </p>
-                ) : (
-                  <p className={cn(
-                    'flex min-h-8 items-baseline text-lg font-semibold full:min-h-13 full:items-center',
-                    !figure && 'text-text-tertiary',
-                  )}>{figure?.status ?? '—'}</p>
-                )}
-                {(figure?.detail || !figure) && <p className="text-xs text-text-tertiary">{figure?.detail ?? 'Awaiting report'}</p>}
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-    </Card>
+    <section aria-label="Key figures" className="wall-figures">
+      {figureGroups.map(({ label, lead, figures }) => (
+        <Card key={label} variant="strip" className={cn('border p-0', !lead && 'bg-background')}>
+          <dl aria-label={label} className={cn(
+            'grid flex-1 gap-px bg-border',
+            lead ? 'grid-cols-3' : 'grid-cols-2 narrow:grid-cols-4',
+          )}>
+            {figures.map(({ id, label: figureLabel }) => {
+              const figure = picture.figures[id];
+              return (
+                <div key={id} className={cn('min-w-0 px-2.5 py-2 narrow:px-3 full:px-4', lead ? 'bg-strip' : 'bg-background')}>
+                  <dt className="text-ui font-medium text-text-secondary">{figure?.label ?? figureLabel}</dt>
+                  <dd className="mt-1 grid min-w-0 gap-1">
+                    {figure && 'amount' in figure ? (
+                      <p className="leading-none">
+                        <span className={cn(
+                          'font-display font-semibold',
+                          lead ? 'text-display full:text-counter' : 'text-title full:text-display',
+                          id === 'assets' && figure.amount !== '0' && 'text-op-out-foreground',
+                        )}>{figure.amount}</span>
+                        {figure.unit && <> <span className="text-xs font-medium text-text-secondary narrow:text-ui">{figure.unit}</span></>}
+                      </p>
+                    ) : (
+                      <p className={cn('text-base font-semibold', !figure && 'text-text-tertiary')}>{figure?.status ?? '—'}</p>
+                    )}
+                    {(figure?.detail || !figure) && <p className="text-xs text-text-tertiary">{figure?.detail ?? 'Awaiting report'}</p>}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </Card>
+      ))}
+    </section>
   );
 }
 
@@ -257,21 +272,28 @@ function Timeline({ picture }: PictureProps) {
 }
 
 const tileGroups = [
-  [
-    { id: 'incidents', title: 'Incidents', Icon: Siren, Body: IncidentBoard, weight: 'grow' },
-  ],
-  [
-    { id: 'weather', title: 'Weather & alerts', Icon: CloudSnow, Body: Weather, weight: 'natural' },
-    { id: 'map', title: 'Grid map', Icon: Network, Body: GridMap, weight: 'grow' },
-  ],
-  [
-    { id: 'attention', title: 'Needs attention', Icon: ListChecks, Body: AttentionList, weight: 'natural' },
-    { id: 'outdated', title: 'Outdated outside', Icon: GitFork, Body: OutdatedList, weight: 'natural' },
-    { id: 'messages', title: 'Latest messages', Icon: Megaphone, Body: Messages, weight: 'grow' },
-  ],
+  {
+    column: 'incidents',
+    tiles: [{ id: 'incidents', title: 'Incidents', Icon: Siren, Body: IncidentBoard, weight: 'grow' }],
+  },
+  {
+    column: 'attention',
+    tiles: [
+      { id: 'attention', title: 'Needs attention', Icon: ListChecks, Body: AttentionList, weight: 'natural' },
+      { id: 'outdated', title: 'Outdated outside', Icon: GitFork, Body: OutdatedList, weight: 'natural' },
+      { id: 'messages', title: 'Latest messages', Icon: Megaphone, Body: Messages, weight: 'grow' },
+    ],
+  },
+  {
+    column: 'grid',
+    tiles: [
+      { id: 'weather', title: 'Weather & alerts', Icon: CloudSnow, Body: Weather, weight: 'natural' },
+      { id: 'map', title: 'Grid map', Icon: Network, Body: GridMap, weight: 'grow' },
+    ],
+  },
 ] as const;
 const footer = [{ id: 'timeline', title: 'Crisis timeline', Icon: CalendarClock, Body: Timeline, weight: 'natural' }] as const;
-type Tile = (typeof tileGroups)[number][number] | (typeof footer)[number];
+type Tile = (typeof tileGroups)[number]['tiles'][number] | (typeof footer)[number];
 
 function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = false }: PictureProps & { tile: Tile; wide?: boolean }) {
   const titleId = useId();
@@ -305,7 +327,8 @@ function WallTile({ tile: { id, title, Body, Icon, weight }, picture, wide = fal
   return <section aria-labelledby={titleId} className={cn('wall-tile', wide && 'wall-wide')} data-tile={id} data-weight={weight}>
     <Card size="sm" className="h-full min-h-0 gap-2">
       <CardHeader>
-        <h2 id={titleId} className="flex items-center gap-2 font-heading text-md font-normal">
+        <h2 id={titleId} className={cn('flex items-center gap-2 font-heading font-normal',
+                id === 'incidents' || id === 'attention' ? 'text-xl' : 'text-md text-text-secondary')}>
           <Icon className="size-4 text-text-secondary" aria-hidden="true" />{title}
         </h2>
       </CardHeader>
@@ -331,7 +354,7 @@ export function WallPictureView({ picture, state }: PictureProps & { state: Cloc
       </div>
       <div className="order-last flex w-full flex-wrap items-center gap-x-5 gap-y-1 narrow:order-none narrow:w-auto">
         <div className="flex items-center gap-2">
-          <span className="font-display text-display font-semibold full:text-counter"><Time picture={picture} at={picture.now} /></span>
+          <span className="font-display text-title font-semibold full:text-display"><Time picture={picture} at={picture.now} /></span>
           <span className="text-xs text-text-secondary"><span className="block font-semibold text-foreground">{state}</span>{duration(picture.scenario.start, picture.now)} elapsed</span>
         </div>
         <p className="flex items-start gap-1.5 text-sm text-text-secondary">
@@ -342,9 +365,9 @@ export function WallPictureView({ picture, state }: PictureProps & { state: Cloc
     </header>
     <Figures picture={picture} />
     <div className="wall-tiles">
-      {tileGroups.map((group) => (
-        <div className="wall-column" key={group[0].id}>
-          {group.map((tile) => <WallTile key={tile.id} tile={tile} picture={picture} />)}
+      {tileGroups.map(({ column, tiles }) => (
+        <div className="wall-column" data-column={column} key={column}>
+          {tiles.map((tile) => <WallTile key={tile.id} tile={tile} picture={picture} />)}
         </div>
       ))}
       {footer.map((tile) => <WallTile key={tile.id} tile={tile} picture={picture} wide />)}
