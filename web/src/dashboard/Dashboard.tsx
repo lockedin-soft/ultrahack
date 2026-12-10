@@ -164,7 +164,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
 
             <section aria-labelledby="latest" className="tile overflow-hidden rounded-lg">
               <header className="flex items-center gap-2 border-b bg-strip px-3 py-2">
-                <h2 id="latest" className="font-heading text-base">Latest in the logging</h2>
+                <h2 id="latest" className="font-heading text-base">Latest highlights</h2>
               </header>
               <ol className="divide-y divide-border">
                 {latest.map((entry) => {
