@@ -1,191 +1,101 @@
 /*
-  Conflict review: no single person settles a conflict. People join a conflict, back one of its claims, propose a resolution,
-  raise checks and confirm. A proposal settles the conflict once enough people agree, at least one of them from another cell.
-  Everything is an event with a crisis-clock time, so a review replays with the clock like every other fact.
+  Resolving conflicts. A room lead picks one of the two versions, gives a reason and resolves the conflict. Only room leads
+  may do this. A later report that contradicts the chosen version reopens the conflict by itself; a lead can also reopen it.
+  Every resolution and reopening is kept with who did it and when, on the crisis clock, so it replays like every other fact.
 */
-import { known, seconds, type Clock, type Crisis, type IncidentAction, type IncidentConflict } from './model';
+import { known, seconds, type Clock, type Crisis, type IncidentConflict, type LaterReport } from './model';
 
-/** Someone who can take part in a review. */
-export type Reviewer = { id: string; name: string; role: string; cell: string; organisation: string };
+/** Someone in the crisis organisation. Only room leads resolve conflicts. */
+export type Reviewer = { id: string; name: string; role: string; cell: string; organisation: string; lead: boolean };
 
 /** Where a seeded event comes from in the dataset. */
 export type EventSource = { label: string; text: string };
 
 type Base = { id: string; conflict: string; at: Clock; by: string; source?: EventSource };
-export type ReviewEvent = Base & (
-  | { kind: 'join' }
-  | { kind: 'leave' }
-  | { kind: 'back'; claim: number }
-  | { kind: 'propose'; claim: number; reason: string }
-  | { kind: 'confirm'; claim: number }
-  | { kind: 'disagree'; reason: string }
-  | { kind: 'check'; check: string; title: string; owner: string }
-  | { kind: 'check-done'; check: string; outcome: 'confirms' | 'refutes'; note?: string }
+export type ResolutionEvent = Base & (
+  | { kind: 'resolve'; version: 0 | 1; reason: string }
   | { kind: 'reopen'; reason: string }
-  | { kind: 'note'; text: string }
 );
-export type ReviewEventKind = ReviewEvent['kind'];
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
-/** What an event says, without who, when and where. */
-export type ReviewEventBody = DistributiveOmit<ReviewEvent, keyof Base>;
 /** An event before the store gives it an id. */
-export type ReviewEventDraft = DistributiveOmit<ReviewEvent, 'id'>;
+export type ResolutionDraft = DistributiveOmit<ResolutionEvent, 'id'>;
+/** What an event says, without who, when and where. */
+export type ResolutionBody = DistributiveOmit<ResolutionEvent, keyof Base>;
 
-export type Confirmation = { by: string; at: Clock; via?: string };
-export type Proposal = { by: string; at: Clock; claim: number; reason: string; confirmations: Confirmation[] };
-export type Check = { id: string; title: string; owner: string; by: string; at: Clock; done?: { at: Clock; outcome: 'confirms' | 'refutes'; note?: string } };
-export type Stage = 'raised' | 'review' | 'proposed' | 'checking' | 'settled';
+export type Resolution = { at: Clock; by: string; version: 0 | 1; reason: string };
 
-export type Review = {
-  stage: Stage;
-  /** People needed to agree, the proposer included. */
-  quorum: number;
-  participants: string[];
-  /** Who backs each claim, by claim index. */
-  backers: string[][];
-  proposal?: Proposal;
-  /** People who agree with the proposal: the proposer and everyone who confirmed it. */
-  agreed: string[];
-  /** The proposal still needs someone from a cell other than the proposer's. */
-  needsOtherCell: boolean;
-  checks: Check[];
-  settled?: { at: Clock; claim: number; reason: string; by: string[] };
-  /** Every event known at the time, oldest first. */
-  history: ReviewEvent[];
+/** One line of a conflict's history. */
+export type HistoryEntry =
+  | { kind: 'raised'; at: Clock }
+  | { kind: 'resolved'; at: Clock; by: string; version: 0 | 1; reason: string; source?: EventSource }
+  | { kind: 'reopened'; at: Clock; by: string; reason: string; source?: EventSource }
+  | { kind: 'report'; at: Clock; report: LaterReport; effect: 'reopened' | 'agrees' | 'while-open' };
+
+export type ConflictState = {
+  status: 'open' | 'resolved';
+  resolution?: Resolution;
+  /** The later report that reopened the conflict, while it stays open again. */
+  reopenedBy?: LaterReport;
+  /** Every resolution, in order: who resolved the conflict and when. */
+  resolutions: Resolution[];
+  history: HistoryEntry[];
+  /** Later reports known at the time, per version. */
+  later: LaterReport[][];
 };
 
-export const quorumOf = (conflict: IncidentConflict) => (conflict.audience === 'external' ? 3 : 2);
+const raisedAt = (conflict: IncidentConflict) => conflict.reports.map(({ at }) => at).sort().at(-1)!;
 
-export const STAGE_LABEL: Record<Stage, string> = {
-  raised: 'Raised', review: 'Under review', proposed: 'Proposed', checking: 'Checking', settled: 'Settled',
-};
+/** The conflict as known at `now`. Events by anyone who is not a room lead are ignored. */
+export function conflictAt(conflict: IncidentConflict, events: readonly ResolutionEvent[], people: ReadonlyMap<string, Reviewer>, now: number): ConflictState {
+  type Step = { at: Clock; event?: ResolutionEvent; report?: LaterReport };
+  const steps: Step[] = [
+    ...events.filter((event) => event.conflict === conflict.id && known(event.at, now) && people.get(event.by)?.lead).map((event): Step => ({ at: event.at, event })),
+    ...(conflict.later ?? []).filter(({ at }) => known(at, now)).map((report): Step => ({ at: report.at, report })),
+  ].sort((a, b) => seconds(a.at) - seconds(b.at) || Number(Boolean(a.event)) - Number(Boolean(b.event)));
 
-const byTime = (a: ReviewEvent, b: ReviewEvent) => seconds(a.at) - seconds(b.at);
+  const history: HistoryEntry[] = [{ kind: 'raised', at: raisedAt(conflict) }];
+  const resolutions: Resolution[] = [];
+  let resolution: Resolution | undefined;
+  let reopenedBy: LaterReport | undefined;
 
-/** The review of one conflict as known at `now`. */
-export function reviewAt(conflict: IncidentConflict, events: readonly ReviewEvent[], people: ReadonlyMap<string, Reviewer>, now: number): Review {
-  const quorum = quorumOf(conflict);
-  const history = events.filter((event) => event.conflict === conflict.id && known(event.at, now)).sort(byTime);
-  const participants = new Set<string>();
-  const backers = conflict.reports.map(() => new Set<string>());
-  const checks = new Map<string, Check>();
-  let proposal: Proposal | undefined;
-  let settled: Review['settled'];
-  const cell = (id: string) => people.get(id)?.cell ?? id;
-
-  const back = (who: string, claim: number) => backers.forEach((set, index) => (index === claim ? set.add(who) : set.delete(who)));
-  const agreeing = (p: Proposal) => [p.by, ...p.confirmations.map(({ by }) => by)];
-  const confirm = (p: Proposal, who: string, at: Clock, via?: string) => {
-    if (who === p.by || p.confirmations.some(({ by }) => by === who)) return;
-    p.confirmations.push({ by: who, at, via });
-    back(who, p.claim);
-  };
-
-  for (const event of history) {
-    const who = event.by;
-    if (event.kind !== 'leave') participants.add(who);
-    switch (event.kind) {
-      case 'leave': participants.delete(who); break;
-      case 'back': back(who, event.claim); break;
-      case 'propose':
-        if (settled) break;
-        proposal = { by: who, at: event.at, claim: event.claim, reason: event.reason, confirmations: [] };
-        back(who, event.claim);
-        break;
-      case 'confirm':
-        if (proposal && !settled && proposal.claim === event.claim) confirm(proposal, who, event.at);
-        else back(who, event.claim);
-        break;
-      case 'disagree':
-        if (proposal && !settled) {
-          backers[proposal.claim].delete(who);
-          proposal = undefined;
-        }
-        break;
-      case 'check':
-        checks.set(event.check, { id: event.check, title: event.title, owner: event.owner, by: who, at: event.at });
-        participants.add(event.owner);
-        break;
-      case 'check-done': {
-        const check = checks.get(event.check);
-        if (!check || check.done) break;
-        check.done = { at: event.at, outcome: event.outcome, note: event.note };
-        if (proposal && !settled) {
-          if (event.outcome === 'confirms') confirm(proposal, check.owner, event.at, check.title);
-          else proposal = undefined;
-        }
-        break;
-      }
-      case 'reopen':
-        settled = undefined;
-        proposal = undefined;
-        break;
-      default: break;
-    }
-    if (proposal && !settled) {
-      const agreed = agreeing(proposal);
-      if (agreed.length >= quorum && agreed.some((id) => cell(id) !== cell(proposal!.by))) {
-        settled = { at: event.at, claim: proposal.claim, reason: proposal.reason, by: agreed };
-      }
+  for (const { event, report } of steps) {
+    if (report) {
+      const effect = !resolution ? 'while-open' : report.version === resolution.version ? 'agrees' : 'reopened';
+      history.push({ kind: 'report', at: report.at, report, effect });
+      if (effect === 'reopened') { resolution = undefined; reopenedBy = report; }
+    } else if (event?.kind === 'resolve') {
+      resolution = { at: event.at, by: event.by, version: event.version, reason: event.reason };
+      resolutions.push(resolution);
+      reopenedBy = undefined;
+      history.push({ kind: 'resolved', at: event.at, by: event.by, version: event.version, reason: event.reason, source: event.source });
+    } else if (event?.kind === 'reopen' && resolution) {
+      resolution = undefined;
+      reopenedBy = undefined;
+      history.push({ kind: 'reopened', at: event.at, by: event.by, reason: event.reason, source: event.source });
     }
   }
 
-  const all = [...checks.values()];
-  const agreed = proposal ? agreeing(proposal) : [];
-  const stage: Stage = settled ? 'settled'
-    : all.some(({ done }) => !done) ? 'checking'
-      : proposal ? 'proposed'
-        : participants.size ? 'review' : 'raised';
   return {
-    stage, quorum, participants: [...participants], backers: backers.map((set) => [...set]), proposal, agreed,
-    needsOtherCell: Boolean(proposal && !agreed.some((id) => cell(id) !== cell(proposal!.by))),
-    checks: all, settled, history,
+    status: resolution ? 'resolved' : 'open', resolution, reopenedBy, resolutions, history,
+    later: [0, 1].map((version) => (conflict.later ?? []).filter((report) => report.version === version && known(report.at, now))),
   };
 }
 
-/** What is still missing before the proposal settles the conflict, in a few words. */
-export function missing(review: Review) {
-  if (review.settled) return undefined;
-  if (!review.proposal) return 'No proposal yet';
-  const left = Math.max(0, review.quorum - review.agreed.length);
-  if (left) return `${left} more ${left === 1 ? 'person' : 'people'}${review.needsOtherCell ? ', one from another cell' : ''}`;
-  return 'Someone from another cell';
-}
-
-/** Can this person confirm the current proposal? */
-export const canConfirm = (review: Review, who: string) => Boolean(review.proposal && !review.settled && !review.agreed.includes(who));
-
-/** The crisis as the reviews have it at `now`: settled conflicts carry their settlement, and every check is an action of its incident. */
-export function applyReviews(crisis: Crisis, events: readonly ReviewEvent[], people: ReadonlyMap<string, Reviewer>, now: number): Crisis {
-  const name = (id: string) => people.get(id)?.name ?? id;
+/** The crisis as the resolutions have it at `now`: each conflict carries its current resolution and who made it. */
+export function applyResolutions(crisis: Crisis, events: readonly ResolutionEvent[], people: ReadonlyMap<string, Reviewer>, now: number): Crisis {
   return {
     ...crisis,
-    incidents: crisis.incidents.map((incident) => {
-      const checks: IncidentAction[] = incident.conflicts.flatMap((conflict) =>
-        reviewAt(conflict, events, people, END_OF_DAY).checks.map((check) => ({
-          id: `check-${conflict.id}-${check.id}`, at: check.at, title: check.title,
-          owner: `${name(check.owner)} · ${people.get(check.owner)?.cell ?? ''}`.replace(/ · $/, ''),
-          status: 'open' as const, closedAt: check.done?.at, conflict: conflict.id,
-          detail: `Check for the conflict “${conflict.subject}: ${conflict.property.toLowerCase()}”, raised by ${name(check.by)}.`,
-        })));
-      return {
-        ...incident,
-        actions: [...incident.actions, ...checks],
-        conflicts: incident.conflicts.map((conflict) => {
-          const { settled } = reviewAt(conflict, events, people, now);
-          return { ...conflict, resolvedAt: settled?.at, resolution: settled && `${conflict.reports[settled.claim].value}. ${settled.reason}` };
-        }),
-      };
-    }),
+    incidents: crisis.incidents.map((incident) => ({
+      ...incident,
+      conflicts: incident.conflicts.map((conflict) => {
+        const { resolution } = conflictAt(conflict, events, people, now);
+        return {
+          ...conflict,
+          resolvedAt: resolution?.at,
+          resolvedBy: resolution && people.get(resolution.by)?.name,
+          resolution: resolution && `${conflict.reports[resolution.version].value}. ${resolution.reason}`,
+        };
+      }),
+    })),
   };
-}
-
-const END_OF_DAY = 24 * 3600 - 1;
-
-/** What the review waits for from this person, if anything: a check they own, or their confirmation as a participant. */
-export function waitingOn(review: Review, who: string) {
-  if (review.settled) return undefined;
-  if (review.checks.some(({ owner, done }) => owner === who && !done)) return 'Your check';
-  if (review.proposal && review.participants.includes(who) && !review.agreed.includes(who)) return 'Your confirmation';
-  return undefined;
 }

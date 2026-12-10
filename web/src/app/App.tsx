@@ -4,7 +4,7 @@ import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, S
 import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { Dashboard } from '@/dashboard/Dashboard';
-import { applyReviews } from '@/incident/conflict-review';
+import { applyResolutions } from '@/incident/conflict-review';
 import { ConflictRoom } from '@/incident/ConflictRoom';
 import { ReviewContext, type ReviewContextValue } from '@/incident/review-context';
 import { resetReviews, useActingAs, useReviewEvents } from '@/incident/review-store';
@@ -74,7 +74,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const reviewEvents = useMemo(() => [...SEED_EVENTS, ...userEvents], [userEvents]);
   const [actingAs, setActingAs] = useActingAs(personId('Hilde Vanroose'));
   const [conflictId, setConflictId] = useState<string>();
-  const crisis = useMemo(() => applyReviews(CRISIS, reviewEvents, PEOPLE, clockMinute * 60 + 59), [reviewEvents, clockMinute]);
+  const crisis = useMemo(() => applyResolutions(CRISIS, reviewEvents, PEOPLE, clockMinute * 60 + 59), [reviewEvents, clockMinute]);
   const incident = crisis.incidents.find(({ id }) => id === incidentId);
   const reviews: ReviewContextValue = {
     crisis, events: reviewEvents, people: PEOPLE, roster: ROSTER, now, actingAs, setActingAs, openConflict: setConflictId,
@@ -175,14 +175,14 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
                     <DropdownMenuRadioGroup value={actingAs} onValueChange={setActingAs}>
                       {ACT_AS.map((id) => (
                         <DropdownMenuRadioItem key={id} value={id} onSelect={(e) => e.preventDefault()}>
-                          <span className="truncate">{PEOPLE.get(id)?.name}</span><span className="ml-auto text-3xs text-muted-foreground">{PEOPLE.get(id)?.cell}</span>
+                          <span className="truncate">{PEOPLE.get(id)?.name}</span><span className="ml-auto text-3xs text-muted-foreground">{PEOPLE.get(id)?.cell}{PEOPLE.get(id)?.lead ? ' · lead' : ''}</span>
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>
                     <DropdownMenuSeparator />
                   </>
                 )}
-                items={[{ id: 'reset-reviews', label: 'Reset conflict reviews', onSelect: resetReviews }, {
+                items={[{ id: 'reset-reviews', label: 'Reset conflict resolutions', onSelect: resetReviews }, {
                   id: 'sign-out', label: account.signingOut ? 'Signing out…' : 'Sign out', separatorBefore: true,
                   onSelect: account.signOut, disabled: account.signingOut, keepOpen: true,
                 }]} error={account.signOutError} />
@@ -212,7 +212,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           )}
           {screen === 'activity' && <ActivityReplay />}
           {screen === 'dashboard' && !incident && (
-            <Dashboard crisis={crisis} maps={crisisMaps} crisisMap={crisisMaps.all} now={now} clock={crisisClock} onOpen={openIncident} onOpenMap={openOnMap} />
+            <Dashboard crisis={crisis} crisisMap={crisisMaps.all} now={now} clock={crisisClock} onOpen={openIncident} onOpenMap={openOnMap} />
           )}
           {screen === 'dashboard' && incident && (
             <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incident.mapAssets.length ? crisisMaps[incident.id] : crisisMaps.all}

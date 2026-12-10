@@ -1,18 +1,18 @@
 /*
-  The prototype's shared store for conflict reviews. Events people add are kept in localStorage and every open tab of the app
+  The prototype's shared store for conflict resolutions. Events people add are kept in localStorage and every open tab of the app
   sees them (the browser's storage event), so two tabs acting as two people show the same review. The person a tab acts as is
   kept per tab in sessionStorage. A backend replaces both later; the events keep their shape.
 */
 import { useCallback, useSyncExternalStore } from 'react';
-import type { ReviewEvent, ReviewEventDraft } from './conflict-review';
+import type { ResolutionDraft, ResolutionEvent } from './conflict-review';
 
-const EVENTS_KEY = 'axiom.reviews.v1';
+const EVENTS_KEY = 'axiom.resolutions.v1';
 const ACTING_KEY = 'axiom.acting-as';
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
 
-function readEvents(): ReviewEvent[] {
+function readEvents(): ResolutionEvent[] {
   try {
     const value = JSON.parse(window.localStorage.getItem(EVENTS_KEY) ?? '[]');
     return Array.isArray(value) ? value : [];
@@ -40,8 +40,8 @@ export function useReviewEvents() {
   return useSyncExternalStore(subscribe, () => events);
 }
 
-export function addReviewEvent(draft: ReviewEventDraft) {
-  events = [...events, { ...draft, id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}` } as ReviewEvent];
+export function addReviewEvent(draft: ResolutionDraft) {
+  events = [...events, { ...draft, id: `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}` } as ResolutionEvent];
   save();
   emit();
 }

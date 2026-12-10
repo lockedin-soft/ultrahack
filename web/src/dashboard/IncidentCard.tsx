@@ -4,14 +4,11 @@ import { Pressable } from '@/components/ui/pressable';
 import { cn } from '@/lib/utils';
 import { ElapsedCounter } from '@/incident/ElapsedCounter';
 import { StateBadge } from '@/incident/IncidentHeader';
-import { IncidentMap } from '@/incident/IncidentMap';
-import type { IncidentMapData } from '@/incident/incident-map';
 import { conflictsAt, figureAt, isOpen, known, openActions, phaseAt, seconds, solved, stateTone, type Incident } from '@/incident/model';
 
 /** One incident of the crisis, as known at `now`. The title is the click target; it stretches over the whole card. */
-export function IncidentCard({ incident, map, now, onOpen }: {
+export function IncidentCard({ incident, now, onOpen }: {
   incident: Incident;
-  map: IncidentMapData;
   now: number;
   onOpen: () => void;
 }) {
@@ -40,7 +37,7 @@ export function IncidentCard({ incident, map, now, onOpen }: {
         </span>
       </div>
 
-      <div className="grid flex-1 grid-cols-[minmax(0,1fr)_--spacing(34)] gap-3 px-4 pt-3 pb-3">
+      <div className="flex-1 px-4 pt-3 pb-3">
         <div className="grid min-w-0 content-start gap-1.5">
           <h3 className="font-heading text-lg leading-snug tracking-tight">
             <Pressable onClick={onOpen} className="text-left text-foreground after:absolute after:inset-0 after:content-[''] hover:text-primary">
@@ -53,15 +50,8 @@ export function IncidentCard({ incident, map, now, onOpen }: {
           <p className="mt-1 line-clamp-3 text-ui text-text-secondary">
             <span className="t mr-1 text-muted-foreground">{phase.at}</span>{phase.text}
           </p>
-        </div>
-        <div className="h-32 overflow-hidden rounded-md border bg-background">
-          {incident.mapAssets.length ? (
-            <IncidentMap data={map} compact legend={false} label={`Map preview of ${incident.title}`} />
-          ) : (
-            <div className="flex h-full flex-col justify-center gap-1 px-2.5">
-              <span className="text-3xs text-muted-foreground">{figure?.label}</span>
-              <span className="t text-base text-foreground">{value ?? '—'}</span>
-            </div>
+          {figure && value && (
+            <p className="text-2xs text-muted-foreground">{figure.label} <span className="t ml-1 text-ui text-foreground">{value}</span></p>
           )}
         </div>
       </div>

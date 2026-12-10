@@ -1,13 +1,13 @@
 import { createContext, useContext } from 'react';
-import type { Reviewer, ReviewEvent } from './conflict-review';
+import type { ResolutionEvent, Reviewer } from './conflict-review';
 import type { Crisis } from './model';
 
-/** What every screen needs to show and change conflict reviews: the events, who is acting, and how to open a conflict's room. */
+/** What every screen needs to show and resolve conflicts: the events, who is acting, and how to open a conflict. */
 export type ReviewContextValue = {
   crisis: Crisis;
-  events: readonly ReviewEvent[];
+  events: readonly ResolutionEvent[];
   people: ReadonlyMap<string, Reviewer>;
-  /** People who can be picked in the room, the crisis cells first. */
+  /** People who can be picked as the person acting, the room leads first. */
   roster: readonly Reviewer[];
   now: number;
   actingAs: string;

@@ -9,7 +9,7 @@ import type { IncidentMapData } from '@/incident/incident-map';
 import {
   actionStatus, clockOf, conflictsAt, figureAt, isOpen, known, openActions, phaseAt, seconds, SEVERITY, solved, waited, type Crisis, type ExternalMessage,
 } from '@/incident/model';
-import { missing, reviewAt, STAGE_LABEL, waitingOn } from '@/incident/conflict-review';
+import { conflictAt } from '@/incident/conflict-review';
 import { useReviews } from '@/incident/review-context';
 import { SOURCE_ICON } from '@/incident/TimelineLog';
 import { IncidentCard } from './IncidentCard';
@@ -28,9 +28,8 @@ const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: strin
  * the most severe first. A side column holds the crisis map, what needs attention, the latest facts (new ones since the viewer
  * last looked are marked) and what was sent to the press.
  */
-export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenMap }: {
+export function Dashboard({ crisis, crisisMap, now, clock, onOpen, onOpenMap }: {
   crisis: Crisis;
-  maps: Record<string, IncidentMapData>;
   crisisMap: IncidentMapData;
   now: number;
   clock: ReactNode;
@@ -47,9 +46,10 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
   const isolated = assets.filter(({ state }) => state === 'underControl').length;
   const { events, people, actingAs, openConflict } = useReviews();
   const conflicts = crisis.incidents.flatMap((incident) => conflictsAt(incident.conflicts, now).open.map((conflict) => {
-    const review = reviewAt(conflict, events, people, now);
-    return { conflict, incident, review, yours: waitingOn(review, actingAs) };
-  })).sort((a, b) => Number(Boolean(b.yours)) - Number(Boolean(a.yours)));
+    const state = conflictAt(conflict, events, people, now);
+    return { conflict, incident, state, reopened: state.resolutions.length > 0 };
+  })).sort((a, b) => Number(b.reopened) - Number(a.reopened));
+  const lead = Boolean(people.get(actingAs)?.lead);
   const waiting = [...crisis.incidents.flatMap((incident) => openActions(incident.actions, now).filter(isOpen).map((action) => ({ action, incident })) ),
     ...openActions(crisis.actions, now).filter(isOpen).map((action) => ({ action, incident: undefined }))]
     .sort((a, b) => seconds(a.action.at) - seconds(b.action.at));
@@ -88,7 +88,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
           ))}
         </dl>
 
-        <div className="grid items-start gap-5 full:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="grid items-start gap-5 full:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <section aria-labelledby="incidents" className="grid gap-3">
             <h2 id="incidents" className="flex items-center gap-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">
               <Siren aria-hidden="true" className="size-3.5" />Incidents · {open.length} open
@@ -96,7 +96,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
             {open.length ? (
               <ul className="grid gap-3 compact:grid-cols-2">
                 {open.map((incident) => (
-                  <li key={incident.id}><IncidentCard incident={incident} map={maps[incident.id]} now={now} onOpen={() => onOpen(incident.id)} /></li>
+                  <li key={incident.id}><IncidentCard incident={incident} now={now} onOpen={() => onOpen(incident.id)} /></li>
                 ))}
               </ul>
             ) : <p className="tile rounded-lg p-4 text-muted-foreground">No incident open at {clockOf(now)}.</p>}
@@ -105,7 +105,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
                 <h2 className="mt-2 text-2xs font-bold tracking-wide text-muted-foreground uppercase">Solved · {closed.length}</h2>
                 <ul className="grid gap-3 compact:grid-cols-2">
                   {closed.map((incident) => (
-                    <li key={incident.id}><IncidentCard incident={incident} map={maps[incident.id]} now={now} onOpen={() => onOpen(incident.id)} /></li>
+                    <li key={incident.id}><IncidentCard incident={incident} now={now} onOpen={() => onOpen(incident.id)} /></li>
                   ))}
                 </ul>
               </>
@@ -114,7 +114,7 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
           </section>
 
           <aside className="grid gap-3">
-            <section aria-labelledby="crisis-map" className="tile flex h-[--spacing(96)] flex-col overflow-hidden rounded-lg">
+            <section aria-labelledby="crisis-map" className="tile flex h-[--spacing(150)] flex-col overflow-hidden rounded-lg">
               <header className="flex items-center gap-2 border-b bg-strip py-2 pr-2 pl-3">
                 <Network aria-hidden="true" className="size-4 text-primary" />
                 <h2 id="crisis-map" className="font-heading text-base">Grid situation</h2>
@@ -131,30 +131,28 @@ export function Dashboard({ crisis, maps, crisisMap, now, clock, onOpen, onOpenM
                 <Badge variant="count" size="sm">{conflicts.length + waiting.length}</Badge>
               </header>
               <ul className="max-h-[--spacing(90)] divide-y divide-border overflow-y-auto">
-                {conflicts.map(({ conflict, incident, review, yours }) => (
+                {conflicts.map(({ conflict, incident, state, reopened }) => (
                   <li key={conflict.id}>
                     <Pressable onClick={() => openConflict(conflict.id)} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent">
                       <span className="flex items-center gap-2 text-2xs text-iq-conflict">
                         <GitFork aria-hidden="true" className="size-3 shrink-0" /><span className="truncate">Conflict · {incident.title}</span>
-                        {yours && <Badge variant="notification" size="sm" className="ml-auto">{yours}</Badge>}
+                        {lead && <Badge variant="notification" size="sm" className="ml-auto">Resolve</Badge>}
                       </span>
                       <span className="text-ui text-foreground">{conflict.subject}: {conflict.property.toLowerCase()}</span>
                       <span className="t text-2xs text-text-tertiary">{conflict.reports[0].value} vs {conflict.reports[1].value}</span>
                       <span className="flex flex-wrap gap-x-2 text-3xs text-muted-foreground">
-                        <span className="text-iq-conflict">{STAGE_LABEL[review.stage]}</span>
-                        {review.proposal && <span className="t">{review.agreed.length} of {review.quorum} agree</span>}
-                        <span>{missing(review)}</span>
+                        <span className="text-iq-conflict">{reopened ? 'Reopened' : 'Open'}</span>
+                        {state.reopenedBy && <span>new report at <span className="t">{state.reopenedBy.at}</span></span>}
+                        {!lead && <span>waiting for a room lead</span>}
                       </span>
                     </Pressable>
                   </li>
                 ))}
                 {waiting.map(({ action, incident }) => (
                   <li key={action.id}>
-                    <Pressable onClick={() => (action.conflict ? openConflict(action.conflict) : incident && onOpen(incident.id))} disabled={!incident} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent disabled:opacity-100">
+                    <Pressable onClick={() => incident && onOpen(incident.id)} disabled={!incident} className="grid w-full gap-0.5 px-3 py-2 text-left hover:bg-accent disabled:opacity-100">
                       <span className="flex items-center gap-2 text-2xs">
-                        {action.conflict
-                          ? <Badge variant="conflict" shape="square" size="tag">Check</Badge>
-                          : <Badge variant={actionStatus[action.status].badge} shape="square" size="tag">{actionStatus[action.status].label}</Badge>}
+                        <Badge variant={actionStatus[action.status].badge} shape="square" size="tag">{actionStatus[action.status].label}</Badge>
                         <span className="text-muted-foreground">{incident ? incident.title : 'crisis-wide'} · {action.owner} · {waited(action.at, now)}</span>
                       </span>
                       <span className="text-ui text-foreground">{action.title}</span>

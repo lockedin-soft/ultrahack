@@ -45,8 +45,6 @@ export type IncidentAction = {
   closedAt?: Clock;
   /** The status as written in the workbook, for example "en cours" or "closed 17:30". */
   logged?: string;
-  /** A check raised in a conflict review: the conflict's id. */
-  conflict?: string;
   due?: string;
   detail?: string;
 };
@@ -54,17 +52,21 @@ export type IncidentAction = {
 export type Person = { id: string; name: string; role: string; team: string; organisation: string; onSite: boolean; firstAt: Clock };
 
 export type ConflictReport = { value: string; source: string; at: Clock };
+/** A report that arrives after the conflict was raised. It backs one of the two versions; one that contradicts the resolution reopens it. */
+export type LaterReport = ConflictReport & { version: 0 | 1 };
 export type IncidentConflict = {
   id: string;
   subject: string;
   property: string;
-  /** Who the fact reaches: an external one (press, NCCN, FOD, partners) needs more people to settle it. */
-  audience: 'internal' | 'external';
+  /** The two versions that disagree. The conflict is raised when both are known. */
   reports: readonly [ConflictReport, ConflictReport];
+  later?: readonly LaterReport[];
   impact?: string;
   suggestion?: string;
   resolvedAt?: Clock;
   resolution?: string;
+  /** The room lead who resolved it. */
+  resolvedBy?: string;
 };
 
 export type NodeState = { at: Clock; state: StateKey; status: string; detail?: string };

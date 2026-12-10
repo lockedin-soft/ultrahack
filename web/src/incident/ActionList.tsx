@@ -46,7 +46,6 @@ export function ActionList({ actions, now, filters = true, showIncident }: {
               <span aria-hidden="true" className={cn('absolute inset-y-0 left-0 w-1', BAR[action.status])} />
               <div className="flex items-start justify-between gap-3">
                 <p className="text-ui font-semibold text-foreground">
-                  {action.conflict && <Badge variant="conflict" shape="square" size="tag" className="mr-1.5 align-middle">Check</Badge>}
                   {action.title}
                 </p>
                 <Badge variant={look.badge} shape="square" size="tag" className="shrink-0">{look.label}</Badge>

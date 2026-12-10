@@ -1,22 +1,22 @@
-import { useState, type ReactNode } from 'react';
-import { ArrowRight, Check, CircleCheck, CircleDot, GitFork, LogIn, LogOut, MessageSquare, RotateCcw, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, CircleCheck, GitFork, MessageSquare, RotateCcw, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { canConfirm, missing, reviewAt, STAGE_LABEL, type Review, type ReviewEvent, type ReviewEventBody, type Reviewer } from './conflict-review';
+import { conflictAt, type ConflictState, type HistoryEntry, type ResolutionBody, type Reviewer } from './conflict-review';
 import { clockOf, type Incident, type IncidentConflict } from './model';
 import { addReviewEvent } from './review-store';
-import { initialsOf, useReviews } from './review-context';
+import { useReviews } from './review-context';
 
-const CLAIM = ['A', 'B', 'C', 'D'];
+const VERSION = ['A', 'B'];
 
 /**
- * The shared room of one conflict. Anyone can join, back a claim, propose a resolution, raise a check and confirm.
- * The conflict settles when enough people agree, one of them from another cell. Everything is stamped with the crisis clock.
+ * Resolving one conflict: a room lead picks one of the two versions, gives a reason and resolves it.
+ * A later report that contradicts the resolution reopens it. The history keeps who resolved it and when.
  */
 export function ConflictRoom({ conflictId, onClose, onOpenIncident }: {
   conflictId?: string;
@@ -37,11 +37,11 @@ export function ConflictRoom({ conflictId, onClose, onOpenIncident }: {
 
 function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conflict: IncidentConflict; onOpenIncident: () => void }) {
   const { events, people, roster, now, actingAs, setActingAs } = useReviews();
-  const review = reviewAt(conflict, events, people, now);
-  const me = actingAs;
-  const joined = review.participants.includes(me);
-  const act = (body: ReviewEventBody) => addReviewEvent({ ...body, conflict: conflict.id, at: clockOf(now), by: me } as Parameters<typeof addReviewEvent>[0]);
-  const value = (claim: number) => conflict.reports[claim]?.value ?? '—';
+  const state = conflictAt(conflict, events, people, now);
+  const me = people.get(actingAs);
+  const lead = Boolean(me?.lead);
+  const act = (body: ResolutionBody) => addReviewEvent({ ...body, conflict: conflict.id, at: clockOf(now), by: actingAs });
+  const name = (id: string) => people.get(id)?.name ?? id;
 
   return (
     <div className="grid gap-4 pb-6">
@@ -49,63 +49,37 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
         <p className="flex items-center gap-1.5 text-2xs text-iq-conflict"><GitFork aria-hidden="true" className="size-3.5" />Conflict · {incident.title}</p>
         <SheetTitle className="font-heading text-lg leading-snug">{conflict.subject}: {conflict.property.toLowerCase()}</SheetTitle>
         <SheetDescription className="flex flex-wrap items-center gap-2 text-2xs">
-          <Badge variant={review.settled ? 'normal' : 'conflict'} shape="square" size="tag">{STAGE_LABEL[review.stage]}{review.settled && ` ${review.settled.at}`}</Badge>
-          <span>{conflict.audience === 'external' ? 'Goes outside Elia' : 'Internal'} · {review.quorum} people must agree, one from another cell</span>
+          <StatusBadge state={state} />
+          {state.resolution && <span>by {name(state.resolution.by)}</span>}
+          {state.reopenedBy && <span>New information at <span className="t">{state.reopenedBy.at}</span> contradicts the last resolution.</span>}
         </SheetDescription>
-        <Stepper review={review} />
       </SheetHeader>
 
       <section aria-label="You" className="flex flex-wrap items-center gap-2 px-4">
         <span className="text-2xs text-muted-foreground">Acting as</span>
-        <Select value={me} onValueChange={setActingAs}>
+        <Select value={actingAs} onValueChange={setActingAs}>
           <SelectTrigger size="sm" className="min-w-56" aria-label="Person you act as"><SelectValue /></SelectTrigger>
           <SelectContent>
-            {roster.map((person) => <SelectItem key={person.id} value={person.id}>{person.name} · {person.cell}</SelectItem>)}
+            {roster.map((person) => <SelectItem key={person.id} value={person.id}>{person.name} · {person.cell}{person.lead ? ' · lead' : ''}</SelectItem>)}
           </SelectContent>
         </Select>
-        <span className="ml-auto" />
-        {joined
-          ? <Button size="sm" variant="ghost" onClick={() => act({ kind: 'leave' })}><LogOut />Leave</Button>
-          : <Button size="sm" variant="outline" onClick={() => act({ kind: 'join' })}><LogIn />Join</Button>}
+        {lead
+          ? <Badge variant="outline" shape="square" size="tag"><ShieldCheck />Room lead</Badge>
+          : <span className="text-2xs text-muted-foreground">Not a room lead</span>}
       </section>
 
-      <section aria-labelledby="room-people" className="grid gap-2 px-4">
-        <h3 id="room-people" className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">In this conflict · {review.participants.length}</h3>
-        {review.participants.length
-          ? <div className="flex flex-wrap gap-1.5">{review.participants.map((id) => <Person key={id} person={people.get(id)} you={id === me} named />)}</div>
-          : <p className="text-ui text-muted-foreground">Nobody yet. Join to review the evidence.</p>}
-      </section>
-
-      <section aria-label="Claims" className="grid gap-2 px-4 compact:grid-cols-2">
-        {conflict.reports.map((report, index) => (
-          <Claim key={index} label={`Claim ${CLAIM[index]}`} report={report} backers={review.backers[index]}
-            proposed={review.proposal?.claim === index && !review.settled} chosen={review.settled?.claim === index}
-            backing={review.backers[index].includes(me)} settled={Boolean(review.settled)}
-            onBack={() => act({ kind: 'back', claim: index })}
-            onPropose={(reason) => act({ kind: 'propose', claim: index, reason })} />
-        ))}
-      </section>
-
-      {review.settled
-        ? <Settled review={review} value={value(review.settled.claim)} onReopen={(reason) => act({ kind: 'reopen', reason })} />
-        : review.proposal && (
-          <ProposalCard review={review} value={value(review.proposal.claim)} me={me}
-            onConfirm={() => act({ kind: 'confirm', claim: review.proposal!.claim })}
-            onDisagree={(reason) => act({ kind: 'disagree', reason })} />
-        )}
-
-      <Checks review={review} me={me} roster={roster}
-        onAdd={(title, owner) => act({ kind: 'check', check: `c-${Date.now().toString(36)}`, title, owner })}
-        onDone={(check, outcome, note) => act({ kind: 'check-done', check, outcome, note })} />
+      {state.resolution
+        ? <Resolved conflict={conflict} state={state} lead={lead} name={name} onReopen={(reason) => act({ kind: 'reopen', reason })} />
+        : <Resolve conflict={conflict} state={state} lead={lead} onResolve={(version, reason) => act({ kind: 'resolve', version, reason })} />}
 
       {(conflict.impact || conflict.suggestion) && (
         <section aria-label="Context" className="mx-4 grid gap-1 rounded-md border px-3 py-2 text-xs">
           {conflict.impact && <p className="text-text-tertiary"><span className="text-muted-foreground">Why it matters · </span>{conflict.impact}</p>}
-          {conflict.suggestion && !review.settled && <p className="text-text-secondary"><span className="text-iq-conflict">Suggested · </span>{conflict.suggestion}</p>}
+          {conflict.suggestion && !state.resolution && <p className="text-text-secondary"><span className="text-iq-conflict">Suggested · </span>{conflict.suggestion}</p>}
         </section>
       )}
 
-      <Activity review={review} conflict={conflict} people={people} onNote={(text) => act({ kind: 'note', text })} />
+      <History conflict={conflict} history={state.history} name={name} />
 
       <div className="px-4">
         <Button size="sm" variant="ghost" onClick={onOpenIncident}>Open the incident<ArrowRight /></Button>
@@ -114,276 +88,145 @@ function Room({ incident, conflict, onOpenIncident }: { incident: Incident; conf
   );
 }
 
-function Stepper({ review }: { review: Review }) {
-  const steps = [
-    { label: STAGE_LABEL.raised, done: true },
-    { label: STAGE_LABEL.review, done: review.participants.length > 0 },
-    { label: STAGE_LABEL.proposed, done: Boolean(review.proposal || review.settled) },
-    { label: STAGE_LABEL.checking, done: review.checks.length > 0 },
-    { label: STAGE_LABEL.settled, done: Boolean(review.settled) },
-  ];
-  return (
-    <ol className="mt-1 grid grid-cols-5 gap-1" aria-label="Review stages">
-      {steps.map(({ label, done }) => {
-        const current = label === STAGE_LABEL[review.stage];
-        return (
-          <li key={label} aria-current={current ? 'step' : undefined}
-            className={cn('border-t-2 pt-1 text-3xs', current ? 'border-iq-conflict text-iq-conflict' : done ? 'border-line-strong text-text-secondary' : 'border-border text-muted-foreground')}>
-            {label}
-          </li>
-        );
-      })}
-    </ol>
-  );
+function StatusBadge({ state }: { state: ConflictState }) {
+  if (state.resolution) return <Badge variant="normal" shape="square" size="tag"><CircleCheck />Resolved {state.resolution.at}</Badge>;
+  return <Badge variant="conflict" shape="square" size="tag">{state.resolutions.length ? 'Reopened' : 'Open'}</Badge>;
 }
 
-export function Person({ person, you = false, named = false, size = 'md' }: { person?: Reviewer; you?: boolean; named?: boolean; size?: 'sm' | 'md' }) {
-  const name = person?.name ?? 'Unknown';
-  const chip = (
-    <span aria-hidden={named} title={`${name}${person ? ` · ${person.role}, ${person.cell}` : ''}`}
-      className={cn('flex shrink-0 items-center justify-center rounded-full border font-semibold', size === 'sm' ? 'size-5 text-3xs' : 'size-6 text-3xs',
-        you ? 'border-primary bg-primary/15 text-primary' : 'border-line-strong bg-secondary text-text-secondary')}>
-      {initialsOf(name)}
-    </span>
-  );
-  if (!named) return chip;
-  return (
-    <span className="flex items-center gap-1.5 rounded-full border bg-card py-0.5 pr-2.5 pl-0.5 text-2xs text-text-secondary">
-      {chip}{name}{you && <span className="text-primary">· you</span>}<span className="text-muted-foreground">{person?.cell}</span>
-    </span>
-  );
-}
-
-function Claim({ label, report, backers, proposed, chosen, backing, settled, onBack, onPropose }: {
-  label: string;
-  report: IncidentConflict['reports'][number];
-  backers: readonly string[];
-  proposed: boolean;
-  chosen: boolean;
-  backing: boolean;
-  settled: boolean;
-  onBack: () => void;
-  onPropose: (reason: string) => void;
+/** One version: its value, where it comes from, and the later reports that back it. */
+function Version({ conflict, index, state, chosen, selectable }: {
+  conflict: IncidentConflict; index: 0 | 1; state: ConflictState; chosen?: boolean; selectable?: boolean;
 }) {
-  const { people, actingAs } = useReviews();
-  const [proposing, setProposing] = useState(false);
-  return (
-    <article className={cn('grid content-start gap-1.5 rounded-md border bg-card p-3', proposed && 'border-iq-conflict', chosen && 'border-op-normal')}>
+  const report = conflict.reports[index];
+  const later = state.later[index];
+  const body = (
+    <>
       <p className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-        <span>{label} · <span className="t">{report.at}</span></span>
-        {proposed && <Badge variant="conflict" shape="square" size="tag">Proposed</Badge>}
-        {chosen && <Badge variant="normal" shape="square" size="tag"><CircleCheck />Settled</Badge>}
+        <span>Version {VERSION[index]} · <span className="t">{report.at}</span></span>
+        {chosen && <Badge variant="normal" shape="square" size="tag"><CircleCheck />Chosen</Badge>}
       </p>
-      <p className={cn('t text-title leading-tight', settled && !chosen ? 'text-text-tertiary line-through' : 'text-foreground')}>{report.value}</p>
+      <p className={cn('t text-title leading-tight', chosen === false ? 'text-text-tertiary line-through' : 'text-foreground')}>{report.value}</p>
       <p className="text-2xs break-words text-text-tertiary">{report.source}</p>
-      <div className="mt-1 flex min-h-6 flex-wrap items-center gap-1">
-        <span className="mr-1 text-3xs text-muted-foreground">Backed by</span>
-        {backers.length ? backers.map((id) => <Person key={id} person={people.get(id)} you={id === actingAs} />) : <span className="text-3xs text-muted-foreground">nobody</span>}
-      </div>
-      {!settled && (
-        proposing
-          ? <ReasonForm label="Why is this the right value?" placeholder="Fluvius confirmed it in writing at 16:43" submit="Propose"
-            onCancel={() => setProposing(false)} onSubmit={(reason) => { onPropose(reason); setProposing(false); }} />
-          : (
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              <Button size="xs" variant={backing ? 'secondary' : 'outline'} aria-pressed={backing} onClick={onBack}><ThumbsUp />{backing ? 'You back this' : 'Back this'}</Button>
-              {!proposed && <Button size="xs" variant="outline" onClick={() => setProposing(true)}>Propose as resolution</Button>}
-            </div>
-          )
+      {later.length > 0 && (
+        <p className="text-3xs text-muted-foreground">Backed later by {later.map(({ source, at }) => `${source} (${at})`).join('; ')}</p>
       )}
-    </article>
+    </>
   );
-}
-
-function ProposalCard({ review, value, me, onConfirm, onDisagree }: {
-  review: Review; value: string; me: string; onConfirm: () => void; onDisagree: (reason: string) => void;
-}) {
-  const { people } = useReviews();
-  const [disagreeing, setDisagreeing] = useState(false);
-  const proposal = review.proposal!;
-  const slots = Math.max(0, review.quorum - review.agreed.length);
+  if (!selectable) {
+    return <div className={cn('grid content-start gap-1.5 rounded-md border bg-card p-3', chosen && 'border-op-normal')}>{body}</div>;
+  }
   return (
-    <section aria-labelledby="room-proposal" className="mx-4 grid gap-2.5 rounded-md border border-iq-conflict/50 bg-card p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id="room-proposal" className="text-ui font-semibold text-foreground">Resolution: use {value}</h3>
-        <span className="t text-2xs text-text-secondary">{review.agreed.length} of {review.quorum} agree</span>
-      </div>
-      <p className="text-2xs text-muted-foreground">Proposed by {people.get(proposal.by)?.name} at <span className="t">{proposal.at}</span></p>
-      <p className="text-ui text-text-secondary">“{proposal.reason}”</p>
-      <ul className="flex flex-wrap items-center gap-1.5" aria-label="People who agree">
-        {[{ by: proposal.by, at: proposal.at, via: 'proposed' }, ...proposal.confirmations].map(({ by, at, via }) => (
-          <li key={by} className="flex items-center gap-1 text-3xs text-muted-foreground">
-            <Person person={people.get(by)} you={by === me} />
-            <span><span className="text-text-secondary">{people.get(by)?.cell}</span> · <span className="t">{at}</span>{via && via !== 'proposed' ? ' · by check' : via === 'proposed' ? ' · proposer' : ''}</span>
-          </li>
-        ))}
-        {Array.from({ length: slots }, (_, index) => (
-          <li key={`slot-${index}`} aria-label="Confirmation still needed"
-            className="flex size-6 items-center justify-center rounded-full border border-dashed border-line-strong text-3xs text-muted-foreground">?</li>
-        ))}
-      </ul>
-      <p className="text-2xs text-op-degraded-foreground">Still needed: {missing(review)}</p>
-      {disagreeing
-        ? <ReasonForm label="Why do you disagree?" placeholder="The written figure is older than the phone call" submit="Disagree"
-          onCancel={() => setDisagreeing(false)} onSubmit={(reason) => { onDisagree(reason); setDisagreeing(false); }} />
-        : (
-          <div className="flex flex-wrap gap-1.5">
-            {canConfirm(review, me)
-              ? <Button size="sm" onClick={onConfirm}><Check />Confirm</Button>
-              : <span className="flex items-center text-2xs text-muted-foreground">{proposal.by === me ? 'You proposed this. Others confirm it.' : 'You agree with this.'}</span>}
-            <Button size="sm" variant="outline" onClick={() => setDisagreeing(true)}><ThumbsDown />Disagree</Button>
-          </div>
-        )}
-    </section>
+    <label className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 rounded-md border bg-card p-3 has-data-[state=checked]:border-iq-conflict hover:border-line-strong">
+      <RadioGroupItem value={String(index)} aria-label={`Version ${VERSION[index]}: ${report.value}`} className="mt-0.5" />
+      <span className="grid content-start gap-1.5">{body}</span>
+    </label>
   );
 }
 
-function Settled({ review, value, onReopen }: { review: Review; value: string; onReopen: (reason: string) => void }) {
-  const { people } = useReviews();
-  const [reopening, setReopening] = useState(false);
-  const settled = review.settled!;
-  return (
-    <section aria-labelledby="room-settled" className="mx-4 grid gap-2 rounded-md border border-op-normal/50 bg-card p-3">
-      <h3 id="room-settled" className="flex items-center gap-1.5 text-ui font-semibold text-foreground">
-        <CircleCheck aria-hidden="true" className="size-4 text-op-normal-foreground" />
-        <span>Settled at <span className="t">{settled.at}</span>{`: ${value}`}</span>
-      </h3>
-      <p className="text-ui text-text-secondary">“{settled.reason}”</p>
-      <p className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-        Agreed by {settled.by.map((id) => <Person key={id} person={people.get(id)} named />)}
-      </p>
-      {reopening
-        ? <ReasonForm label="Why reopen it?" placeholder="A partner still quotes the old figure" submit="Reopen"
-          onCancel={() => setReopening(false)} onSubmit={(reason) => { onReopen(reason); setReopening(false); }} />
-        : <div><Button size="sm" variant="outline" onClick={() => setReopening(true)}><RotateCcw />Reopen</Button></div>}
-    </section>
-  );
-}
-
-function Checks({ review, me, roster, onAdd, onDone }: {
-  review: Review; me: string; roster: readonly Reviewer[];
-  onAdd: (title: string, owner: string) => void;
-  onDone: (check: string, outcome: 'confirms' | 'refutes', note?: string) => void;
+function Resolve({ conflict, state, lead, onResolve }: {
+  conflict: IncidentConflict; state: ConflictState; lead: boolean; onResolve: (version: 0 | 1, reason: string) => void;
 }) {
-  const { people } = useReviews();
-  const [title, setTitle] = useState('');
-  const [owner, setOwner] = useState('');
+  const { roster } = useReviews();
+  const [version, setVersion] = useState<string>('');
+  const [reason, setReason] = useState('');
   const [error, setError] = useState<string>();
-  const add = () => {
-    if (!title.trim()) return setError('Say what should be checked.');
-    if (!owner) return setError('Pick who checks it.');
-    onAdd(title.trim(), owner);
-    setTitle(''); setOwner(''); setError(undefined);
+  const submit = () => {
+    if (version === '') return setError('Choose the version that is right.');
+    if (!reason.trim()) return setError('Give a reason, so others can follow the decision.');
+    onResolve(Number(version) as 0 | 1, reason.trim());
+    setVersion(''); setReason(''); setError(undefined);
+  };
+  const versions = ([0, 1] as const).map((index) => <Version key={index} conflict={conflict} index={index} state={state} selectable={lead} />);
+  return (
+    <section aria-labelledby="room-resolve" className="grid gap-2 px-4">
+      <h3 id="room-resolve" className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">{lead ? 'Choose the right version' : 'Two versions'}</h3>
+      {lead ? (
+        <>
+          <RadioGroup value={version} onValueChange={(value) => { setVersion(value); setError(undefined); }} aria-label="Version" className="gap-2 compact:grid-cols-2">
+            {versions}
+          </RadioGroup>
+          <Textarea value={reason} onChange={(e) => { setReason(e.target.value); setError(undefined); }} rows={2}
+            aria-label="Reason" placeholder="Fluvius confirmed 38,000 in writing at 16:43" />
+          {error && <p role="alert" className="text-2xs text-op-out-foreground">{error}</p>}
+          <div><Button size="sm" onClick={submit}><CircleCheck />Resolve</Button></div>
+        </>
+      ) : (
+        <>
+          <div className="grid gap-2 compact:grid-cols-2">{versions}</div>
+          <p className="rounded-md border border-dashed px-3 py-2 text-2xs text-muted-foreground">
+            Only room leads resolve conflicts: {roster.filter(({ lead: isLead }) => isLead).map(({ name, cell }) => `${name} (${cell})`).join(', ')}.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Resolved({ conflict, state, lead, name, onReopen }: {
+  conflict: IncidentConflict; state: ConflictState; lead: boolean; name: (id: string) => string; onReopen: (reason: string) => void;
+}) {
+  const [reopening, setReopening] = useState(false);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string>();
+  const resolution = state.resolution!;
+  return (
+    <section aria-labelledby="room-resolved" className="grid gap-2 px-4">
+      <div className="grid gap-2 compact:grid-cols-2">
+        {([0, 1] as const).map((index) => <Version key={index} conflict={conflict} index={index} state={state} chosen={index === resolution.version} />)}
+      </div>
+      <div className="grid gap-1.5 rounded-md border border-op-normal/50 bg-card p-3">
+        <h3 id="room-resolved" className="text-ui font-semibold text-foreground">
+          Resolved at <span className="t">{resolution.at}</span> by {name(resolution.by)}
+        </h3>
+        <p className="text-ui text-text-secondary">“{resolution.reason}”</p>
+        <p className="text-3xs text-muted-foreground">It reopens by itself if a later report contradicts {conflict.reports[resolution.version].value}.</p>
+        {lead && (reopening ? (
+          <div className="mt-1 grid gap-1.5">
+            <Textarea value={reason} onChange={(e) => { setReason(e.target.value); setError(undefined); }} rows={2} aria-label="Why reopen" placeholder="A partner still quotes the old figure" autoFocus />
+            {error && <p role="alert" className="text-2xs text-op-out-foreground">{error}</p>}
+            <div className="flex gap-1.5">
+              <Button size="xs" onClick={() => (reason.trim() ? onReopen(reason.trim()) : setError('Say why it reopens.'))}>Reopen</Button>
+              <Button size="xs" variant="ghost" onClick={() => setReopening(false)}>Cancel</Button>
+            </div>
+          </div>
+        ) : <div><Button size="sm" variant="outline" onClick={() => setReopening(true)}><RotateCcw />Reopen</Button></div>)}
+      </div>
+    </section>
+  );
+}
+
+function History({ conflict, history, name }: { conflict: IncidentConflict; history: readonly HistoryEntry[]; name: (id: string) => string }) {
+  const line = (entry: HistoryEntry) => {
+    switch (entry.kind) {
+      case 'raised': return <>Raised: two sources report different values.</>;
+      case 'resolved': return <><span className="text-foreground">{name(entry.by)}</span> resolved it on <span className="t text-foreground">{conflict.reports[entry.version].value}</span>: {entry.reason}</>;
+      case 'reopened': return <><span className="text-foreground">{name(entry.by)}</span> reopened it: {entry.reason}</>;
+      case 'report': return (
+        <>
+          New report: <span className="t text-foreground">{entry.report.value}</span> from {entry.report.source}
+          {entry.effect === 'reopened' && <span className="text-iq-conflict"> · contradicts the resolution, reopened</span>}
+          {entry.effect === 'agrees' && <span className="text-op-normal-foreground"> · agrees with the resolution</span>}
+        </>
+      );
+    }
   };
   return (
-    <section aria-labelledby="room-checks" className="mx-4 grid gap-2">
-      <h3 id="room-checks" className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">Checks · {review.checks.filter(({ done }) => !done).length} open</h3>
-      {review.checks.length > 0 && (
-        <ul className="grid divide-y divide-border rounded-md border bg-card">
-          {review.checks.map((check) => (
-            <li key={check.id} className="grid gap-1 px-3 py-2">
-              <p className="flex items-start gap-2 text-ui text-foreground">
-                {check.done
-                  ? <CircleCheck aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', check.done.outcome === 'confirms' ? 'text-op-normal-foreground' : 'text-op-out-foreground')} />
-                  : <CircleDot aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-op-degraded-foreground" />}
-                {check.title}
-              </p>
-              <p className="pl-6 text-2xs text-muted-foreground">
-                {people.get(check.owner)?.name}{check.owner === me && <span className="text-primary"> (you)</span>} · asked by {people.get(check.by)?.name} at <span className="t">{check.at}</span>
-                {check.done && <> · {check.done.outcome === 'confirms' ? 'confirms the proposal' : 'refutes the proposal'} at <span className="t">{check.done.at}</span>{check.done.note && ` · ${check.done.note}`}</>}
-              </p>
-              {!check.done && (check.owner === me
-                ? (
-                  <div className="flex flex-wrap gap-1.5 pl-6">
-                    <Button size="xs" variant="outline" onClick={() => onDone(check.id, 'confirms')}><Check />Done, confirms</Button>
-                    <Button size="xs" variant="outline" onClick={() => onDone(check.id, 'refutes')}><X />Done, refutes</Button>
-                  </div>
-                )
-                : <p className="pl-6 text-3xs text-muted-foreground">Waiting on {people.get(check.owner)?.name}. Act as them to complete it.</p>)}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!review.settled && (
-        <div className="grid gap-1.5 rounded-md border border-dashed p-2.5">
-          <div className="grid gap-1.5 compact:grid-cols-[minmax(0,1fr)_--spacing(52)]">
-            <Input value={title} onChange={(e) => { setTitle(e.target.value); setError(undefined); }} placeholder="Ask Fluvius for the figure in writing" aria-label="What to check" />
-            <Select value={owner} onValueChange={(value) => { setOwner(value); setError(undefined); }}>
-              <SelectTrigger aria-label="Who checks it" className="w-full"><SelectValue placeholder="Who checks" /></SelectTrigger>
-              <SelectContent>
-                {roster.map((person) => <SelectItem key={person.id} value={person.id}>{person.name} · {person.cell}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {error && <p role="alert" className="text-2xs text-op-out-foreground">{error}</p>}
-          <div><Button size="sm" variant="outline" onClick={add}>Add check</Button></div>
-          <p className="text-3xs text-muted-foreground">A check becomes an open action. When it confirms the proposal, it counts as its owner’s confirmation.</p>
-        </div>
-      )}
-    </section>
-  );
-}
-
-function Activity({ review, conflict, people, onNote }: {
-  review: Review; conflict: IncidentConflict; people: ReadonlyMap<string, Reviewer>; onNote: (text: string) => void;
-}) {
-  const [text, setText] = useState('');
-  const [error, setError] = useState<string>();
-  const name = (id: string) => people.get(id)?.name ?? id;
-  return (
-    <section aria-labelledby="room-activity" className="mx-4 grid gap-2">
-      <h3 id="room-activity" className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">Activity</h3>
+    <section aria-labelledby="room-history" className="mx-4 grid gap-2">
+      <h3 id="room-history" className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">History</h3>
       <ol className="grid gap-2 border-l pl-3">
-        <li className="text-2xs text-text-tertiary"><span className="t mr-2 text-muted-foreground">{conflict.reports.map(({ at }) => at).sort().at(-1)}</span>Raised: two sources report different values.</li>
-        {review.history.map((event) => (
-          <li key={event.id} className="grid gap-0.5 text-2xs">
-            <span className="text-text-secondary"><span className="t mr-2 text-muted-foreground">{event.at}</span><span className="text-foreground">{name(event.by)}</span> {describe(event, conflict, name)}</span>
-            {event.source && (
+        {history.map((entry, index) => (
+          <li key={index} className="grid gap-0.5 text-2xs text-text-secondary">
+            <span><span className="t mr-2 text-muted-foreground">{entry.at}</span>{line(entry)}</span>
+            {'source' in entry && entry.source && (
               <span className="flex items-start gap-1 pl-12 text-3xs text-muted-foreground">
-                <MessageSquare aria-hidden="true" className="mt-0.5 size-3 shrink-0" /><span><span className="text-text-tertiary">{event.source.label}</span> · “{event.source.text}”</span>
+                <MessageSquare aria-hidden="true" className="mt-0.5 size-3 shrink-0" /><span><span className="text-text-tertiary">{entry.source.label}</span> · “{entry.source.text}”</span>
               </span>
             )}
           </li>
         ))}
       </ol>
-      <div className="grid gap-1.5">
-        <Textarea value={text} onChange={(e) => { setText(e.target.value); setError(undefined); }} rows={2} placeholder="Add a note for the others in this conflict" aria-label="Note" />
-        {error && <p role="alert" className="text-2xs text-op-out-foreground">{error}</p>}
-        <div><Button size="sm" variant="outline" onClick={() => { if (!text.trim()) return setError('Write a note first.'); onNote(text.trim()); setText(''); }}>Add note</Button></div>
-      </div>
     </section>
   );
 }
 
-function describe(event: ReviewEvent, conflict: IncidentConflict, name: (id: string) => string): ReactNode {
-  const value = (claim: number) => <span className="t text-foreground">{conflict.reports[claim]?.value}</span>;
-  switch (event.kind) {
-    case 'join': return 'joined';
-    case 'leave': return 'left';
-    case 'back': return <>backs {value(event.claim)}</>;
-    case 'propose': return <>proposed {value(event.claim)}: {event.reason}</>;
-    case 'confirm': return <>confirmed {value(event.claim)}</>;
-    case 'disagree': return <>disagreed: {event.reason}</>;
-    case 'check': return <>asked {name(event.owner)} to check: {event.title}</>;
-    case 'check-done': return <>completed a check, which {event.outcome === 'confirms' ? 'confirms' : 'refutes'} the proposal{event.note ? `: ${event.note}` : ''}</>;
-    case 'reopen': return <>reopened it: {event.reason}</>;
-    case 'note': return <>noted: {event.text}</>;
-  }
-}
-
-function ReasonForm({ label, placeholder, submit, onSubmit, onCancel }: {
-  label: string; placeholder: string; submit: string; onSubmit: (reason: string) => void; onCancel: () => void;
-}) {
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string>();
-  return (
-    <div className="mt-1 grid gap-1.5">
-      <Textarea value={reason} onChange={(e) => { setReason(e.target.value); setError(undefined); }} rows={2} aria-label={label} placeholder={placeholder} autoFocus />
-      {error && <p role="alert" className="text-2xs text-op-out-foreground">{error}</p>}
-      <div className="flex gap-1.5">
-        <Button size="xs" onClick={() => (reason.trim() ? onSubmit(reason.trim()) : setError('Give a reason, so others can check it.'))}>{submit}</Button>
-        <Button size="xs" variant="ghost" onClick={onCancel}>Cancel</Button>
-      </div>
-    </div>
-  );
-}
+export type { Reviewer };

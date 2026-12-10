@@ -234,53 +234,71 @@ const actionsFor = (incident: string): IncidentAction[] => ACTIONS.filter((a) =>
 
 const CONFLICTS: Record<string, IncidentConflict[]> = {
   nevele: [
-    { id: 'nevele-location', audience: 'external', subject: '380.141 fault', property: 'Where the conductor came down',
+    { id: 'nevele-location', subject: '380.141 fault', property: 'Where the conductor came down',
       reports: [{ value: '7.9 km from Nevele, towards Lovendegem', source: 'Distance protection (CCNO logging)', at: '15:52' },
         { value: '1.8 km from Nevele, at the E40 crossing', source: 'Patroller on site (CCNO logging)', at: '16:08' }],
       impact: 'The 16:41 tweet still placed the conductor "near Lovendegem".', suggestion: 'Use the patroller’s position.' },
-    { id: 'nevele-earthing', audience: 'external', subject: 'Fire brigade at the E40', property: 'Is 380.141 earthed?',
+    { id: 'nevele-earthing', subject: 'Fire brigade at the E40', property: 'Is 380.141 earthed?',
       reports: [{ value: 'NOT earthed, keep 30 m away', source: 'CCI to the fire officer (WhatsApp)', at: '16:10' },
         { value: 'Earthed at both ends', source: 'CCNO logging', at: '16:57' }],
+      later: [
+        { value: 'Earthed at both ends', version: 1, source: 'Crisis room briefing 17:01', at: '17:01' },
+      ],
       impact: 'The fire brigade still works from the 16:10 message and keeps its distance.', suggestion: 'Call the fire officer (OVD) now.' },
-    { id: 'nevele-lane', audience: 'external', subject: 'E40 towards Bruges', property: 'When one lane can reopen',
+    { id: 'nevele-lane', subject: 'E40 towards Bruges', property: 'When one lane can reopen',
       reports: [{ value: 'Around 19:30', source: 'CCI estimate (Teams · CCP CCI)', at: '19:13' },
         { value: '21:00', source: 'Highway police, from the contractor on site', at: '19:15' }],
       impact: 'Traffic information and the press quote different times.', suggestion: 'Say "later this evening" until the conductor is off.' },
   ],
   arlon: [
-    { id: 'arlon-press', audience: 'external', subject: 'Arlon–Bastogne', property: 'Status in the 19:00 press draft',
+    { id: 'arlon-press', subject: 'Arlon–Bastogne', property: 'Status in the 19:00 press draft',
       reports: [{ value: 'Both circuits out', source: 'CCC press draft 19:00', at: '19:16' },
         { value: '220.142 in service since 18:48', source: 'CC-Sud logging', at: '18:48' }],
+      later: [
+        { value: '220.142 in service since 18:48', version: 1, source: 'CC-Sud to CCC (Teams · CCC 19:27)', at: '19:27' },
+      ],
       impact: 'ORES heard the old status and kept its crews on alert.' },
   ],
   bastogne: [
-    { id: 'bastogne-heatguns', audience: 'internal', subject: 'Heat guns at Bastogne', property: 'Have the heat guns arrived?',
+    { id: 'bastogne-heatguns', subject: 'Heat guns at Bastogne', property: 'Have the heat guns arrived?',
       reports: [{ value: 'Six working (2 fire brigade, 4 from Namur)', source: 'CC-Sud logging 17:30 and 18:02', at: '18:02' },
         { value: 'Still expected', source: 'CC-Sud logging, hidden row', at: '18:29' }],
       impact: 'A hidden row in the workbook contradicts the rows above it.', suggestion: 'Trust the 18:02 row; the field confirmed the Namur truck.' },
   ],
   laroche: [
-    { id: 'laroche-trip', audience: 'internal', subject: '220.135 Bastogne–La Roche', property: 'Trip time',
+    { id: 'laroche-trip', subject: '220.135 Bastogne–La Roche', property: 'Trip time',
       reports: [{ value: '15:42', source: 'CC-Sud logging; briefing 15:31', at: '15:43' },
         { value: '16:42', source: 'CCI overhead lines expert (Teams · General)', at: '16:46' }],
       impact: 'Sets the order of the Ardennes trips.', suggestion: 'Keep 15:42: the logging and the 15:31 briefing agree.' },
   ],
   kempen: [
-    { id: 'kempen-customers', audience: 'external', subject: 'Kempen outage', property: 'Customers without power',
+    { id: 'kempen-customers', subject: 'Kempen outage', property: 'Customers without power',
       reports: [{ value: '38,000', source: 'Fluvius in writing (WhatsApp · DSO liaison)', at: '16:43' },
         { value: '83,000', source: 'Spokesperson’s phone note; De Dagelijkse Stroom 17:20', at: '16:52' }],
+      later: [
+        { value: '38,000', version: 0, source: 'Fluvius call to CCNO: the peak was 38,000, never 83,000', at: '18:33' },
+      ],
       impact: 'A news site publishes 83,000 "according to Elia".', suggestion: 'Use the written Fluvius figure, 38,000.' },
   ],
   offshore: [
-    { id: 'offshore-loss', audience: 'external', subject: 'Offshore wind', property: 'Generation lost in the storm',
-      reports: [{ value: '2.8 GW', source: 'CCP 14:25 (installed capacity); EN statement 15:02; update v2 17:00; FOD 18:15', at: '14:25' },
+    { id: 'offshore-loss', subject: 'Offshore wind', property: 'Generation lost in the storm',
+      reports: [{ value: '2.8 GW', source: 'CCP 14:25 (installed capacity); EN statement to Belga 15:02', at: '14:25' },
         { value: '1.9 GW', source: 'CCP correction after the operator’s call', at: '15:05' }],
+      later: [
+        { value: '2.8 GW', version: 0, source: 'Elia update v2 to FOD and partners (e-mail 17:00)', at: '17:00' },
+        { value: '2.8 GW', version: 0, source: 'FOD notes, via the NCCN liaison (Teams · NCCN liaison 17:58)', at: '17:58' },
+        { value: '2.8 GW', version: 0, source: 'FOD Economie statement 18:15 (e-mail)', at: '18:15' },
+        { value: '1.9 GW', version: 1, source: 'Adequacy summary of the evening peak (e-mail 20:00)', at: '20:00' },
+      ],
       impact: 'Partners still quote 2.8 GW: Belga EN desk, update v2 and the FOD statement of 18:15.', suggestion: 'Send the correction to every partner who got 2.8.' },
   ],
   peak: [
-    { id: 'peak-tranche', audience: 'external', subject: 'Load-shedding plan', property: 'Is tranche 7 active?',
+    { id: 'peak-tranche', subject: 'Load-shedding plan', property: 'Is tranche 7 active?',
       reports: [{ value: 'Activated as a precaution', source: 'NCCN situation update 18:00', at: '18:05' },
         { value: 'Prepared, NOT activated', source: 'CM and CCP decision', at: '17:21' }],
+      later: [
+        { value: 'Prepared, NOT activated', version: 1, source: 'NCCN correction of its 18:00 update (e-mail 18:32)', at: '18:32' },
+      ],
       impact: 'Federal partners believe load shedding is running.', suggestion: 'CCC calls NCCN for a written correction.' },
   ],
 };
