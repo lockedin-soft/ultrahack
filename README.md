@@ -343,13 +343,16 @@ The design system lives in `web/src/`: tokens and theme in `index.css`,
 components in `components/ui/`, the `cn` config and spacing helpers in `lib/`,
 and the docs page and lint in `design-system/`. See `AGENTS.md` for the rules.
 
-To enable the Belgium basemap, install the `pmtiles` CLI and run these commands
-from the repository root. Serve the resulting file with HTTP range support.
+The Belgium basemap includes an offline coastline and country boundaries from
+[Natural Earth 1:50m](https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2/geojson).
+For detailed roads and waterways, install the `pmtiles` CLI and run these
+commands from the repository root before starting Vite or building the app.
+Serve the resulting file with HTTP range support.
 
 ```sh
 mkdir -p web/public/tiles
 pmtiles extract https://build.protomaps.com/20261208.pmtiles web/public/tiles/ultrahack.pmtiles --bbox=2.5,49.45,6.45,51.55 --maxzoom=10
 ```
 
-The extract is Git-ignored. When it is absent, the map uses the water colour
-as its background while still drawing the overlays.
+The extract is Git-ignored. The app prefers a readable local extract. If
+the extract is unavailable, the bundled basemap and map overlays still render.

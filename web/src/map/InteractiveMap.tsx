@@ -19,6 +19,7 @@ export type InteractiveMapProps = MapContent & {
   bounds: LonLatBox;
   views: MapViews;
   tilesUrl?: string;
+  fallbackBasemap?: { url: string; attribution: ReactNode };
   legend: MapLegendEntry[];
   onClose: () => void;
   tools?: ReactNode;
@@ -50,25 +51,27 @@ function cameraLimits(views: MapViews, width: number, height: number) {
 
 type Frame = { camera: Camera; width: number; height: number; minZoom: number; maxZoom: number };
 
-export function InteractiveMap({ bounds, views, tilesUrl, legend, onClose, tools, children, ...content }: InteractiveMapProps) {
+export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legend, onClose, tools, children, ...content }: InteractiveMapProps) {
   const node = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
   const dragged = useRef(false);
   const [layer, setLayer] = useState<HTMLElement | null>(null);
+  const [detailedBasemap, setDetailedBasemap] = useState(false);
   const [frame, setFrame] = useState<Frame | null>(null);
 
   useEffect(() => {
     const container = node.current;
     if (!container) return;
     const abort = new AbortController();
+    setDetailedBasemap(false);
     const [west, east, south, north] = bounds;
     const measure = () => ({ width: Math.max(1, container.clientWidth), height: Math.max(1, container.clientHeight) });
     let { width, height } = measure();
     let limits = cameraLimits(views, width, height);
     const { overview, minZoom, maxZoom } = limits;
     const gl = new GlMap({
-      container, style: basemapStyle(), center: [overview.lng, overview.lat], zoom: Math.max(overview.zoom, minZoom),
+      container, style: basemapStyle(undefined, fallbackBasemap?.url), center: [overview.lng, overview.lat], zoom: Math.max(overview.zoom, minZoom),
       minZoom, maxZoom, maxBounds: [[west, south], [east, north]],
       // At overview the viewport can be wider or taller than the extract. Keep its centre within the bounds
       // while allowing the full configured view to fit at either aspect ratio.
@@ -130,6 +133,7 @@ export function InteractiveMap({ bounds, views, tilesUrl, legend, onClose, tools
         if (!available || abort.signal.aborted) return;
         registerPmtiles();
         gl.setStyle(basemapStyle(url));
+        setDetailedBasemap(true);
       });
     }
     return () => {
@@ -140,7 +144,7 @@ export function InteractiveMap({ bounds, views, tilesUrl, legend, onClose, tools
       map.current = null;
       gl.remove();
     };
-  }, [bounds, views, tilesUrl]);
+  }, [bounds, views, tilesUrl, fallbackBasemap]);
 
   function zoomBy(step: number, token = '--duration-slow', fallback = 220) {
     const gl = map.current;
@@ -197,9 +201,11 @@ export function InteractiveMap({ bounds, views, tilesUrl, legend, onClose, tools
       </div>
       <div className="map-footer">
         <span className="flex items-center gap-1 whitespace-nowrap" aria-label="Map attribution">
-          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
-          <span aria-hidden="true">·</span>
-          <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>
+          {fallbackBasemap && !detailedBasemap ? fallbackBasemap.attribution : <>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
+            <span aria-hidden="true">·</span>
+            <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>
+          </>}
         </span>
         {scalePx > 0 && <span className="flex items-center gap-1 whitespace-nowrap tabular-nums">
           {scaleKm} km

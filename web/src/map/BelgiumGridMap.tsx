@@ -7,6 +7,10 @@ declare const __BELGIUM_MAP_DATA__: GridData;
 const { stations, connections, labels } = __BELGIUM_MAP_DATA__;
 export const gridScenarios = __BELGIUM_MAP_DATA__.scenarios;
 const stationsById = new Map(stations.map((station) => [station.id, station]));
+const fallbackBasemap = {
+  url: `${import.meta.env.BASE_URL}belgium-basemap.geojson`,
+  attribution: <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>,
+};
 const tilesUrl = __HAS_MAP_TILES__ ? `${import.meta.env.BASE_URL}tiles/ultrahack.pmtiles` : undefined;
 
 export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, onSelect, onDetails, children }: {
@@ -24,7 +28,7 @@ export function BelgiumGridMap({ scenario, minute, selectedId, selectedCircuit, 
   const stationState = station && situation.get(station.id);
 
   return (
-    <InteractiveMap bounds={bounds} views={views} tilesUrl={tilesUrl}
+    <InteractiveMap bounds={bounds} views={views} tilesUrl={tilesUrl} fallbackBasemap={fallbackBasemap}
       labels={labels} lines={lines} areas={[]} legend={legend}
       markers={stations.map((item) => {
         const state = situation.get(item.id)?.state;

@@ -43,7 +43,23 @@ function tokenFlavor(): Flavor {
 }
 
 /** The MapLibre style of the basemap. Call it in the browser: it reads the tokens from the document. */
-export function basemapStyle(url?: string): StyleSpecification {
+export function basemapStyle(url?: string, fallbackUrl?: string): StyleSpecification {
+  if (!url) {
+    const style: StyleSpecification = {
+      version: 8,
+      sources: {},
+      layers: [{ id: 'water', type: 'background', paint: { 'background-color': cssToken('--map-water') } }],
+    };
+    if (fallbackUrl) {
+      style.sources.land = { type: 'geojson', data: fallbackUrl };
+      style.layers.push(
+        { id: 'land', type: 'fill', source: 'land', paint: { 'fill-color': cssToken('--map-land') } },
+        { id: 'country-boundaries', type: 'line', source: 'land', paint: { 'line-color': cssToken('--map-boundary') } },
+      );
+    }
+    return style;
+  }
+
   const river = cssToken('--map-river');
   const basemap = layers(SOURCE, tokenFlavor(), { lang: 'en' })
     .filter((layer) => layer.type !== 'symbol')
@@ -51,8 +67,8 @@ export function basemapStyle(url?: string): StyleSpecification {
       ? { ...layer, paint: { ...layer.paint, 'line-color': river } } : layer);
   return {
     version: 8,
-    sources: url ? { [SOURCE]: { type: 'vector', url: `pmtiles://${url}`, maxzoom: EXTRACT_MAX_ZOOM } } : {},
-    layers: url ? basemap : [{ id: 'water', type: 'background', paint: { 'background-color': cssToken('--map-water') } }],
+    sources: { [SOURCE]: { type: 'vector', url: `pmtiles://${url}`, maxzoom: EXTRACT_MAX_ZOOM } },
+    layers: basemap,
   };
 }
 
