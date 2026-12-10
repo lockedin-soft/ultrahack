@@ -71,3 +71,17 @@ curl -fsSG "$AUDIT_API_BASE/api/import-runs/333e6e96-d722-46af-8c30-d07b377d1a71
 - Use `limit` to set the page size (default 10, maximum 50). Pass
   `next_after` from the response as `after` to fetch the next page. A null
   cursor means the page is the last one.
+
+### Team sign-in with Supabase
+
+Set `ULTRAHACK_SUPABASE_URL`, `ULTRAHACK_SUPABASE_PUBLISHABLE_KEY` and
+`ULTRAHACK_AUDIT_ALLOWED_EMAILS` to enable browser sign-in. Use the hosted
+project URL, its publishable key, and a comma-separated list of team emails.
+Add the team users in Supabase Auth and allow this redirect URL:
+`https://ultrahack.lockedin.software/env/audit/login`.
+
+The sign-in page sends a link by default and also accepts an email OTP
+when the project uses an OTP template. Requests use the resulting bearer
+access token. FastAPI checks the token with Supabase Auth and matches the
+confirmed email to the audit allowlist. Service clients can still use
+`ULTRAHACK_AUDIT_TOKEN`.
