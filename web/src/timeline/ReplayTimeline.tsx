@@ -3,6 +3,7 @@ import { Clock, Pause, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { useReplayScrubber } from './use-replay-scrubber';
 import './replay-timeline.css';
 
 type ReplayTimelineProps = {
@@ -16,6 +17,7 @@ type ReplayTimelineProps = {
   speeds: readonly number[];
   formatTime: (time: number) => string;
   onSeek: (time: number) => void;
+  onScrubStart?: () => void;
   onTogglePlayback: () => void;
   onSpeedChange: (speed: number) => void;
   labels: {
@@ -32,7 +34,7 @@ type ReplayTimelineProps = {
 
 export function ReplayTimeline({
   start, end, time, dateLabel, events, playing, speed, speeds, formatTime,
-  onSeek, onTogglePlayback, onSpeedChange, labels,
+  onSeek, onScrubStart, onTogglePlayback, onSpeedChange, labels,
 }: ReplayTimelineProps) {
   const bucketWidth = (end - start) / 80;
   const density = useMemo(() => {
@@ -48,7 +50,8 @@ export function ReplayTimeline({
   }, [start, end, bucketWidth, events]);
   const peak = Math.max(...density);
   const PlaybackIcon = playing ? Pause : Play;
-  const timeLabel = formatTime(Math.floor(time));
+  const scrub = useReplayScrubber(time, onSeek, onScrubStart);
+  const timeLabel = formatTime(Math.floor(scrub.time));
 
   function onScrubKey(event: KeyboardEvent<HTMLSpanElement>) {
     const forward = ['ArrowRight', 'ArrowUp', 'PageUp'].includes(event.key);
@@ -75,14 +78,14 @@ export function ReplayTimeline({
         <div className="relative h-8">
           <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 bottom-1.75 flex items-end gap-0.25 opacity-60">
             {density.map((value, index) => (
-              <span key={index} data-elapsed={start + bucketWidth * index <= time}
+              <span key={index} data-elapsed={start + bucketWidth * index <= scrub.time}
                 className="replay-timeline-bar flex-1 rounded-t-xs"
                 style={{ height: Math.max(8, peak ? Math.round(value / peak * 100) : 0) + '%' }} />
             ))}
           </div>
           <Slider track="thin" className="absolute inset-0 cursor-ew-resize pt-5"
-            min={start} max={end} step={1 / 60} value={[time]} disabled={start >= end}
-            onValueChange={([next]) => onSeek(next)} onKeyDown={onScrubKey}
+            min={start} max={end} step={1 / 60} value={[scrub.time]} disabled={start >= end}
+            {...scrub.handlers} onKeyDown={onScrubKey}
             thumbProps={{ 'aria-label': labels.seek, 'aria-valuetext': timeLabel }} />
         </div>
         <div aria-hidden="true" className="flex justify-between text-2xs leading-none text-muted-foreground tabular-nums max-compact:hidden">

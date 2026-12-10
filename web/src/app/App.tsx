@@ -202,7 +202,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
               <div className="shrink-0 p-3 max-narrow:p-2">
                 <ReplayTimeline start={mapStart} end={mapEnd} time={minute} dateLabel={replayDate.format(new Date(winterStorm.date))}
                   events={mapEvents} playing={playing} speed={speed} speeds={replaySpeeds} formatTime={clock}
-                  onSeek={seek} onTogglePlayback={togglePlayback} onSpeedChange={setSpeed} labels={copy.replay} />
+                  onSeek={seek} onScrubStart={() => setPlaying(false)} onTogglePlayback={togglePlayback} onSpeedChange={setSpeed} labels={copy.replay} />
               </div>
             </>
           )}
@@ -216,7 +216,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           {dashboard && incident && (
             <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incidentMap}
               now={now} clock={crisisClock} onBack={closeIncident} onOpenMap={openOnMap}
-              onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} />
+              onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} onScrubStart={stopCrisisClock} />
           )}
         </main>
         <ConflictRoom conflictId={conflictId} onClose={() => setConflictId(undefined)} onOpenIncident={openIncident} />

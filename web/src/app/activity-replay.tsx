@@ -38,7 +38,7 @@ export function ActivityReplay({ time, setTime, facts, reportStatus }: {
   return (
     <TimelineView eventTimes={reportTimes} milestones={[]} start={start} end={end} time={time} tickInterval={1800} playing={playing}
       speed={speed} speeds={speeds} formatTime={clockOf} labels={labels} onSpeedChange={setSpeed}
-      onSeek={(next) => { stop(); setTime(next); }}
+      onSeek={(next) => { stop(); setTime(next); }} onScrubStart={stop}
       onRestart={() => { setTime(start); setPlaying(true); }}
       onTogglePlayback={() => {
         if (!playing && time >= end) setTime(start);

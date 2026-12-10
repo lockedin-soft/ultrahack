@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
+import { useReplayScrubber } from '@/timeline/use-replay-scrubber';
 import { clockOf } from './model';
 
 /** Exercise seconds per real second. 1 is live: the clock runs at the speed of the wall clock. */
@@ -38,6 +39,10 @@ export function CrisisClock({ now, start, end, playing, speed, onChange, onPlayi
   className?: string;
   compact?: boolean;
 }) {
+  const scrub = useReplayScrubber(now, (time) => {
+    onPlayingChange(false);
+    onChange(time);
+  }, () => onPlayingChange(false));
   return (
     <div role="group" aria-label="Crisis clock" className={cn('flex flex-wrap items-center gap-x-3 gap-y-2', className)}>
       <Button size={compact ? 'icon-sm' : 'icon'} aria-label={playing ? 'Pause the crisis clock' : 'Run the crisis clock'}
@@ -46,12 +51,11 @@ export function CrisisClock({ now, start, end, playing, speed, onChange, onPlayi
       </Button>
       <span className="grid leading-tight">
         <span className="text-3xs text-muted-foreground">{playing && speed === 1 ? 'Running live' : playing ? 'Replaying' : 'Paused at'}</span>
-        <time className="t text-lg text-foreground">{clockOf(now, true)}</time>
+        <time className="t text-lg text-foreground">{clockOf(scrub.time, true)}</time>
       </span>
       <div className="grid min-w-48 flex-1 gap-1">
-        <Slider track="thin" value={[now]} min={start} max={end} step={60}
-          onValueChange={([value]) => { onPlayingChange(false); onChange(value); }}
-          thumbProps={{ 'aria-label': 'Crisis time', 'aria-valuetext': clockOf(now) }} />
+        <Slider track="thin" value={[scrub.time]} min={start} max={end} step={60} {...scrub.handlers}
+          thumbProps={{ 'aria-label': 'Crisis time', 'aria-valuetext': clockOf(scrub.time) }} />
         <span aria-hidden="true" className="flex justify-between text-3xs text-muted-foreground">
           <span className="t">{clockOf(start)}</span><span className="t">{clockOf(end)}</span>
         </span>
