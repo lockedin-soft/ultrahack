@@ -1,0 +1,24 @@
+# Exercise source authorities. These grants apply to incident decisions only.
+SYN-2027-S1:
+  global_roles:
+    - Crisis Manager
+    - CCP lead (Transmission)
+    - CCI lead (Infrastructure)
+    - NCC shift lead (national dispatching)
+  regional_roles:
+    Regional crisis cell lead North: [Flanders]
+    Regional dispatcher North: [Flanders]
+    Regional crisis cell lead South: [Wallonia]
+    Regional dispatcher South: [Wallonia]
+  workbook:
+    path: SYN-2027-S1_Winter_storm_icing/logging/Crisis_Logging_SYN-2027-S1.xlsx
+    sha256: fea339d01e20cf955d725b282973c4330c2ca70fe43e9585b0ea3b3d317083ce
+    exercise_date: 2027-01-19
+    timezone: Europe/Brussels
+    cells:
+      CCNO: [Flanders]
+      CC-Sud: [Wallonia]
+      CCP: []
+      CCI: []
+      NCC: []
+    closure_markers: [tab groen]
