@@ -273,7 +273,8 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
               transform: hiddenAt ? `translate(${hiddenAt.x - x}px, ${hiddenAt.y - y}px) scale(.4)` : undefined }}>
             <Pressable className="pin map-marker-pin" onClick={onSelect} aria-label={[label, secondaryLabel].filter(Boolean).join(', ')}
               aria-expanded={isSelected}>
-              <span className="map-marker-tile" data-status={status} style={{ '--marker-color': statusColor[status] } as CSSProperties}>{icon}</span>
+              <span className="map-marker-tile" data-status={status}
+                style={{ '--marker-color': status === 'unknown' && !icon ? 'var(--primary)' : statusColor[status] } as CSSProperties}>{icon}</span>
             </Pressable>
             {labelSide && <span className="map-marker-label" data-side={labelSide} aria-hidden="true">
               {label}{showSecondary && <span>{secondaryLabel}</span>}
@@ -377,7 +378,7 @@ function MapKey({ legend }: { legend: MapLegendEntry[] }) {
           {legend.map(({ label, swatch, status, glyph, muted }) => (
             <span className="map-key-row" key={label}>
               <span aria-hidden="true" className="map-key-swatch" data-swatch={swatch} data-muted={muted || undefined}
-                style={{ '--swatch-color': statusColor[status] } as CSSProperties} />
+                style={{ '--swatch-color': swatch === 'marker' ? 'var(--primary)' : statusColor[status] } as CSSProperties} />
               {glyph && <span aria-hidden="true" className="map-key-glyph">{glyph}</span>}{label}
             </span>
           ))}
