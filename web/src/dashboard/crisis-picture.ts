@@ -47,17 +47,22 @@ export function crisisPicture({ crisis, crisisMap, now, reportMinute, reportStat
     ...openActions(crisis.actions, now).filter(isOpen).map((action) => ({ action, incident: undefined }))]
     .sort((a, b) => seconds(a.action.at) - seconds(b.action.at));
   const facts = crisis.log.filter(({ at }) => known(at, now));
-  const figure = (label: string) => {
+  /** The latest value a source gave for a crisis figure, or undefined before the first report. */
+  const reported = (label: string) => {
     const found = crisis.figures.find((f) => f.label === label);
-    return (found && figureAt(found, now)) ?? '—';
+    return found && figureAt(found, now);
   };
+  const figure = (label: string) => reported(label) ?? '—';
+  const resa = reported('RESA customers without power');
+  const imports = reported('Imports');
 
   const kpis: Kpi[] = [
     { label: 'Open incidents', value: String(open.length), note: `${closed.length} solved · ${upcoming} not started`, tone: open.length ? 'text-op-out-foreground' : 'text-foreground' },
     { label: 'Assets out', value: reportMinute === undefined ? '—' : String(out), note: assetNote, tone: out ? 'text-op-out-foreground' : 'text-foreground' },
-    { label: 'Customers without power', value: figure('Customers without power'), note: 'DSO figures', tone: 'text-foreground' },
-    { label: 'Offshore lost', value: figure('Offshore lost'), note: `imports ${figure('Imports')}`, tone: 'text-foreground' },
-    { label: 'Load shedding', value: figure('Load shedding'), note: 'tranches 7 and 8', tone: 'text-foreground' },
+    // Sources give one figure per DSO and never a total, so the value is Fluvius's and RESA's is in the note.
+    { label: 'Customers without power', value: figure('Fluvius customers without power'), note: resa ? `Fluvius · RESA ${resa}` : 'Fluvius, Kempen', tone: 'text-foreground' },
+    { label: 'Offshore lost', value: figure('Offshore lost'), note: reported('Offshore restart') ?? (imports ? `imports ${imports}` : 'not reported yet'), tone: 'text-foreground' },
+    { label: 'Load shedding', value: figure('Load shedding'), note: reported('Load shedding') ? 'tranches 7 and 8' : 'no decision logged', tone: 'text-foreground' },
     { label: 'Open conflicts', value: reportStatus === 'ready' ? String(conflicts.length) : '—', note: 'two sources disagree', tone: conflicts.length ? 'text-iq-conflict' : 'text-foreground' },
     { label: 'Actions still open', value: String(waiting.length), note: 'no progress logged', tone: waiting.length ? 'text-op-degraded-foreground' : 'text-foreground' },
   ];

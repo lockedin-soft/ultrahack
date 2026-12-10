@@ -309,6 +309,15 @@ const at = (time: Clock, state: Phase['state'], text: string): Phase => ({ at: t
 const fig = (label: string, ...points: [Clock, string][]): Figure => ({ label, points: points.map(([t, value]) => ({ at: t, value })) });
 const s = (time: Clock, state: Phase['state'], status: string, detail?: string) => ({ at: time, state, status, detail });
 
+/*
+  Figures hold only values a source states, at the time the first source states them: no sums, differences or unit conversions.
+  "all back" is the DSOs' own wording ("alle klanten terug gevoed", "tous les clients réalimentés").
+*/
+/** Fluvius, Kempen: DSO liaison WhatsApp 16:43, call to DG Energie 18:00, logging workbook 18:30, @Fluvius 19:04. */
+const FLUVIUS_OUT = fig('Customers without power', ['16:26', 'counting'], ['16:43', '≈ 38,000'], ['18:00', '≈ 30,000'], ['18:30', '≈ 21,000'], ['19:04', 'all back']);
+/** RESA, Herstal: DSO liaison WhatsApp 17:09 and 18:42. */
+const RESA_OUT = fig('RESA customers without power', ['17:09', '≈ 6,500'], ['18:42', 'all back']);
+
 type Def = Omit<Incident, 'log' | 'actions' | 'conflicts' | 'people'> & { match: RegExp; tabFilter?: (text: string) => boolean };
 
 const DEFS: Def[] = [
@@ -326,7 +335,7 @@ const DEFS: Def[] = [
       at('20:15', 'underControl', 'Conductor removed from the E40. Line earthed.'),
       at('20:40', 'underControl', 'One E40 lane open. Line repair tomorrow.'),
     ],
-    figures: [fig('Fault location', ['15:52', '7.9 km?'], ['16:08', '1.8 km from Nevele']), fig('E40 towards Bruges', ['16:06', 'closed'], ['20:40', '1 lane open'])],
+    figures: [fig('Fault location', ['15:52', '7.9 km'], ['16:08', '1.8 km from Nevele']), fig('E40 towards Bruges', ['16:06', 'closed'], ['20:40', '1 lane open'])],
     site: {
       title: '380.141 Nevele–Waarschoot', subtitle: 'Line from Nevele (left) to Waarschoot (right). The conductor fell where the line crosses the E40.',
       groups: [
@@ -369,7 +378,7 @@ const DEFS: Def[] = [
       at('18:10', 'out', '220.143 has broken spacers (at least 24 h). Only 220.142 can come back tonight.'),
       at('18:48', 'atRisk', '220.142 back. South Luxembourg on partial N-1; 220.143 out.'),
     ],
-    figures: [fig('Supply to Arlon', ['15:12', 'N-0'], ['18:48', 'partial N-1']), fig('Creos support', ['15:48', 'max 80 MW'])],
+    figures: [fig('Supply to Arlon', ['15:12', 'N-0'], ['18:54', 'partial N-1']), fig('Creos support', ['15:48', 'max 80 MW'])],
     site: {
       title: 'Arlon–Bastogne 220 kV corridor', subtitle: 'Arlon (left) is fed from Bastogne over two circuits, with 220.149/150 as the only other way in.',
       groups: [
@@ -408,7 +417,7 @@ const DEFS: Def[] = [
       at('18:20', 'restored', 'Disconnectors thawed. Switching possible.'),
       at('18:45', 'atRisk', 'Technician stays overnight: refreezing risk around 03:00.'),
     ],
-    figures: [fig('Heat guns working', ['15:31', '0'], ['17:30', '2'], ['18:02', '6']), fig('Ice on disconnectors', ['16:02', '3 cm'], ['18:20', 'thawed'])],
+    figures: [fig('Heat guns', ['15:31', 'requested'], ['17:30', '2 working'], ['18:00', '2 working, Namur truck arrived']), fig('Ice on disconnectors', ['16:02', '3 cm'], ['18:20', 'thawed'])],
     site: {
       title: 'Bastogne 220 kV', subtitle: 'Circuits from Arlon (left) through the switchyard to La Roche (right).',
       groups: [
@@ -488,7 +497,7 @@ const DEFS: Def[] = [
       at('19:02', 'restored', 'All customers back. 150.157 repair tomorrow 07:00.'),
     ],
     figures: [
-      fig('Customers without power', ['16:24', 'counting'], ['16:44', '≈ 38,000'], ['18:00', '≈ 30,000'], ['18:31', '≈ 21,000'], ['19:02', '0']),
+      FLUVIUS_OUT,
       fig('Polaris Chemicals', ['16:31', 'on diesel'], ['17:52', 'diesel 6 h'], ['18:55', 'back on the grid']),
     ],
     site: {
@@ -525,7 +534,7 @@ const DEFS: Def[] = [
       at('17:50', 'atRisk', 'Coupling VT burnt; busbar 2 OK.'),
       at('18:40', 'underControl', 'All feeders on busbar 2; busbar 1 out of service.'),
     ],
-    figures: [fig('RESA customers without power', ['17:09', '≈ 6,500'], ['18:42', '0'])],
+    figures: [RESA_OUT],
     site: {
       title: 'Herstal-Zoning 150 kV GIS', subtitle: 'Two busbars and their coupling; RESA’s medium-voltage feeders leave on the right.',
       groups: [
@@ -559,7 +568,7 @@ const DEFS: Def[] = [
       at('17:45', 'out', 'No patrol before tomorrow (night and snow).'),
       at('20:20', 'underControl', 'Helicopter inspection at first light.'),
     ],
-    figures: [fig('Ardennes 380 kV', ['16:36', 'one circuit (N-0)'])],
+    figures: [fig('Ardennes 380 kV', ['16:30', '380.346 still in service'])],
     site: {
       title: 'Huy–Trois-Ponts 380 kV', subtitle: 'Two circuits from Huy (left) to Trois-Ponts (right).',
       groups: [
@@ -627,7 +636,7 @@ const DEFS: Def[] = [
       at('19:20', 'atRisk', 'First farms restarting, +450 MW.'),
       at('20:30', 'atRisk', 'Offshore back to 1.1 GW. Full fleet not before 23:00.'),
     ],
-    figures: [fig('Offshore production', ['13:58', '2.3 GW'], ['14:50', '0 GW'], ['19:20', '0.45 GW'], ['20:30', '1.1 GW']), fig('Extra imports offered', ['14:47', 'TenneT 900 MW · RTE 600 MW'], ['17:55', 'RTE 300 MW after 20:00'])],
+    figures: [fig('Offshore production', ['13:58', '2.3 GW'], ['14:49', 'fully stopped'], ['19:21', '+450 MW restarting'], ['20:30', 'back to 1.1 GW']), fig('Extra imports offered', ['14:47', 'TenneT 900 MW · RTE 600 MW'], ['17:55', 'RTE 300 MW after 20:00'])],
     site: {
       title: 'Offshore and compensation', subtitle: 'The offshore fleet and what replaced it.',
       groups: [
@@ -659,7 +668,7 @@ const DEFS: Def[] = [
       at('19:46', 'restored', 'Peak passed without load shedding.'),
       at('20:30', 'restored', 'Tranches 7 and 8 released.'),
     ],
-    figures: [fig('Margin at the peak', ['16:57', '−500 to −700 MW'], ['18:15', 'restored'], ['18:36', '≈ 600 MW']), fig('Load shedding', ['17:21', 'prepared, not active'], ['20:30', 'released'])],
+    figures: [fig('Margin at the peak', ['16:57', 'shortfall 500–700 MW'], ['18:15', 'restored'], ['18:36', '≈ 600 MW']), fig('Load shedding', ['17:21', 'prepared, not active'], ['20:30', 'released'])],
     site: {
       title: 'Adequacy at the evening peak', subtitle: 'Demand against supply, and the defence measures held in reserve.',
       groups: [
@@ -735,10 +744,14 @@ export const WINTER_STORM: Crisis = {
     at('20:47', 'underControl', 'Handover to the night shift at 21:00.'),
   ],
   figures: [
-    fig('Customers without power', ['13:45', '0'], ['16:24', 'counting'], ['16:44', '≈ 38,000'], ['17:09', '≈ 44,500'], ['18:00', '≈ 36,500'], ['18:31', '≈ 27,500'], ['18:42', '≈ 21,000'], ['19:02', '0']),
-    fig('Offshore lost', ['14:05', 'shutting down'], ['14:50', '1.9 GW'], ['19:20', '1.45 GW'], ['20:30', '1.2 GW']),
+    // Each DSO separately: the sources never give a total.
+    { ...FLUVIUS_OUT, label: 'Fluvius customers without power' },
+    RESA_OUT,
+    // The loss as corrected by offshore control (14:49), then the restart as reported (Teams 19:21, logging workbook 20:30).
+    fig('Offshore lost', ['14:05', 'shutting down'], ['14:49', '1.9 GW']),
+    fig('Offshore restart', ['19:21', '+450 MW restarting'], ['20:30', 'back to 1.1 GW']),
     fig('Imports', ['13:58', '1.2 GW'], ['18:15', '3.1 GW']),
-    fig('Load shedding', ['13:45', 'none'], ['17:21', 'prepared'], ['20:30', 'released']),
+    fig('Load shedding', ['17:21', 'prepared'], ['20:30', 'released']),
   ],
   incidents: INCIDENTS,
   actions: actionsFor('crisis'),
