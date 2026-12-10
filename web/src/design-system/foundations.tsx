@@ -159,7 +159,7 @@ export const foundations: DocEntry[] = [
           <div className="divide-y divide-border rounded-lg border border-border">
             {[
               ['--text-display · 28', 'text-display font-semibold', '14:38'],
-              ['--text-wordmark · 24', 'font-heading text-wordmark', 'Ultrahack'],
+              ['--text-wordmark · 24', 'font-heading text-wordmark', 'Axiom'],
               ['--text-title · 22', 'text-title font-semibold', 'Decisions'],
               ['--text-xl · 20', 'text-xl font-semibold', 'Detail title'],
               ['--text-lg · 18', 'text-lg font-semibold', 'Large label'],
