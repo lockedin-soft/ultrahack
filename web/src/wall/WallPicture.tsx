@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { DialogClose, DialogTitle } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
-import { IncidentMap } from '@/incident/IncidentMap';
+import { BelgiumMapSurface } from '@/map/BelgiumGridMap';
 import { cn } from '@/lib/utils';
 import { minutes } from '@/map/grid-adapter';
 import type { Attention, Channel, FigureId, Incident, Milestone, WallPicture } from './model';
@@ -111,15 +111,15 @@ function Weather({ picture }: PictureProps) {
 }
 
 function GridMap({ picture }: PictureProps) {
-  const marks = [...picture.map.lines, ...picture.map.stations].map(({ id, label, state }) => ({ id, label, state }));
+  const { highlights, lines, markers } = picture.map;
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       <div className="min-h-64 flex-1 full:min-h-0">
-        <IncidentMap data={picture.map} compact legend={false} showLineLabels label="Belgian high-voltage grid" />
+        <BelgiumMapSurface lines={lines} markers={markers} readOnly />
       </div>
-      {marks.length > 0 && <ul aria-label="Abnormal assets" className="flex flex-wrap gap-1">
-        {marks.map(({ id, label, state }) => (
-          <li key={id}><Badge shape="square" variant={state === 'out' ? 'out' : 'degraded'}>{label}</Badge></li>
+      {highlights.length > 0 && <ul aria-label="Abnormal assets" className="flex flex-wrap gap-1">
+        {highlights.map(({ id, label, status }) => (
+          <li key={id}><Badge shape="square" variant={status === 'alarm' ? 'out' : 'degraded'}>{label}</Badge></li>
         ))}
       </ul>}
     </div>

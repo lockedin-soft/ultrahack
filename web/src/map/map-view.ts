@@ -9,7 +9,7 @@ export type MapMarker = {
   secondaryLabel?: string;
   status: MapStatus;
   icon?: ReactNode;
-  onSelect: () => void;
+  onSelect?: () => void;
 };
 export type MapShape = {
   id: string;
@@ -75,7 +75,7 @@ function labelBox(side: Side, { x, y }: Point, w: number, h: number): Box {
   }
 }
 
-export function projectView(content: MapContent, camera: Camera, width: number, height: number, minZoom: number, maxZoom: number) {
+export function projectView(content: MapContent, camera: Camera, width: number, height: number, minZoom: number, maxZoom: number, clusterMarkers = true) {
   const depth = camera.zoom - minZoom;
   const { selected } = content;
   const project = (position: Pt): Point => {
@@ -87,7 +87,7 @@ export function projectView(content: MapContent, camera: Camera, width: number, 
     .filter((marker) => marker.id === selected?.id || onscreen(marker));
   const free = markers.filter(({ id }) => id !== selected?.id).sort((a, b) => severity[b.status] - severity[a.status]);
   const clusters: Cluster[] = [];
-  for (const lead of free) {
+  for (const lead of clusterMarkers ? free : []) {
     if (lead.hiddenAt) continue;
     const items = free.filter((marker) => !marker.hiddenAt &&
       Math.abs(marker.x - lead.x) < RADIUS && Math.abs(marker.y - lead.y) < RADIUS &&

@@ -1,44 +1,29 @@
-import { projectGridPoint, type IncidentMapData, type Point } from '@/incident/incident-map';
-import { clock, minutes, type GridData } from '@/map/grid-adapter';
+import { belgiumGrid } from '@/map/belgium-grid';
+import { clock, gridLines, minutes } from '@/map/grid-adapter';
 import { s1 } from './fixtures/syn-2027-s1';
-import type { Attention, Evidence, Figure, Incident, Outdated, State, WaitReport, WallSource } from './model';
-
-declare const __BELGIUM_MAP_DATA__: GridData;
-declare const __BELGIUM_MAP_BOUNDARIES__: Point[][];
-const boundaries = __BELGIUM_MAP_BOUNDARIES__.map((border) => border.map(projectGridPoint));
+import type { Attention, Evidence, Figure, Incident, Outdated, State, WaitReport, WallPicture, WallSource } from './model';
 
 const severity: Record<State, number> = { Out: 0, Earthed: 1, 'N-0': 2, Degraded: 3, Restored: 4 };
 const isOut = (state: State) => state === 'Out' || state === 'Earthed';
-const grid = __BELGIUM_MAP_DATA__;
-const projectedCircuits = grid.connections.map(({ coordinates, ...line }) => ({
-  ...line, points: coordinates.map(projectGridPoint),
-}));
 
-function mapAt(assets: Map<string, State>): IncidentMapData {
-  const lines: IncidentMapData['lines'][number][] = [];
-  const background: IncidentMapData['background'][number][] = [];
-
-  for (const { id, circuit, voltage, points } of projectedCircuits) {
+function mapAt(assets: Map<string, State>): WallPicture['map'] {
+  const highlights: WallPicture['map']['highlights'] = [];
+  const lines = gridLines(belgiumGrid.connections, ({ id, circuit }) => {
     const state = circuit && assets.get(circuit);
-    if (!state || state === 'Restored') {
-      if (voltage >= 150) background.push(points);
-      continue;
-    }
+    if (!state || state === 'Restored') return undefined;
     const label = `${circuit} · ${state}`;
-    lines.push({ id, label, points, state: isOut(state) ? 'out' : 'atRisk', note: label });
-  }
-
-  return {
-    lines,
-    background, boundaries,
-    focus: [0, 10, 270, 230],
-    stations: grid.stations.flatMap(({ id, label, position }): IncidentMapData['stations'][number][] => {
-      const state = assets.get(label);
-      return state && state !== 'Restored'
-        ? [{ id, label: `${label} · ${state}`, point: projectGridPoint(position), state: isOut(state) ? 'out' : 'atRisk', note: state }]
-        : [];
-    }),
-  };
+    const status = isOut(state) ? 'alarm' : 'warning';
+    highlights.push({ id, label, status });
+    return { status, tag: label };
+  });
+  const markers = belgiumGrid.stations.flatMap(({ id, label, position }) => {
+    const state = assets.get(label);
+    if (!state || state === 'Restored') return [];
+    const marker = { id, label: `${label} · ${state}`, status: isOut(state) ? 'alarm' as const : 'warning' as const };
+    highlights.push(marker);
+    return [{ ...marker, position }];
+  });
+  return { lines, markers, highlights };
 }
 
 export const mockWallSource: WallSource = {

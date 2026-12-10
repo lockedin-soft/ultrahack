@@ -12,10 +12,11 @@ import { CrisisClock, useCrisisClock, type ClockSpeed } from '@/incident/CrisisC
 import { IncidentScreen } from '@/incident/IncidentScreen';
 import { incidentMapData, type IncidentMapData } from '@/incident/incident-map';
 import { seconds } from '@/incident/model';
+import { belgiumGrid } from '@/map/belgium-grid';
 import { BelgiumGridMap, gridScenarios as scenarios } from '@/map/BelgiumGridMap';
 import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
-import { clock, minutes, type GridData } from '@/map/grid-adapter';
+import { clock, minutes } from '@/map/grid-adapter';
 import { WallMode } from '@/wall/WallMode';
 import { ActivityReplay } from './activity-placeholder';
 import { Wordmark } from './icons';
@@ -23,7 +24,6 @@ import { PLACEHOLDER as P } from './placeholder-data';
 import { WINTER_STORM as CRISIS } from './winter-storm/crisis';
 import { PEOPLE, personId, REVIEWERS, SEED_EVENTS } from './winter-storm/reviews';
 
-declare const __BELGIUM_MAP_DATA__: GridData;
 const CRISIS_START = seconds(CRISIS.start);
 const CRISIS_END = seconds(CRISIS.end);
 
@@ -67,8 +67,8 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const clockMinute = Math.floor(now / 60);
   // Map pictures change once a minute at most, so they are computed per minute of the clock.
   const crisisMaps: Record<string, IncidentMapData> = useMemo(() => ({
-    all: incidentMapData(__BELGIUM_MAP_DATA__, CRISIS.scenarioId, clockMinute),
-    ...Object.fromEntries(CRISIS.incidents.map((item) => [item.id, incidentMapData(__BELGIUM_MAP_DATA__, CRISIS.scenarioId, clockMinute, item.mapAssets)])),
+    all: incidentMapData(belgiumGrid, CRISIS.scenarioId, clockMinute),
+    ...Object.fromEntries(CRISIS.incidents.map((item) => [item.id, incidentMapData(belgiumGrid, CRISIS.scenarioId, clockMinute, item.mapAssets)])),
   }), [clockMinute]);
   // Conflict reviews: the dataset's seeded events plus what people add here, applied to the crisis once a minute of the clock.
   const userEvents = useReviewEvents();

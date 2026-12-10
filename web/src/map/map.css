@@ -122,3 +122,13 @@
   background: repeating-linear-gradient(135deg, var(--swatch-color) 0 1px, var(--card) 1px calc(var(--spacing) * 0.875));
 }
 }
+
+.interactive-map[data-read-only] :is(.map-surface, .map-gl, .maplibregl-canvas-container, .maplibregl-canvas) {
+  touch-action: auto;
+  pointer-events: none;
+}
+.interactive-map[data-read-only] .map-line-tag {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-shadow: 0 0 calc(var(--spacing) * 0.75) var(--background), 0 0 calc(var(--spacing) * 0.75) var(--background);
+}

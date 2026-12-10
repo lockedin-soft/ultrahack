@@ -1,4 +1,4 @@
-import type { IncidentMapData } from '@/incident/incident-map';
+import type { MapContent } from '@/map/map-view';
 
 export type Evidence<T> = { at: string; value: T; source: string };
 export type Figure = { label?: string; detail?: string } & (
@@ -28,7 +28,7 @@ export interface WallPicture {
   now: string;
   figures: Record<FigureId, Figure | undefined>;
   incidents: Incident[];
-  map: IncidentMapData;
+  map: Pick<MapContent, 'lines' | 'markers'> & { highlights: { id: string; label: string; status: 'alarm' | 'warning' }[] };
   weather: Record<string, Evidence<string> | undefined>;
   warning?: Evidence<string>;
   weatherBulletin?: Evidence<string>;

@@ -140,17 +140,30 @@ export function situationAt(scenario: ResolvedScenario, minute: number) {
   return situation;
 }
 
-export function incidentLines(connections: GridConnection[], situation: globalThis.Map<string, AssetSituation>, selectedCircuit?: string): MapLine[] {
-  const lines = connections.map(({ voltage, circuit, ...line }): MapLine => {
-    const asset = situation.get(line.id);
+/** Draw shared circuit geometry, voltage widths and parallel offsets in the grid overlay. */
+export function gridLines(
+  connections: GridConnection[],
+  highlight: (connection: GridConnection) => Pick<MapLine, 'status' | 'dash' | 'tag'> | undefined,
+  selectedCircuit?: string,
+): MapLine[] {
+  const lines = connections.map((connection): MapLine => {
+    const { voltage, circuit, ...line } = connection;
+    const accent = highlight(connection);
     const width = voltageWidth(voltage) + (selectedCircuit && circuit === selectedCircuit ? INVOLVED_EXTRA : 0);
-    if (!asset) return { ...line, status: 'unknown', width, muted: true };
+    if (!accent) return { ...line, status: 'unknown', width, muted: true };
+    const involved = accent.status === 'alarm' || accent.status === 'warning' || accent.status === 'normal';
+    return { ...line, ...accent, width: width + (involved ? INVOLVED_EXTRA : 0) };
+  });
+  return [...lines.filter(({ muted }) => muted), ...lines.filter(({ muted }) => !muted)];
+}
+
+export function incidentLines(connections: GridConnection[], situation: globalThis.Map<string, AssetSituation>, selectedCircuit?: string): MapLine[] {
+  return gridLines(connections, ({ id, circuit }) => {
+    const asset = situation.get(id);
+    if (!asset) return undefined;
     const look = stateLook[asset.state];
     const { label, disputed } = asset.change;
-    const involved = asset.state === 'out' || asset.state === 'atRisk' || asset.state === 'restored';
-    return { ...line, status: look.status, dash: look.dash, width: width + (involved ? INVOLVED_EXTRA : 0),
+    return { status: look.status, dash: look.dash,
       tag: [`${look.tag} ${circuit}`, label, disputed && '?'].filter(Boolean).join(' · ') };
-  });
-  // Involved lines are drawn last, on top of the background grid.
-  return [...lines.filter(({ muted }) => muted), ...lines.filter(({ muted }) => !muted)];
+  }, selectedCircuit);
 }

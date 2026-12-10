@@ -19,9 +19,10 @@ export type InteractiveMapProps = MapContent & {
   bounds: LonLatBox;
   views: MapViews;
   tilesUrl?: string;
-  fallbackBasemap?: { url: string; attribution: ReactNode };
-  legend: MapLegendEntry[];
-  onClose: () => void;
+  fallbackBasemap?: { url: string; attribution: { name: string; href: string } };
+  legend?: MapLegendEntry[];
+  onClose?: () => void;
+  readOnly?: boolean;
   tools?: ReactNode;
   children?: ReactNode;
 };
@@ -40,8 +41,8 @@ function moveMs(token: string, fallback: number) {
   return matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : cssDuration(token, fallback);
 }
 
-function cameraLimits(views: MapViews, width: number, height: number) {
-  const inset = { top: Math.min(space(16) + 0.03 * height, height / 3), bottom: 0.07 * height,
+function cameraLimits(views: MapViews, width: number, height: number, readOnly: boolean) {
+  const inset = { top: readOnly ? 0.04 * height : Math.min(space(16) + 0.03 * height, height / 3), bottom: 0.07 * height,
     left: 0.04 * width, right: 0.04 * width };
   const overview = fitCamera(views.overview, width, height, inset);
   const detail = fitCamera(views.detail, width, height, inset);
@@ -51,13 +52,14 @@ function cameraLimits(views: MapViews, width: number, height: number) {
 
 type Frame = { camera: Camera; width: number; height: number; minZoom: number; maxZoom: number };
 
-export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legend, onClose, tools, children, ...content }: InteractiveMapProps) {
+export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legend, onClose, tools, children, readOnly = false, ...content }: InteractiveMapProps) {
   const node = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
   const dragged = useRef(false);
   const [layer, setLayer] = useState<HTMLElement | null>(null);
   const [detailedBasemap, setDetailedBasemap] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [frame, setFrame] = useState<Frame | null>(null);
 
   useEffect(() => {
@@ -68,20 +70,28 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
     const [west, east, south, north] = bounds;
     const measure = () => ({ width: Math.max(1, container.clientWidth), height: Math.max(1, container.clientHeight) });
     let { width, height } = measure();
-    let limits = cameraLimits(views, width, height);
+    let limits = cameraLimits(views, width, height, readOnly);
     const { overview, minZoom, maxZoom } = limits;
-    const gl = new GlMap({
-      container, style: basemapStyle(undefined, fallbackBasemap?.url), center: [overview.lng, overview.lat], zoom: Math.max(overview.zoom, minZoom),
-      minZoom, maxZoom, maxBounds: [[west, south], [east, north]],
-      // At overview the viewport can be wider or taller than the extract. Keep its centre within the bounds
-      // while allowing the full configured view to fit at either aspect ratio.
-      transformConstrain: ({ lng, lat }, zoom) => ({
-        center: new LngLat(Math.min(east, Math.max(west, lng)), Math.min(north, Math.max(south, lat))),
-        zoom: Math.min(limits.maxZoom, Math.max(limits.minZoom, zoom)),
-      }),
-      attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, keyboard: false,
-      renderWorldCopies: false, fadeDuration: 0, trackResize: false,
-    });
+    setUnavailable(false);
+    let gl: GlMap;
+    try {
+      gl = new GlMap({
+        container, style: basemapStyle(undefined, fallbackBasemap?.url), center: [overview.lng, overview.lat], zoom: Math.max(overview.zoom, minZoom),
+        minZoom, maxZoom, maxBounds: [[west, south], [east, north]],
+        // At overview the viewport can be wider or taller than the extract. Keep its centre within the bounds
+        // while allowing the full configured view to fit at either aspect ratio.
+        transformConstrain: ({ lng, lat }, zoom) => ({
+          center: new LngLat(Math.min(east, Math.max(west, lng)), Math.min(north, Math.max(south, lat))),
+          zoom: Math.min(limits.maxZoom, Math.max(limits.minZoom, zoom)),
+        }),
+        interactive: !readOnly, attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, keyboard: false,
+        renderWorldCopies: false, fadeDuration: 0, trackResize: false,
+      });
+    } catch (error) {
+      console.warn('Map renderer unavailable.', error);
+      setUnavailable(true);
+      return;
+    }
     map.current = gl;
     gl.touchZoomRotate.disableRotation();
     gl.getCanvas().setAttribute('tabindex', '-1');
@@ -112,7 +122,7 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
       const size = measure();
       if (size.width === width && size.height === height) return;
       ({ width, height } = size);
-      limits = cameraLimits(views, width, height);
+      limits = cameraLimits(views, width, height, readOnly);
       resizing = true;
       try {
         gl.resize();
@@ -159,7 +169,7 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
       map.current = null;
       gl.remove();
     };
-  }, [bounds, views, tilesUrl, fallbackBasemap]);
+  }, [bounds, views, tilesUrl, fallbackBasemap, readOnly]);
 
   function zoomBy(step: number, token = '--duration-slow', fallback = 220) {
     const gl = map.current;
@@ -186,23 +196,29 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
     actions[event.key]();
   }
 
-  const view = frame && projectView(content, frame.camera, frame.width, frame.height, frame.minZoom, frame.maxZoom);
+  const view = frame && projectView(content, frame.camera, frame.width, frame.height, frame.minZoom, frame.maxZoom, !readOnly);
   const pixelsPerKm = frame ? pxPerKm(frame.camera) : 0;
   const scaleKm = [100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1].find((km) => km * pixelsPerKm <= space(30));
   const scalePx = (scaleKm ?? 0) * pixelsPerKm;
+  const attributions = fallbackBasemap && !detailedBasemap ? [fallbackBasemap.attribution] : [
+    { name: '© OpenStreetMap contributors', href: 'https://www.openstreetmap.org/copyright' },
+    { name: 'Protomaps', href: 'https://protomaps.com' },
+  ];
+
   return (
-    <section className="interactive-map" aria-label="Map">
-      <div ref={surface} className="map-surface" tabIndex={0} role="group" aria-roledescription="map"
-        aria-label="Map. Drag or use the arrow keys to move. Scroll, pinch or press plus and minus to zoom."
+    <section className="interactive-map" data-read-only={readOnly || undefined} aria-label="Map">
+      <div ref={surface} className="map-surface" tabIndex={readOnly ? undefined : 0} role="group" aria-roledescription="map"
+        aria-label={readOnly ? "Belgian high-voltage grid overview" : "Map. Drag or use the arrow keys to move. Scroll, pinch or press plus and minus to zoom."}
         onClickCapture={(event) => {
           if (dragged.current) { event.stopPropagation(); event.preventDefault(); }
-        }} onKeyDown={keys}>
+        }} onKeyDown={readOnly ? undefined : keys}>
         <div ref={node} className="map-gl" />
         {layer && view && createPortal(
-          <MapOverlay view={view} selected={content.selected} onClose={onClose} onZoom={flyTo}
+          <MapOverlay view={view} selected={readOnly ? undefined : content.selected} onClose={onClose} onZoom={flyTo} readOnly={readOnly}
             focusMap={() => surface.current?.focus()} width={frame.width} height={frame.height} />, layer)}
       </div>
-      <div className="map-tools">
+      {unavailable && <p role="status" className="absolute inset-0 grid place-items-center text-sm text-text-secondary">Map requires WebGL.</p>}
+      {!readOnly && !unavailable && <div className="map-tools">
         {tools}
         <div role="group" aria-label="Zoom" className="flex flex-col shadow-float">
           {/* ds-allow: the zoom pair is joined, so the inner corners are square. */}
@@ -212,22 +228,23 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
           <MapTip label="Zoom out"><Button data-slot="button" variant="outline" size="icon-lg" className="rounded-t-none border-t-0"
             onClick={() => zoomBy(-1)} disabled={!frame || frame.camera.zoom <= frame.minZoom + 0.01} aria-label="Zoom out"><MinusIcon /></Button></MapTip>
         </div>
-        <MapKey legend={legend} />
-      </div>
-      <div className="map-footer">
+        {legend && <MapKey legend={legend} />}
+      </div>}
+      {!unavailable && <div className="map-footer">
         <span className="flex items-center gap-1 whitespace-nowrap" aria-label="Map attribution">
-          {fallbackBasemap && !detailedBasemap ? fallbackBasemap.attribution : <>
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
-            <span aria-hidden="true">·</span>
-            <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>
-          </>}
+          {attributions.map(({ name, href }, index) => (
+            <span key={href}>
+              {index > 0 && <span aria-hidden="true">· </span>}
+              {readOnly ? name : <a href={href} target="_blank" rel="noopener">{name}</a>}
+            </span>
+          ))}
         </span>
         {scalePx > 0 && <span className="flex items-center gap-1 whitespace-nowrap tabular-nums">
           {scaleKm} km
           <span aria-hidden="true" className="h-1 border border-current border-t-0" style={{ width: scalePx }} />
         </span>}
-      </div>
-      {children && <div className="map-bottom">{children}</div>}
+      </div>}
+      {!readOnly && children && <div className="map-bottom">{children}</div>}
     </section>
   );
 }
@@ -239,10 +256,11 @@ function popupSide(x: number, y: number, width: number, height: number, room: nu
   return x > width / 2 ? 'left' : 'right';
 }
 
-function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }: {
+function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height, readOnly }: {
   view: ReturnType<typeof projectView>;
   selected: MapContent['selected'];
-  onClose: () => void;
+  onClose?: () => void;
+  readOnly: boolean;
   onZoom: (camera: Camera) => void;
   focusMap: () => void;
   width: number;
@@ -267,14 +285,15 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
       {view.markers.map((marker) => {
         const { id, x, y, hiddenAt, labelSide, label, secondaryLabel, showSecondary, onSelect, icon, status } = marker;
         const isSelected = id === selected?.id;
+        const tile = <span className="map-marker-tile" data-status={status} style={{ '--marker-color': statusColor[status] } as CSSProperties}>{icon}</span>;
         return (
           <div key={id} className={cn('mapmk', hiddenAt && 'mapmk-in')} inert={!!hiddenAt} aria-hidden={!!hiddenAt || undefined}
             style={{ left: x, top: y, zIndex: isSelected ? 'var(--z-map-marker-active)' : 'var(--z-map-area)',
               transform: hiddenAt ? `translate(${hiddenAt.x - x}px, ${hiddenAt.y - y}px) scale(.4)` : undefined }}>
-            <Pressable className="pin map-marker-pin" onClick={onSelect} aria-label={[label, secondaryLabel].filter(Boolean).join(', ')}
-              aria-expanded={isSelected}>
-              <span className="map-marker-tile" data-status={status} style={{ '--marker-color': statusColor[status] } as CSSProperties}>{icon}</span>
-            </Pressable>
+            {readOnly || !onSelect ? <span className="pin map-marker-pin" aria-hidden="true">{tile}</span> : (
+              <Pressable className="pin map-marker-pin" onClick={onSelect} aria-label={[label, secondaryLabel].filter(Boolean).join(', ')}
+                aria-expanded={isSelected}>{tile}</Pressable>
+            )}
             {labelSide && <span className="map-marker-label" data-side={labelSide} aria-hidden="true">
               {label}{showSecondary && <span>{secondaryLabel}</span>}
             </span>}
@@ -283,7 +302,7 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
       })}
       {view.clusters.map((cluster) => <ClusterPin key={cluster.id} cluster={cluster} onZoom={onZoom} />)}
       {selected && anchor && (
-        <Popover open onOpenChange={(open) => { if (!open) onClose(); }}>
+        <Popover open onOpenChange={(open) => { if (!open) onClose?.(); }}>
           <PopoverAnchor className="map-anchor" style={{ left: anchor.x, top: anchor.y }} />
           <PopoverContent variant="card" aria-label={selected.title} side={side} align={vertical ? 'center' : 'start'}
             sideOffset={CARD_SIDE_OFFSET} alignOffset={vertical ? 0 : CARD_ALIGN_OFFSET} sticky="always"
@@ -346,7 +365,7 @@ function ClusterPin({ cluster, onZoom }: { cluster: Cluster; onZoom: (camera: Ca
             </div>
             {items.map(({ id, label, status: itemStatus, onSelect }) =>
               <Button key={id} variant="ghost" className="w-full justify-start gap-2 px-3 text-ui text-foreground"
-                onClick={() => { setOpen(false); onSelect(); }}>
+                onClick={() => { setOpen(false); onSelect?.(); }}>
                 <span className="size-1.75 flex-none rounded-full" style={{ backgroundColor: statusColor[itemStatus] }} />{label}
               </Button>)}
           </PopoverContent>
