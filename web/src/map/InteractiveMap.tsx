@@ -234,8 +234,8 @@ function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }
     <div className="map-layer">
       {/* ds-allow: geographic paths use projected coordinates rather than icon assets. */}
       <svg aria-hidden="true" className="map-shapes">
-        {Array.from(view.paths, ([key, { segments, status, width, dash }]) => (
-          <path key={key} d={segments.join('')} {...LINE}
+        {Array.from(view.paths, ([key, { segments, status, width, dash, muted }]) => (
+          <path key={key} d={segments.join('')} {...LINE} className={muted ? 'map-shape-muted' : undefined}
             stroke={statusColor[status]} strokeWidth={width} strokeDasharray={dash} />
         ))}
       </svg>
@@ -352,10 +352,11 @@ function MapKey({ legend }: { legend: MapLegendEntry[] }) {
         className="w-auto max-w-[calc(100vw-(--spacing(10)))] gap-3 px-3.5 py-3">
         <h2 id={heading} className="m-0 text-sm font-semibold text-foreground">Legend</h2>
         <div className="map-key">
-          {legend.map(({ label, swatch, status }) => (
+          {legend.map(({ label, swatch, status, glyph, muted }) => (
             <span className="map-key-row" key={label}>
-              <span aria-hidden="true" className="map-key-swatch" data-swatch={swatch}
-                style={{ '--swatch-color': statusColor[status] } as CSSProperties} />{label}
+              <span aria-hidden="true" className="map-key-swatch" data-swatch={swatch} data-muted={muted || undefined}
+                style={{ '--swatch-color': statusColor[status] } as CSSProperties} />
+              {glyph && <span aria-hidden="true" className="map-key-glyph">{glyph}</span>}{label}
             </span>
           ))}
         </div>

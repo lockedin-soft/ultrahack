@@ -1,14 +1,15 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AppBar, AppBarLogo, AssistantButton, ContextSwitcher, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
 import { IncidentScreen } from '@/incident/IncidentScreen';
 import { InteractiveMap } from '@/map/InteractiveMap';
-import { bounds, legend, views, type adaptGrid } from '@/map/grid-adapter';
+import { MapTimeControl } from '@/map/MapTimeControl';
+import { bounds, clock, incidentLines, legend, minutes, situationAt, stateLook, views, type GridData } from '@/map/grid-adapter';
 import { Wordmark } from './icons';
 import { INCIDENT_PLACEHOLDER, PLACEHOLDER as P } from './placeholder-data';
 
 declare const __HAS_MAP_TILES__: boolean;
-declare const __BELGIUM_MAP_DATA__: ReturnType<typeof adaptGrid>;
-const { stations, ...mapContent } = __BELGIUM_MAP_DATA__;
+declare const __BELGIUM_MAP_DATA__: GridData;
+const { stations, connections, labels, scenarios } = __BELGIUM_MAP_DATA__;
 const stationsById = new Map(stations.map((station) => [station.id, station]));
 const tilesUrl = __HAS_MAP_TILES__ ? `${import.meta.env.BASE_URL}tiles/ultrahack.pmtiles` : undefined;
 
@@ -17,6 +18,12 @@ export function App() {
   const floating = screen === 'map';
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const station = selectedId ? stationsById.get(selectedId) : undefined;
+  const [scenarioId, setScenarioId] = useState(scenarios[0].id);
+  const scenario = scenarios.find(({ id }) => id === scenarioId) ?? scenarios[0];
+  const [minute, setMinute] = useState(minutes(scenario.initial));
+  const situation = useMemo(() => situationAt(scenario, minute), [scenario, minute]);
+  const lines = useMemo(() => incidentLines(connections, situation), [situation]);
+  const stationState = station && situation.get(station.id);
   const [context, setContext] = useState(P.context.primary.id);
   const [count, setCount] = useState(P.notifications.count);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -53,15 +60,41 @@ export function App() {
       />
       <main className={floating ? 'h-dvh' : 'min-h-0 flex-1'} aria-label={current.label}>
         {screen === 'map' && <InteractiveMap bounds={bounds} views={views} tilesUrl={tilesUrl}
-          {...mapContent} legend={legend}
-          markers={stations.map((item) => ({ ...item, onSelect: () => setSelectedId(item.id) }))}
+          labels={labels} lines={lines} areas={[]} legend={legend}
+          markers={stations.map((item) => {
+            const state = situation.get(item.id)?.state;
+            return { ...item, status: state ? stateLook[state].status : item.status, icon: state && stateLook[state].glyph,
+              onSelect: () => setSelectedId(item.id) };
+          })}
           selected={station && {
             id: station.id,
             title: station.label,
-            details: [station.station, station.municipality, `${station.voltage} kV`].filter(Boolean).join(' · '),
+            details: (
+              <>
+                {[station.station, station.municipality, `${station.voltage} kV`].filter(Boolean).join(' · ')}
+                {stationState && (
+                  <span className="mt-1.5 grid gap-0.5">
+                    <span className="font-medium text-foreground">
+                      {stateLook[stationState.state].tag} {stateLook[stationState.state].label} since {stationState.since}
+                    </span>
+                    <span>{stationState.change.note}</span>
+                    <span className="text-2xs wrap-anywhere text-muted-foreground">{stationState.change.source}</span>
+                  </span>
+                )}
+              </>
+            ),
             actions: [{ label: 'View details', onClick: () => console.info('map details', station.id) }],
           }}
-          onClose={() => setSelectedId(null)} />}
+          onClose={() => setSelectedId(null)}>
+          <MapTimeControl options={scenarios} value={scenario.id} label="Incident scenario" timeLabel="Time"
+            onValueChange={(id) => {
+              const next = scenarios.find((item) => item.id === id);
+              if (!next) return;
+              setScenarioId(id);
+              setMinute(minutes(next.initial));
+            }}
+            start={minutes(scenario.start)} end={minutes(scenario.end)} minute={minute} onMinuteChange={setMinute} format={clock} />
+        </InteractiveMap>}
         {screen === 'overview' && (
           <IncidentScreen incident={INCIDENT_PLACEHOLDER} selectedAsset={selectedAsset} onAssetSelect={setSelectedAsset} />
         )}

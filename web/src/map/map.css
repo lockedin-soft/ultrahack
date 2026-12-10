@@ -111,6 +111,10 @@
 .map-key-swatch { flex: none; width: calc(var(--spacing) * 4.5); }
 .map-key-swatch[data-swatch="line"] { height: calc(var(--spacing) * 0.75); background: var(--swatch-color); }
 .map-key-swatch[data-swatch="dash"] { border-top: var(--border-width-emphasis) dashed var(--swatch-color); }
+.map-key-swatch[data-muted] { opacity: 0.4; }
+.map-key-glyph { flex: none; width: calc(var(--spacing) * 3); margin-left: calc(var(--spacing) * -0.75); text-align: center; color: var(--foreground); font-weight: 600; }
+.map-key-glyph svg { width: calc(var(--spacing) * 3); height: calc(var(--spacing) * 3); }
+.interactive-map .map-shape-muted { opacity: 0.4; }
 .map-key-swatch[data-swatch="marker"] {
   width: calc(var(--spacing) * 3);
   height: calc(var(--spacing) * 3);

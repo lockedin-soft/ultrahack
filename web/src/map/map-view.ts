@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { fromScreen, toScreen, type Camera, type LonLatBox, type Pt } from './map-camera';
 
-export type MapStatus = 'normal' | 'warning' | 'alarm' | 'unknown';
+export type MapStatus = 'normal' | 'warning' | 'alarm' | 'info' | 'unknown';
 export type MapMarker = {
   id: string;
   position: Pt;
@@ -11,7 +11,18 @@ export type MapMarker = {
   icon?: ReactNode;
   onSelect: () => void;
 };
-export type MapShape = { id: string; coordinates: Pt[]; status: MapStatus; dash?: string };
+export type MapShape = {
+  id: string;
+  coordinates: Pt[];
+  status: MapStatus;
+  dash?: string;
+  /** Stroke width in screen pixels. */
+  width?: number;
+  /** Drawn faint, as background. */
+  muted?: boolean;
+  /** Shift in screen pixels to the right of the drawing direction, so that parallel lines sit side by side. */
+  offset?: number;
+};
 export type MapLine = MapShape & { tag?: string };
 export type MapLabel = { id: string; position: Pt; text: string; size: 'small' | 'medium' | 'large' };
 export type MapSelection = {
@@ -20,7 +31,7 @@ export type MapSelection = {
   details?: ReactNode;
   actions?: { label: string; onClick: () => void }[];
 };
-export type MapLegendEntry = { label: string; status: MapStatus; swatch: 'line' | 'dash' | 'marker' };
+export type MapLegendEntry = { label: string; status: MapStatus; swatch?: 'line' | 'dash' | 'marker'; glyph?: ReactNode; muted?: boolean };
 export type MapContent = {
   markers: MapMarker[];
   lines: MapLine[];
@@ -34,9 +45,10 @@ export const statusColor: Record<MapStatus, string> = {
   normal: 'var(--op-normal)',
   warning: 'var(--op-degraded)',
   alarm: 'var(--op-out)',
+  info: 'var(--op-info)',
   unknown: 'var(--op-unknown)',
 };
-const severity: Record<MapStatus, number> = { normal: 0, unknown: 1, warning: 2, alarm: 3 };
+const severity: Record<MapStatus, number> = { normal: 0, info: 1, unknown: 1, warning: 2, alarm: 3 };
 const RADIUS = 40;
 
 type Point = { x: number; y: number };
@@ -103,20 +115,19 @@ export function projectView(content: MapContent, camera: Camera, width: number, 
     taken.push(box);
     return true;
   });
-  const paths = new Map<string, { status: MapStatus; dash?: string; width: number; segments: string[] }>();
+  const paths = new Map<string, { status: MapStatus; dash?: string; width: number; muted: boolean; segments: string[] }>();
   function addPath(shape: MapShape, closed: boolean) {
     if (shape.coordinates.length < (closed ? 3 : 2)) return;
-    const width = closed ? 1.2 : 2.5;
+    const width = shape.width ?? (closed ? 1.2 : 2.5);
     const dash = shape.dash ?? (closed ? '3 3' : undefined);
-    const key = `${shape.status}:${dash ?? ''}:${width}`;
-    const points = shape.coordinates.map((position) => {
-      const { x, y } = project(position);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
+    const muted = !!shape.muted;
+    const key = `${shape.status}:${dash ?? ''}:${width}:${muted}`;
+    const points = offsetLine(shape.coordinates.map(project), shape.offset ?? 0)
+      .map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`);
     const segment = `M${points.join('L')}${closed ? 'Z' : ''}`;
     const path = paths.get(key);
     if (path) path.segments.push(segment);
-    else paths.set(key, { status: shape.status, dash, width, segments: [segment] });
+    else paths.set(key, { status: shape.status, dash, width, muted, segments: [segment] });
   }
   content.areas.forEach((area) => addPath(area, true));
   content.lines.forEach((line) => addPath(line, false));
@@ -154,6 +165,20 @@ export function projectView(content: MapContent, camera: Camera, width: number, 
     return [{ ...label, x, y }];
   });
   return { markers, clusters, paths, tags, labels, selected: visible.find(({ id }) => id === selected?.id) };
+}
+
+function offsetLine(points: Point[], offset: number): Point[] {
+  if (!offset) return points;
+  const normal = (a: Point, b: Point) => {
+    const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
+  };
+  return points.map((point, i) => {
+    const before = i > 0 ? normal(points[i - 1], point) : undefined;
+    const after = i < points.length - 1 ? normal(point, points[i + 1]) : undefined;
+    const n = before && after ? { x: (before.x + after.x) / 2, y: (before.y + after.y) / 2 } : before ?? after!;
+    return { x: point.x + n.x * offset, y: point.y + n.y * offset };
+  });
 }
 
 export function clusterLabel({ items }: Cluster) {
