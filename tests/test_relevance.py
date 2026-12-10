@@ -360,8 +360,20 @@ def select(answer, choice):
     ({"location": "Noord"}, "cross_region_safety", "yes_location"),
     ({"assigned_centre": "CC Noord"}, "cross_region_safety", "yes_assigned_centre"),
     ({"impact": 2500}, "cross_region_safety", "yes_impact"),
+    ({"impact": "2500"}, "cross_region_safety", "yes_impact"),
+    ({"asset": "station:north"}, "affected_scope", "sud_asset"),
+    ({"location": "North Test Station"}, "affected_scope", "both_location"),
+    ({"location": "Unlisted location"}, "affected_scope", "noord_location"),
+    ({"assigned_centre": "CC-Sud"}, "affected_scope", "noord_assigned_centre"),
+    ({"affected_scope": "noord"}, "shared_high_impact", "yes_affected_scope"),
+    ({"impact": "2500"}, "shared_high_impact", "yes_impact"),
+    ({"impact": "Noord"}, "shared_high_impact", "yes_impact"),
+    ({"asset": "station:north"}, "ccp", "direct_asset"),
+    ({"location": "Noord"}, "cci", "context_location"),
+    ({"assigned_centre": "CC Noord"}, "ccc", "direct_assigned_centre"),
+    ({"affected_scope": "noord"}, "regional_centre", "context_affected_scope"),
 ])
-def test_ingestion_rejects_unsupported_scope_or_safety_and_allows_retry(
+def test_ingestion_rejects_unsupported_choices_and_allows_retry(
     client, relevance_env, metadata, field, unsupported,
 ):
     metadata = {**metadata, "confirmation_status": "unconfirmed"}
@@ -390,6 +402,8 @@ def test_ingestion_rejects_unsupported_scope_or_safety_and_allows_retry(
     assert completed["policy_version"] == failed["policy_version"]
     assert completed["result"]["affected_scope"] == "unknown"
     assert completed["result"]["cross_region_safety"] is False
+    assert completed["result"]["shared_high_impact"] is False
+    assert set(completed["result"]["effective_central"].values()) == {"none"}
     assert completed["result"]["effective_regional"] == {"noord": "none", "sud": "none"}
     assert len(api(client, "GET", path)["assessments"]) == 1
     assert len(relevance_env.calls) == 2
@@ -501,6 +515,85 @@ def test_metadata_only_scope_is_snapshotted_for_decisions(client, relevance_env,
     latest, prior = api(client, "GET", route(identifier))["assessments"]
     assert latest["context"]["scope_references"] == expected
     assert prior["context"]["scope_references"] == {}
+
+
+@pytest.mark.parametrize("body", ["North Test Station", "2500"])
+def test_ingestion_bare_reference_or_number_cannot_support_relevance_or_overrides(client, relevance_env, body):
+    relevance_env.cases += ((body, ("none",) * 4, False, "unknown", False, ("none", "none")),)
+    upload = register_item(client, {}, body=body)
+    [identifier] = upload["record_ids"]
+    completed = api(client, "POST", route(identifier), params={"input_revision": upload["relevance"][identifier]})
+    assert completed["status"] == "completed"
+    [request] = relevance_env.calls
+    for team in TEAMS:
+        assert set(request["questions"][team]["criteria"]) == {"none", "none-insufficient"}
+    for question in ("shared_high_impact", "cross_region_safety"):
+        assert set(request["questions"][question]["criteria"]) == {"no", "no-insufficient"}
+
+
+def test_ingestion_limits_evidence_by_question_and_keeps_mapped_asset_and_outage(client, relevance_env):
+    metadata = {
+        "asset": "station:north",
+        "affected_scope": "noord",
+        "location": "Wallonia",
+        "assigned_centre": "CC-Sud",
+        "impact": CASES[3][0],
+        "confirmation_status": "unconfirmed",
+    }
+    upload = register_item(client, metadata, body=CASES[3][0])
+    [identifier] = upload["record_ids"]
+    path = route(identifier)
+    relevance_env.failure = lambda _, answers: select(answers["affected_scope"], "noord_asset")
+    completed = api(client, "POST", path, params={"input_revision": upload["relevance"][identifier]})
+    assert completed["status"] == "completed"
+
+    [request] = relevance_env.calls
+    criteria = {name: set(question["criteria"]) for name, question in request["questions"].items()}
+    team_choices = {"none", "context_e1", "context_impact", "direct_e1", "direct_impact"}
+    for team in TEAMS:
+        assert criteria[team] == team_choices
+    assert criteria["shared_high_impact"] == criteria["cross_region_safety"] == {"no", "yes_e1", "yes_impact"}
+    assert criteria["affected_scope"] == {
+        "unknown", "noord_e1", "sud_e1", "both_e1", "noord_impact", "sud_impact", "both_impact",
+        "noord_asset", "noord_affected_scope", "sud_location", "sud_assigned_centre",
+    }
+    stored = api(client, "GET", path)
+    assert stored["item"]["metadata"] == metadata
+    [assessment] = stored["assessments"]
+    result = assessment["result"]
+    assert result["affected_scope"] == "noord"
+    assert result["affected_scope_support"]["evidence"] == [{"metadata_field": "asset", "value": "station:north"}]
+    assert result["shared_high_impact"] is True
+    assert result["shared_high_impact_support"]["evidence"][0]["quote"] == CASES[3][0]
+    assert set(result["effective_central"].values()) == {"direct"}
+    assert result["effective_regional"] == {"noord": "direct", "sud": "none"}
+
+
+@pytest.mark.parametrize(("assets", "scope"), [
+    (["station:north", "station:south"], "both"),
+    (["station:north", "station:unlisted"], None),
+    ("shared station alias", None),
+])
+def test_ingestion_distinguishes_multiple_affected_assets_from_ambiguous_references(
+    client, relevance_env, assets, scope,
+):
+    client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
+        {"id": "station:extra-north", "type": "station", "aliases": ["shared station alias"], "region": "Flanders"},
+        {"id": "station:extra-south", "type": "station", "aliases": ["shared station alias"], "region": "Wallonia"},
+    ]}).raise_for_status()
+    upload = register_item(client, {"asset": assets}, body=CASES[9][0])
+    [identifier] = upload["record_ids"]
+    if scope:
+        relevance_env.failure = lambda _, answers: select(answers["affected_scope"], f"{scope}_asset")
+    completed = api(client, "POST", route(identifier), params={"input_revision": upload["relevance"][identifier]})
+    assert completed["status"] == "completed"
+    [request] = relevance_env.calls
+    choices = request["questions"]["affected_scope"]["criteria"]
+    assert {choice for choice in choices if choice.endswith("_asset")} == ({f"{scope}_asset"} if scope else set())
+    result = completed["result"]
+    assert result["affected_scope"] == "both"
+    expected = {"metadata_field": "asset", "value": assets} if scope else json.loads(request["input"])["evidence"]["e1"]
+    assert result["affected_scope_support"]["evidence"] == [expected]
 
 
 def test_malformed_reference_geography_does_not_block_registration(client, relevance_env):
