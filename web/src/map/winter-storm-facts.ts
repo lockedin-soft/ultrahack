@@ -14,6 +14,10 @@ type Fact = {
   property: string;
   value: FactValue;
   observed_at: string;
+  source_available_at?: string | null;
+  scope?: 'crisis' | 'service_area';
+  scope_label?: string | null;
+  approximate?: boolean;
 };
 
 export type ReportedFact = Fact & { fact_key: string };
@@ -33,10 +37,28 @@ export type FactEvidence = {
     impact?: string;
     message_id?: string;
     source_available_at?: string | null;
+    dashboard_figure?: { label?: string | null };
   };
 };
 
-export type FactSnapshot = { minute: number; validAt: string; facts: readonly ReportedFact[] };
+export type PressUpdate = {
+  id: string;
+  at: string;
+  kind: 'release' | 'statement' | 'answer';
+  status: 'sent' | 'draft';
+  to: string;
+  by: string;
+  title: string;
+  text?: string;
+  lang: 'en' | 'nl' | 'fr' | 'de' | null;
+};
+
+export type FactSnapshot = {
+  minute: number;
+  validAt: string;
+  facts: readonly ReportedFact[];
+  press: readonly PressUpdate[];
+};
 
 type FactConflict = {
   id: string;
@@ -67,28 +89,45 @@ export function reportSource(report: FactEvidence) {
   return report.provenance.attribution?.reported?.trim() || report.source_id;
 }
 
-async function requestFacts(validAt: string, signal: AbortSignal, factKey?: string) {
-  const query = new URLSearchParams({ scenario_id: scenarioId, projection_id: projectionId, valid_at: validAt, known_at: knownAt });
+export const scenarioTime = (date: string, minute: number) => new Date(`${date}T${clock(minute)}:00+01:00`).toISOString();
+export const replayQuery = (validAt: string) => new URLSearchParams({
+  scenario_id: scenarioId, projection_id: projectionId, valid_at: validAt, known_at: knownAt,
+});
+export const matchesReplayScope = (body: { scenario_id: string; projection_id: string }, validAt: string,
+                                    observationTime: string, knowledgeTime: string) =>
+  body.scenario_id === scenarioId && body.projection_id === projectionId &&
+  Date.parse(observationTime) === Date.parse(validAt) && Date.parse(knowledgeTime) === Date.parse(knownAt);
+
+export function incidentReplayPath() {
+  const url = new URL(factsPath, window.location.origin);
+  if (url.origin !== window.location.origin || !url.pathname.endsWith('/api/facts')) {
+    throw new Error('Incident replay requires a same-origin API path');
+  }
+  return url.pathname.replace(/\/facts$/, '/incidents');
+}
+
+async function requestFacts(validAt: string, signal: AbortSignal, factKey?: string, includePress = false) {
+  const query = replayQuery(validAt);
   if (factKey) query.set('fact_key', factKey);
+  if (includePress) query.set('include_press', 'true');
   const response = await fetch(`${factsPath}?${query}`, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
   });
   if (!response.ok) throw new Error('Reports unavailable');
   const body = await response.json();
-  if (body.scenario_id !== scenarioId || body.projection_id !== projectionId ||
-    Date.parse(body.observation_time) !== Date.parse(validAt) || Date.parse(body.knowledge_time) !== Date.parse(knownAt)) {
+  if (!matchesReplayScope(body, validAt, body.observation_time, body.knowledge_time)) {
     throw new Error('Unexpected replay scope');
   }
   return body;
 }
 
-export async function readWinterStormSnapshot(date: string, minute: number, signal: AbortSignal): Promise<FactSnapshot> {
+export async function readWinterStormSnapshot(date: string, minute: number, signal: AbortSignal, includePress = false): Promise<FactSnapshot> {
   // The exercise is in January, when Brussels uses UTC+01:00.
-  const validAt = new Date(`${date}T${clock(minute)}:00+01:00`).toISOString();
-  const body = await requestFacts(validAt, signal);
+  const validAt = scenarioTime(date, minute);
+  const body = await requestFacts(validAt, signal, undefined, includePress);
   if (!Array.isArray(body.facts)) throw new Error('Unexpected facts response');
-  return { minute, validAt, facts: body.facts };
+  return { minute, validAt, facts: body.facts, press: Array.isArray(body.press_updates) ? body.press_updates : [] };
 }
 
 export async function readStationEvidence(snapshot: FactSnapshot, subjectRef: string, signal: AbortSignal) {

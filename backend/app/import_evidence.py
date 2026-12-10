@@ -352,6 +352,14 @@ def _registered_history(conn: Connection, run_id: str, record: InputRecord, cont
            "current": available(record)}).mappings().all()
 
 
+def _workbook_row(record: InputRecord) -> dict:
+    return {
+        "record_id": record.id, "locator": record.locator, "body": record.body, "channel": record.channel,
+        "metadata": record.metadata, "path": record.path, "sha256": record.sha256,
+        "source_time_text": record.record.source_time_text,
+    }
+
+
 def _request(conn: Connection, run, record: InputRecord, context: list[InputRecord]):
     config = _config(conn, run["config_version"])
     refs = References(conn, run["config_version"], [record.scenario])
@@ -359,10 +367,7 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
     workbook = None
     action = None
     if record.channel == "logging":
-        row = {
-            "body": record.body, "channel": record.channel, "metadata": record.metadata, "path": record.path,
-            "sha256": record.sha256, "source_time_text": record.record.source_time_text,
-        }
+        row = _workbook_row(record)
         sources = IncidentSources(record.scenario, refs, {})
         action = sources.workbook_action(row)
         if not action and config["properties"].keys() & (ASSET_WORK_STATE_GUIDANCE.keys() | {"operating_status"}):
@@ -723,26 +728,34 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, histo
     retained_preparations = set()
     retained_press = False
     sourced_press = press_source(record, config)
+    recovery_scopes = {}
+    workbook_row = _workbook_row(record) if record.channel == "logging" and "operating_status" in config["properties"] else None
 
     def proposals_with_provenance():
         for candidate in candidates:
             shaped = remove_omitted_slots(candidate, document_contract) if native_tool else candidate
             for part in ((shaped,) if document_contract else candidate_parts(shaped)):
-                yield candidate, shaped, part, fallback_rule
+                yield candidate, shaped, part, fallback_rule, workbook
         # A literal source phrase is sufficient for this evidence-only interpretation.
         # Keep all proposals and rejections; add only an omitted plan.
         for selector in preparations:
             if selector not in retained_preparations:
                 candidate = {"span": selector, "kind": "work", "modality": "planned", "name": "work_update"}
-                yield candidate, candidate, candidate, "explicit-pdf-preparation-v1"
+                yield candidate, candidate, candidate, "explicit-pdf-preparation-v1", workbook
         if sourced_press and not retained_press:
             draft = sourced_press["status"] == "draft"
             candidate = {"kind": "communication", "line": sourced_press["line"],
                          "name": "proposed_communication" if draft else "source_report",
                          "modality": "planned" if draft else "asserted"}
-            yield candidate, candidate, candidate, "authored-press-envelope-v1"
+            yield candidate, candidate, candidate, "authored-press-envelope-v1", workbook
+        for scope in recovery_scopes.values():
+            identity = ("operating_status", scope.asset_id, dumps("in_service"), iso(scope.at))
+            if identity not in projected:
+                candidate = {"kind": "property", "modality": "observed", "name": "operating_status",
+                             "subject": scope.subject, "line": 1, "value": "in_service"}
+                yield candidate, candidate, candidate, "confirmed-workbook-restoration-v1", scope
 
-    for ordinal, (candidate, shaped, part, rule) in enumerate(proposals_with_provenance()):
+    for ordinal, (candidate, shaped, part, rule, candidate_workbook) in enumerate(proposals_with_provenance()):
         count += 1
         reason = result = claim_id = None
         encoded = dumps(candidate)
@@ -758,13 +771,17 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, histo
                 validate_document_candidate(part)
                 if (part["kind"], part["modality"], part["name"]) != ("communication", "planned", "proposed_communication"):
                     raise ValueError("draft wording requires planned communication evidence")
-            result = interpret(part, record, context, history, config, refs, workbook)
+            result = interpret(part, record, context, history, config, refs, candidate_workbook)
             if rule:
                 result["extraction_rule"] = rule
             for citation in (result["citation"], *result["context"]):
                 source = sources[citation["record_id"]]
                 citation.update(path=source.path, sha256=source.sha256)
             apply_grouping(conn, projection, record, result, config, result.pop("relay"))
+            if workbook_row and result["kind"] == "occurrence":
+                sources_policy = IncidentSources(record.scenario, refs, {})
+                for scope in sources_policy.workbook_recovery_scopes(workbook_row, result):
+                    recovery_scopes.setdefault(scope.asset_id, scope)
             retained_press |= bool(result.get("press_update"))
             if preparations and result["modality"] == "planned":
                 retained_preparations.add(result["citation"].get("span"))

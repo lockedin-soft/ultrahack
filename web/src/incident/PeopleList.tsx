@@ -32,8 +32,9 @@ export function PeopleList({ people, teamNames = TEAM_NAMES }: { people: readonl
                 </span>
                 <span className="grid min-w-0 flex-1">
                   <span className="truncate text-ui font-medium text-foreground">{person.name}</span>
-                  <span className="truncate text-2xs text-muted-foreground">
-                    {person.role}{person.organisation && person.organisation !== 'Elia' ? ` · ${person.organisation}` : ''}
+                  <span className="truncate text-2xs text-muted-foreground" title={person.assignment}>
+                    {[person.role, person.organisation !== 'Elia' ? person.organisation : '', person.assignment]
+                      .filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 {person.onSite && (

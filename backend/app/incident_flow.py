@@ -131,7 +131,11 @@ def replay(
         incident.reports.append(report)
         by_report[report.id] = incident
         for related in active:
-            if related is not incident and related.subjects.intersection(report.related_subjects):
+            if related is incident:
+                continue
+            if report.restores_supply and (restored := related.subjects.intersection(report.subjects)):
+                related.reports.append(replace(report, subjects=tuple(sorted(restored))))
+            if related.subjects.intersection(report.related_subjects):
                 incident.related_incident_ids.add(related.id)
                 related.related_incident_ids.add(incident.id)
     return incidents, decisions

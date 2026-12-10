@@ -42,6 +42,10 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
   const mapMeta = ownMap
     ? `${map.lines.length} circuits · ${map.stations.filter(({ state }) => state !== 'endpoint').length} stations`
     : 'No grid assets: whole crisis shown';
+  const site = incident.site;
+  const schematic = site
+    ? <SiteDiagram site={site} now={now} selected={siteSelection} onSelect={setSiteSelection} />
+    : <p className="p-1 text-muted-foreground">No site diagram is available.</p>;
 
   return (
     <article aria-labelledby="incident-title" className="font-display-scope flex min-h-full flex-col bg-background">
@@ -79,10 +83,10 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
               <PeopleList people={people} />
             </PreviewTile>
 
-            <PreviewTile id="tile-site" title={incident.site.title} icon={Workflow} meta="Schematic"
+            <PreviewTile id="tile-site" title={site?.title ?? 'Site diagram'} icon={Workflow} meta={site ? 'Schematic' : undefined}
               className="order-4 compact:col-span-2 full:col-span-2"
-              expanded={<div className="p-5"><SiteDiagram site={incident.site} now={now} selected={siteSelection} onSelect={setSiteSelection} /></div>}>
-              <div className="p-1"><SiteDiagram site={incident.site} now={now} selected={siteSelection} onSelect={setSiteSelection} /></div>
+              expanded={<div className="p-5">{schematic}</div>}>
+              <div className="p-1">{schematic}</div>
             </PreviewTile>
 
             <PreviewTile id="tile-conflicts" title="Conflicts" icon={GitFork} count={conflicts.open.length} countVariant="conflict-count"

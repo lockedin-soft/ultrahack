@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { AssetFacts } from './AssetFacts';
 import { InteractiveMap } from './InteractiveMap';
-import { bounds, incidentLines, legend, situationAt, stateLook, views, type GridData } from './grid-adapter';
+import { bounds, incidentLines, stateLook, views, type GridData } from './grid-adapter';
 import type { MapLegendEntry } from './map-view';
 import { reportedStatuses, type ReportedAsset } from './reported-assets';
 import type { useWinterStormFacts } from './use-winter-storm-facts';
@@ -11,7 +11,6 @@ import { reportTime } from './winter-storm-facts';
 declare const __HAS_MAP_TILES__: boolean;
 declare const __BELGIUM_MAP_DATA__: GridData;
 const { stations, connections, labels } = __BELGIUM_MAP_DATA__;
-export const gridScenarios = __BELGIUM_MAP_DATA__.scenarios;
 const stationsById = new Map(stations.map((station) => [station.id, station]));
 const fallbackBasemap = {
   url: `${import.meta.env.BASE_URL}belgium-basemap.geojson`,
@@ -39,26 +38,20 @@ const reportedLegend: MapLegendEntry[] = [
   { label: 'Station · no reported status', status: 'unknown', swatch: 'marker' },
 ];
 
-export function BelgiumGridMap({ scenario, minute, backend, selectedId, selectedCircuit, onSelect, children }: {
-  scenario: (typeof gridScenarios)[number];
-  minute: number;
-  backend?: ReturnType<typeof useWinterStormFacts> & { assets: ReadonlyMap<string, ReportedAsset> };
+export function BelgiumGridMap({ backend, selectedId, selectedCircuit, onSelect, children }: {
+  backend: ReturnType<typeof useWinterStormFacts> & { assets: ReadonlyMap<string, ReportedAsset> };
   selectedId?: string;
   selectedCircuit?: string;
   onSelect: (id: string | undefined) => void;
   children?: ReactNode;
 }) {
   const station = selectedId ? stationsById.get(selectedId) : undefined;
-  const usesBackend = Boolean(backend);
-  const fixtureSituation = useMemo(() => situationAt(scenario, minute), [scenario, minute]);
-  const situation = backend?.assets ?? fixtureSituation;
+  const situation = backend.assets;
   const lines = useMemo(() => incidentLines(connections, situation, selectedCircuit), [situation, selectedCircuit]);
-  const fixtureState = !usesBackend && station ? fixtureSituation.get(station.id) : undefined;
-  const reportedState = station && backend?.assets.get(station.id);
-  const stationState = fixtureState ?? reportedState;
+  const stationState = station && situation.get(station.id);
   return (
     <InteractiveMap bounds={bounds} views={views} tilesUrl={tilesUrl} fallbackBasemap={fallbackBasemap}
-      labels={labels} lines={lines} areas={[]} legend={usesBackend ? reportedLegend : legend}
+      labels={labels} lines={lines} areas={[]} legend={reportedLegend}
       markers={stations.map((item) => {
         const state = situation.get(item.id)?.state;
         return { ...item, status: state ? stateLook[state].status : item.status, icon: state && stateLook[state].glyph,
@@ -76,17 +69,15 @@ export function BelgiumGridMap({ scenario, minute, backend, selectedId, selected
               <>
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <Badge variant={statusBadge[stationState.state]} shape="square" weight="strong">
-                    {reportedState?.label ?? stateLook[stationState.state].label}
+                    {stationState.label}
                   </Badge>
                   <span className="text-xs text-text-secondary tabular-nums">
-                    {reportedState ? `Observed ${reportTime(reportedState.observedAt)}` : `Since ${fixtureState?.since}`}
+                    Observed {reportTime(stationState.observedAt)}
                   </span>
                 </div>
-                {fixtureState && <p>{fixtureState.change.note}</p>}
               </>
             )}
-            <AssetFacts key={`${scenario.id}:${station.id}`} subjectRef={station.subjectRef}
-              {...(backend ? { snapshot: backend.snapshot, failed: backend.failed } : { scenario, minute })} />
+            <AssetFacts key={station.id} subjectRef={station.subjectRef} snapshot={backend.snapshot} failed={backend.failed} />
           </div>
         ),
       }}

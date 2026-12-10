@@ -35,9 +35,9 @@ export function SiteDiagram({ site, now, selected, onSelect, compact = false }: 
   const all = [...site.groups.flatMap(({ nodes: n }) => n), ...(site.utilities?.nodes ?? [])];
   const stateOf = (id: string) => {
     const node = all.find((n) => n.id === id);
-    return node ? nodeStateAt(node, now).state : 'unknown';
+    return node ? nodeStateAt(node, now)?.state ?? 'unknown' : 'unknown';
   };
-  const stateKey = all.map((node) => nodeStateAt(node, now).state).join();
+  const stateKey = all.map((node) => nodeStateAt(node, now)?.state ?? 'unknown').join();
 
   useLayoutEffect(() => {
     const element = frame.current;
@@ -90,7 +90,7 @@ export function SiteDiagram({ site, now, selected, onSelect, compact = false }: 
   };
 
   const renderNode = (node: SiteNode) => {
-    const { state, status, detail } = nodeStateAt(node, now);
+    const { state, status, detail } = nodeStateAt(node, now) ?? { state: 'unknown', status: 'Not recorded', detail: undefined };
     const tone = stateTone[state];
     const active = node.id === selected;
     return (
@@ -152,8 +152,8 @@ export function SiteDiagram({ site, now, selected, onSelect, compact = false }: 
       </div>
       {!compact && (
         <p role="status" className="min-h-10 border-t pt-3 text-ui text-muted-foreground">
-          {selectedNode && selectedState
-            ? <><strong className="font-semibold text-foreground">{selectedNode.label}</strong> · <span className={stateTone[selectedState.state].text}>{stateTone[selectedState.state].label}</span> · {selectedState.status}{selectedState.detail && <> · {selectedState.detail}</>}</>
+          {selectedNode
+            ? <><strong className="font-semibold text-foreground">{selectedNode.label}</strong> · <span className={stateTone[selectedState?.state ?? 'unknown'].text}>{selectedState?.status ?? 'Not recorded'}</span>{selectedState?.detail && <> · {selectedState.detail}</>}</>
             : 'Select a part to see its state. The schematic follows the crisis clock.'}
         </p>
       )}

@@ -141,6 +141,16 @@ def _fact_value(value):
     return value
 
 
+def rejects_other_power(qualifier: str, value) -> bool:
+    """A correction can reject a different reading without qualifying its own value."""
+    alternate = re.fullmatch(rf"(?:not|pas|niet)\s+{_POWER}", qualifier.strip(), re.I)
+    if alternate is None or type(value) not in {int, float}:
+        return False
+    amount = Decimal(alternate["number"].replace(",", "."))
+    mw = amount * (1000 if alternate["unit"].casefold() == "gw" else 1)
+    return mw != Decimal(str(value))
+
+
 def figure_evidence(name: str, value, line: str, quote: str) -> tuple[bool, object, bool]:
     """Check the value against cited evidence and normalize a verbatim power unit."""
     if type(value) not in {int, float, str}:

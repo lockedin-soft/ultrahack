@@ -10,7 +10,7 @@ import { SOURCE_ICON } from '@/incident/TimelineLog';
 import { cn } from '@/lib/utils';
 import type { ReportedFact } from '@/map/winter-storm-facts';
 import { valueText, type ActivityFact } from './winter-storm/backend-replay';
-import type { FactReport } from './winter-storm/facts';
+import type { FactReport } from './winter-storm/backend-replay';
 
 const sourceLabels: Record<SourceKind, string> = {
   log: 'Report', action: 'Action', chat: 'Chat', email: 'Email', call: 'Call',

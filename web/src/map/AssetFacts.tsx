@@ -2,9 +2,6 @@ import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import scenarioClaims from '../../../data/ontology/scenario-claims.json';
-import { minutes } from './grid-adapter';
-import type { Scenario } from './incident-timeline';
 import { readStationEvidence, reportSource, reportTime, sourceTime, type FactEvidence, type FactSnapshot, type FactValue } from './winter-storm-facts';
 
 const propertyLabels: Record<string, string> = {
@@ -12,28 +9,6 @@ const propertyLabels: Record<string, string> = {
   operating_status: 'Operating status',
   interrupted_load_mw: 'Interrupted load (MW)',
 };
-
-const reporterNames: Record<string, string> = {
-  'michiel.de.smet@elia.example': 'Michiel De Smet',
-  'kristof.aerts@elia.example': 'Kristof Aerts',
-};
-
-const exerciseDateTime = new Intl.DateTimeFormat('sv-SE', {
-  dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Brussels',
-});
-
-function fixtureReports(scenario: Pick<Scenario, 'id' | 'date'>, subjectRef: string, minute: number): FactEvidence[] {
-  return scenarioClaims.flatMap((claim, index) => {
-    if (claim.subject_ref !== subjectRef || claim.scenario_id !== `SYN-2027-${scenario.id}`) return [];
-    const availableAt = Math.max(Date.parse(claim.recorded_at), Date.parse(claim.observed_at));
-    const [date, time] = exerciseDateTime.format(new Date(availableAt)).split(' ');
-    if (date > scenario.date || (date === scenario.date && minutes(time) > minute)) return [];
-    return [{ ...claim, id: String(index), subject_id: claim.subject_ref, provenance: {
-      ...claim.provenance, source_available_at: claim.recorded_at,
-      attribution: { reported: reporterNames[claim.source_id] },
-    } }];
-  });
-}
 
 function formatValue(value: FactValue) {
   if (value === null) return 'Unknown';
@@ -59,7 +34,7 @@ function StationReports({ snapshot, subjectRef }: { snapshot: FactSnapshot; subj
   return <ReportList reports={reports} />;
 }
 
-function ReportList({ reports, logged }: { reports: FactEvidence[]; logged?: boolean }) {
+function ReportList({ reports }: { reports: FactEvidence[] }) {
   if (!reports.length) return <p className="text-muted-foreground">No reported facts at this replay time.</p>;
 
   const groups = new Map<string, FactEvidence[]>();
@@ -77,7 +52,7 @@ function ReportList({ reports, logged }: { reports: FactEvidence[]; logged?: boo
         const reportedAt = sourceTime(report);
         const timestamp = reportedAt ?? report.observed_at;
         const source = reportSource(report);
-        const timeLabel = logged ? 'Logged' : reportedAt ? 'Source time' : 'Observed';
+        const timeLabel = reportedAt ? 'Source time' : 'Observed';
         return (
           <li key={key} className="grid gap-1.5 rounded-md border bg-card p-2.5">
             <dl className="grid gap-1">
@@ -104,24 +79,14 @@ function ReportList({ reports, logged }: { reports: FactEvidence[]; logged?: boo
   );
 }
 
-type AssetFactsProps = {
-  subjectRef: string;
-} & (
-  | { snapshot?: FactSnapshot; failed: boolean }
-  | { scenario: Pick<Scenario, 'id' | 'date'>; minute: number }
-);
-
-export function AssetFacts(props: AssetFactsProps) {
+export function AssetFacts({ subjectRef, snapshot, failed }: { subjectRef: string; snapshot?: FactSnapshot; failed: boolean }) {
   const [open, setOpen] = useState(false);
-  const { subjectRef } = props;
   let content;
   if (open) {
-    if ('scenario' in props) {
-      content = <ReportList reports={fixtureReports(props.scenario, subjectRef, props.minute)} logged />;
-    } else if (props.snapshot) {
-      content = <StationReports snapshot={props.snapshot} subjectRef={subjectRef} />;
+    if (snapshot) {
+      content = <StationReports snapshot={snapshot} subjectRef={subjectRef} />;
     } else {
-      content = <p role="status" className="text-muted-foreground">{props.failed ? 'Reported facts are unavailable.' : 'Loading reported facts…'}</p>;
+      content = <p role="status" className="text-muted-foreground">{failed ? 'Reported facts are unavailable.' : 'Loading reported facts…'}</p>;
     }
   }
   return (

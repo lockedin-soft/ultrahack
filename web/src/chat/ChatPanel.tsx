@@ -35,7 +35,7 @@ export type ChatPanelProps = {
     sources: string;
   };
   suggestions: readonly string[];
-  onAsk: (question: string, signal: AbortSignal) => Promise<ChatAnswer>;
+  onAsk?: (question: string, signal: AbortSignal) => Promise<ChatAnswer>;
 };
 
 type Turn = { id: number; question: string; answer?: ChatAnswer; failed?: boolean };
@@ -55,7 +55,7 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
 
   async function send(question: string) {
     const trimmed = question.trim();
-    if (!trimmed || request.current) return;
+    if (!onAsk || !trimmed || request.current) return;
 
     const id = nextId.current++;
     const controller = new AbortController();
@@ -123,7 +123,7 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
               <InputGroupInput type="text" value={text} onChange={(event) => setText(event.target.value)} maxLength={500}
                 placeholder={labels.placeholder} aria-label={labels.input} className="h-full pl-3 text-ui narrow:text-ui" />
               <InputGroupAddon align="inline-end" className="pr-1.5 has-[>button]:mr-0">
-                <InputGroupButton type="submit" variant="default" size="icon-sm" disabled={busy || !text.trim()} aria-label={labels.send}>
+                <InputGroupButton type="submit" variant="default" size="icon-sm" disabled={!onAsk || busy || !text.trim()} aria-label={labels.send}>
                   <SendIcon className="size-4.5" />
                 </InputGroupButton>
               </InputGroupAddon>

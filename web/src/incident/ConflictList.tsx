@@ -1,9 +1,8 @@
-import { ChevronDown, CircleCheck, GitFork } from 'lucide-react';
+import { ChevronDown, GitFork } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
-import { conflictAt } from './conflict-review';
 import { conflictsAt, type IncidentConflict } from './model';
 import { useReviews } from './review-context';
 
@@ -41,10 +40,7 @@ export function ConflictList({ conflicts, now, open = false }: { conflicts: read
 }
 
 function ConflictCard({ conflict, open = false, settled = false }: { conflict: IncidentConflict; open?: boolean; settled?: boolean }) {
-  const { events, people, now, actingAs, openConflict } = useReviews();
-  const state = conflictAt(conflict, events, people, now);
-  const lead = !conflict.backend && Boolean(people.get(actingAs)?.lead);
-  const reopened = !settled && state.resolutions.length > 0;
+  const { openConflict } = useReviews();
   return (
     <Collapsible defaultOpen={open} className={cn('group/conflict rounded-md border bg-card', settled ? 'border-border' : 'border-iq-conflict/40')}>
       <div className="flex items-start gap-3 p-3">
@@ -56,7 +52,7 @@ function ConflictCard({ conflict, open = false, settled = false }: { conflict: I
           <div className="flex items-start justify-between gap-2">
             <p className="text-ui font-semibold text-foreground">{conflict.subject}</p>
             <Badge variant={settled ? 'unknown' : 'conflict'} shape="square" size="tag" className="shrink-0">
-              {settled ? `Resolved ${conflict.resolvedAt}` : reopened ? 'Reopened' : 'Unresolved'}
+              {settled ? `Resolved ${conflict.resolvedAt}` : 'Unresolved'}
             </Badge>
           </div>
           <p className="mt-0.5 text-2xs text-muted-foreground">{conflict.property}</p>
@@ -68,12 +64,9 @@ function ConflictCard({ conflict, open = false, settled = false }: { conflict: I
           {settled && conflict.resolution && (
             <p className="mt-1.5 text-xs text-text-tertiary">{conflict.resolution}{conflict.resolvedBy && <span className="text-muted-foreground"> · by {conflict.resolvedBy}</span>}</p>
           )}
-          {state.reopenedBy && (
-            <p className="mt-2 text-2xs text-iq-conflict">Reopened at <span className="t">{state.reopenedBy.at}</span>: {state.reopenedBy.source} reports {state.reopenedBy.value}.</p>
-          )}
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             <Button variant={settled ? 'outline' : 'secondary'} size="xs" onClick={() => openConflict(conflict.id)}>
-              {settled ? <>History</> : lead ? <><CircleCheck />Resolve</> : <>Open</>}
+              {settled ? 'History' : 'Open'}
             </Button>
             <CollapsibleTrigger asChild>
               <Button variant="outline" size="xs">

@@ -1,9 +1,22 @@
 import type { Crisis, IncidentConflict, LogEntry } from '@/incident/model';
 import type { gridSubjects } from '@/map/reported-assets';
 import { reportSource, reportTime, sourceTime, type FactDetail, type FactEvidence, type FactValue } from '@/map/winter-storm-facts';
-import type { FactReport } from './facts';
+export type FactReport = {
+  id: string;
+  at: string;
+  kind: LogEntry['kind'];
+  source: string;
+  message: string;
+  reporter?: string;
+  hidden?: boolean;
+};
 
 const exerciseDate = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeZone: 'Europe/Brussels' });
+
+function subjectLabel(report: FactEvidence, subjects: ReturnType<typeof gridSubjects>) {
+  return subjects.get(report.subject_id)?.label ?? report.provenance.dashboard_figure?.label ??
+    (report.subject_id.startsWith('crisis:') ? 'Crisis' : report.subject_id.startsWith('service_area:') ? 'Service area' : 'Grid asset');
+}
 
 function visibleClock(at: string, date: string) {
   const timestamp = Math.ceil(Date.parse(at) / 60_000) * 60_000;
@@ -38,7 +51,7 @@ export function activityFactsFromHistory(date: string, history: readonly FactDet
   return history.flatMap((detail) => {
     const example = detail.evidence[0];
     if (!example) return [];
-    const subject = subjects.get(example.subject_id)?.label ?? 'Asset';
+    const subject = subjectLabel(example, subjects);
     const property = example.property.replaceAll('_', ' ');
     const reports = detail.evidence.flatMap((report): FactReport[] => {
       const at = visibleClock(observedTime(report), date);
@@ -71,7 +84,7 @@ export function withBackendReports(
       const subject = subjects.get(report.subject_id);
       const property = report.property.replaceAll('_', ' ');
       log.push({ assetId: subject?.id, entry: {
-        id: report.id, at, title: `${subject?.label ?? 'Asset'} · ${property} · ${valueText(report.value)}`,
+        id: report.id, at, title: `${subjectLabel(report, subjects)} · ${property} · ${valueText(report.value)}`,
         kind: reportKind(report),
         original: report.provenance.citation?.quote,
         source: reportSource(report),
@@ -86,7 +99,7 @@ export function withBackendReports(
         value: valueText(report.value), source: reportSource(report),
       });
       conflicts.push({ assetId: subject?.id, conflict: {
-        id: pair.id, subject: subject?.label ?? 'Asset', property: pair.sides[0].property.replaceAll('_', ' '),
+        id: pair.id, subject: subjectLabel(pair.sides[0], subjects), property: pair.sides[0].property.replaceAll('_', ' '),
         reports: [toReport(pair.sides[0]), toReport(pair.sides[1])], openedAt, backend: true,
         resolvedAt: pair.resolution ? visibleClock(pair.resolution.valid_at, crisis.date) : undefined,
         resolution: pair.resolution?.reason,
@@ -101,9 +114,12 @@ export function withBackendReports(
     const assets = members.get(incident.id);
     const related = conflicts.filter(({ assetId }) => assetId && assets?.has(assetId)).map(({ conflict }) => conflict);
     related.forEach(({ id }) => linkedConflicts.add(id));
+    const facts = log.filter(({ assetId }) => assetId && assets?.has(assetId)).map(({ entry }) => entry);
     return { ...incident, conflicts: related,
-      log: log.filter(({ assetId }) => assetId && assets?.has(assetId)).map(({ entry }) => entry) };
+      log: [...incident.log, ...facts].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)) };
   });
-  return { ...crisis, incidents, log: log.map(({ entry }) => entry),
+  const allReports = new Map([...incidents.flatMap(({ log: entries }) => entries), ...log.map(({ entry }) => entry)]
+    .map((entry) => [entry.id, entry]));
+  return { ...crisis, incidents, log: [...allReports.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)),
     conflicts: conflicts.map(({ conflict }) => conflict).filter(({ id }) => !linkedConflicts.has(id)) };
 }
