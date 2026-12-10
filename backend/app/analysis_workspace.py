@@ -125,10 +125,10 @@ def _provider() -> Callable:
         payload = {
             "model": model, "messages": messages, "tools": TOOL_DEFINITIONS, "max_tokens": 1600,
             "tool_choice": {"type": "function", "function": {"name": "present"}} if final else "auto",
-            "parallel_tool_calls": False,
+            "provider": {"require_parameters": True, "zdr": True, "data_collection": "deny"},
         }
         if provider:
-            payload["provider"] = {"order": [provider], "allow_fallbacks": False, "require_parameters": True}
+            payload["provider"].update(order=[provider], allow_fallbacks=False)
         try:
             response = post(
                 "https://openrouter.ai/api/v1/chat/completions",
@@ -223,7 +223,10 @@ def investigate(engine: Engine, question: Question, *, complete: Callable | None
             messages.append({"role": "assistant", "content": message.get("content") or ""})
             messages.append({"role": "user", "content": "Call a read tool or finish with the present tool."})
             continue
-        messages.append({"role": "assistant", "content": message.get("content"), "tool_calls": calls})
+        turn = {"role": "assistant", "content": message.get("content"), "tool_calls": calls}
+        if details := message.get("reasoning_details"):
+            turn["reasoning_details"] = details
+        messages.append(turn)
         for call in calls:
             try:
                 function = call["function"]
