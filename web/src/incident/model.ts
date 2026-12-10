@@ -1,0 +1,217 @@
+/*
+  The crisis and incident view model, and how to read it at one moment of the crisis clock.
+  Every fact carries the time it became known (`at`, "HH:MM" on the crisis day), so every screen can be
+  replayed: the Dashboard and an incident show only what was known at the clock's time.
+  Components take everything through props; the data comes from app/winter-storm/.
+*/
+import type { AssetState } from '@/map/incident-timeline';
+
+/** A time on the crisis day, "HH:MM", local to the crisis. */
+export type Clock = string;
+export type StateKey = AssetState | 'normal' | 'unknown';
+export type Lang = 'en' | 'nl' | 'fr';
+
+/** Where an entry came from. It picks the icon in the log. */
+export type SourceKind = 'log' | 'action' | 'chat' | 'call' | 'email' | 'transcript' | 'note' | 'social' | 'press';
+
+export type LogEntry = {
+  id: string;
+  at: Clock;
+  /** In English. */
+  title: string;
+  /** The text as written, when it was not in English. */
+  original?: string;
+  lang?: Lang;
+  /** Who or what reported it, for example "CCNO · logging" or "WhatsApp · Elia - Brandweer E40 Nevele". */
+  source: string;
+  sender?: string;
+  kind: SourceKind;
+  /** A logged fact that another source reports differently. */
+  disputed?: boolean;
+  /** A row hidden in the logging workbook. */
+  hidden?: boolean;
+};
+
+export type ActionStatus = 'waiting-parts' | 'waiting-response' | 'in-progress' | 'blocked' | 'planned';
+
+export type IncidentAction = {
+  id: string;
+  at: Clock;
+  title: string;
+  /** The crisis cell that owns it. */
+  owner: string;
+  status: ActionStatus;
+  closedAt?: Clock;
+  due?: string;
+  detail?: string;
+};
+
+export type Person = { id: string; name: string; role: string; team: string; organisation: string; onSite: boolean; firstAt: Clock };
+
+export type ConflictReport = { value: string; source: string; at: Clock };
+export type IncidentConflict = {
+  id: string;
+  subject: string;
+  property: string;
+  reports: readonly [ConflictReport, ConflictReport];
+  impact?: string;
+  suggestion?: string;
+  resolvedAt?: Clock;
+  resolution?: string;
+};
+
+export type NodeState = { at: Clock; state: StateKey; status: string; detail?: string };
+export type SiteNode = {
+  id: string;
+  label: string;
+  /** A short code at the top right, for example "TR2" or "BB1". */
+  code?: string;
+  /** The node's state over time. Before the first entry the node shows its first state. */
+  states: readonly NodeState[];
+  /** A line that leaves the site from this node, drawn as a leader with this label. */
+  exit?: string;
+};
+export type SiteGroup = { id: string; label: string; nodes: readonly SiteNode[] };
+export type SiteSchema = {
+  title: string;
+  subtitle?: string;
+  /** Left to right in the direction of the power flow. */
+  groups: readonly SiteGroup[];
+  /** A row under the main groups: utilities, safety, people and kit on site. */
+  utilities?: SiteGroup;
+  /** Connections between nodes, drawn as right-angled lines. */
+  links: readonly (readonly [string, string])[];
+};
+
+export type Figure = { label: string; points: readonly { at: Clock; value: string }[] };
+export type Phase = { at: Clock; state: StateKey; text: string };
+
+export type Incident = {
+  id: string;
+  /** The tab in the logging workbook. */
+  tab: string;
+  number: number;
+  title: string;
+  location: string;
+  region: 'North' | 'South' | 'National';
+  kind: 'line' | 'substation' | 'system';
+  description: string;
+  /** Assets of the map scenario that belong to this incident, by circuit ID or station name. */
+  mapAssets: readonly string[];
+  phases: readonly Phase[];
+  /** When the logging tab was marked green (solved). */
+  solvedAt?: Clock;
+  figures: readonly Figure[];
+  log: readonly LogEntry[];
+  actions: readonly IncidentAction[];
+  conflicts: readonly IncidentConflict[];
+  people: readonly Person[];
+  site: SiteSchema;
+};
+
+export type Crisis = {
+  id: string;
+  scenarioId: string;
+  title: string;
+  location: string;
+  description: string;
+  date: string;
+  timeZone: string;
+  start: Clock;
+  end: Clock;
+  /** The moment the screens open at. */
+  initial: Clock;
+  level: 1 | 2 | 3;
+  phases: readonly Phase[];
+  figures: readonly Figure[];
+  incidents: readonly Incident[];
+  /** Actions that belong to no single incident. */
+  actions: readonly IncidentAction[];
+  conflicts: readonly IncidentConflict[];
+  log: readonly LogEntry[];
+};
+
+/* ───── time ───── */
+
+/** Seconds after midnight. */
+export const seconds = (clock: Clock) => Number(clock.slice(0, 2)) * 3600 + Number(clock.slice(3, 5)) * 60;
+export const clockOf = (s: number, withSeconds = false) => {
+  const v = Math.max(0, Math.floor(s));
+  const parts = [Math.floor(v / 3600), Math.floor(v / 60) % 60, ...(withSeconds ? [v % 60] : [])];
+  return parts.map((p) => String(p).padStart(2, '0')).join(':');
+};
+export const known = (at: Clock, now: number) => seconds(at) <= now;
+
+/** hh:mm:ss for a number of seconds. */
+export const formatElapsed = (s: number) => clockOf(s, true);
+
+export function waited(at: Clock, now: number) {
+  const minutes = Math.max(0, Math.round((now - seconds(at)) / 60));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/* ───── reading the model at one moment ───── */
+
+export const latest = <T extends { at: Clock }>(items: readonly T[], now: number) => items.filter(({ at }) => known(at, now)).at(-1);
+export const phaseAt = (phases: readonly Phase[], now: number) => latest(phases, now);
+export const figureAt = (figure: Figure, now: number) => latest(figure.points, now)?.value;
+export const nodeStateAt = (node: SiteNode, now: number) => latest(node.states, now) ?? node.states[0];
+
+export const openActions = (actions: readonly IncidentAction[], now: number) =>
+  actions.filter(({ at, closedAt }) => known(at, now) && !(closedAt && known(closedAt, now)));
+
+export function conflictsAt(conflicts: readonly IncidentConflict[], now: number) {
+  const raised = conflicts.filter(({ reports }) => reports.every(({ at }) => known(at, now)));
+  return {
+    open: raised.filter(({ resolvedAt }) => !(resolvedAt && known(resolvedAt, now))),
+    settled: raised.filter(({ resolvedAt }) => resolvedAt && known(resolvedAt, now)),
+  };
+}
+
+export const started = (incident: Incident, now: number) => incident.phases.length > 0 && known(incident.phases[0].at, now);
+export const solved = (incident: Incident, now: number) => Boolean(incident.solvedAt && known(incident.solvedAt, now));
+
+/* ───── how things look ───── */
+
+/* Colour comes from the --op-* tokens, and a word goes with it so colour is never the only cue. */
+export const stateTone: Record<StateKey, { colour: string; text: string; label: string; badge: 'out' | 'degraded' | 'normal' | 'unknown' | 'outline'; dashed?: boolean }> = {
+  out: { colour: 'var(--op-out)', text: 'text-op-out-foreground', label: 'Out', badge: 'out' },
+  atRisk: { colour: 'var(--op-degraded)', text: 'text-op-degraded-foreground', label: 'At risk', badge: 'degraded' },
+  restored: { colour: 'var(--op-normal)', text: 'text-op-normal-foreground', label: 'Restored', badge: 'normal' },
+  planned: { colour: 'var(--op-info)', text: 'text-text-secondary', label: 'Planned', badge: 'outline' },
+  underControl: { colour: 'var(--op-unknown)', text: 'text-text-tertiary', label: 'Out, under control', badge: 'unknown', dashed: true },
+  normal: { colour: 'var(--op-normal)', text: 'text-text-secondary', label: 'Normal', badge: 'normal' },
+  unknown: { colour: 'var(--line-strong)', text: 'text-muted-foreground', label: 'Not recorded', badge: 'unknown' },
+};
+
+/** Severity for sorting: what needs attention first. */
+export const SEVERITY: Record<StateKey, number> = { out: 0, atRisk: 1, underControl: 2, planned: 3, unknown: 4, restored: 5, normal: 6 };
+
+export const actionStatus: Record<ActionStatus, { label: string; badge: 'out' | 'degraded' | 'outline' | 'unknown' }> = {
+  blocked: { label: 'Blocked', badge: 'out' },
+  'waiting-parts': { label: 'Waiting for parts', badge: 'degraded' },
+  'waiting-response': { label: 'Waiting for response', badge: 'degraded' },
+  'in-progress': { label: 'In progress', badge: 'outline' },
+  planned: { label: 'Planned', badge: 'unknown' },
+};
+
+export const isWaiting = ({ status }: IncidentAction) => status === 'blocked' || status === 'waiting-parts' || status === 'waiting-response';
+
+/** Teams in a fixed order: the crisis rooms first, then the regions, the field, and partners. */
+export function groupByTeam(people: readonly Person[], order: readonly string[]) {
+  const groups = new Map<string, Person[]>();
+  for (const person of people) groups.set(person.team, [...groups.get(person.team) ?? [], person]);
+  const rank = (team: string) => (order.includes(team) ? order.indexOf(team) : order.length);
+  return [...groups].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/** Facts per time bucket between two moments, for activity bars. */
+export function activity(entries: readonly { at: Clock }[], from: number, to: number, buckets: number) {
+  const span = Math.max(1, to - from);
+  const counts = Array.from({ length: buckets }, () => 0);
+  for (const { at } of entries) {
+    const index = Math.floor((seconds(at) - from) / span * buckets);
+    if (index >= 0 && index < buckets) counts[index] += 1;
+  }
+  return counts;
+}
