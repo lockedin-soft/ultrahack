@@ -33,6 +33,9 @@ _CASE_CLOSED = re.compile(
     r"\b(?:incident|case|dossier)\s+(?:(?:is|was|est|werd)\s+)?"
     r"(?:closed|solved|resolved|clos|clôturé|résolu|gesloten|opgelost)\b", re.I,
 )
+_POWER_RESTORED = (r"(?:restored|regained power|returned to service|back in service|re[- ]?energi[sz]ed|"
+                   r"remis(?:e|es)? en service|terug in dienst|(?:weer |terug )?onder spanning)")
+_STATION_OUT = r"(?:lost power|without power|spanningsloos|hors tension|sans courant)"
 _CLOCK = re.compile(r"(?:[01]?\d|2[0-3])[:hu][0-5]\d(?::[0-5]\d)?", re.I)
 
 
@@ -136,6 +139,24 @@ class IncidentSources:
         circuits = {asset for asset in unique if asset.startswith("circuit:")}
         return circuits if prefer_circuits and circuits else unique
 
+    def _status_assets(self, body: str, citation: dict, status: str, *, kinds=_ASSETS) -> set[str]:
+        assets = set()
+        for offset, clause in _assertion_clauses(body, citation):
+            if _NEGATION.search(clause):
+                continue
+            for alias, matches in self.references.prompt_refs([clause]).items():
+                if len(matches) != 1:
+                    continue
+                asset, kind = next(iter(matches.items()))
+                name = rf"(?<!\w){re.escape(alias)}(?!\w)"
+                statement = (rf"{name}\s*[:–-]?\s*(?:(?:is|was|est|werd|staat|now)\s+)*{status}\b|"
+                             rf"\b{status}\s+(?:at|to|à|in)\s+{name}")
+                if kind in kinds and any(citation["start"] <= offset + match.start()
+                                         and offset + match.end() <= citation["end"]
+                                         for match in re.finditer(statement, clause, re.I)):
+                    assets.add(asset)
+        return assets
+
     def workbook_status_scope(self, row) -> WorkbookStatusScope | None:
         entry = self.workbook_entry(row)
         if not entry or not entry.description:
@@ -184,21 +205,34 @@ class IncidentSources:
 
     def _workbook_report(self, row, result: dict, entry: WorkbookEntry) -> Report | None:
         impact = _workbook_impact(entry.description) or _workbook_impact(entry.action)
+        scope = {"start": 0, "end": len(entry.description)}
+        outage_stations = set()
+        if entry.status == "open":
+            for text in (entry.description, entry.action):
+                outage_stations.update(self._status_assets(text, {"start": 0, "end": len(text)}, _STATION_OUT, kinds={"station"}))
+        restored = set()
+        if (result.get("kind") == "occurrence" and result.get("modality") in _FACTUAL and result.get("groupable")
+                and (result.get("name") == "service_restoration" or result.get("occurrence_state") == "closed")):
+            restored = self._status_assets(entry.description, scope, _POWER_RESTORED)
         if entry.closure:
             action, kind = "close", "incident_closure"
+        elif restored:
+            action, kind = "update", "service_restoration"
         elif (entry.status == "open" and impact and result.get("kind") == "occurrence"
+              and result.get("name") != "service_restoration"
               and result.get("modality") in _FACTUAL and result.get("occurrence_state") in {"open", "active", "reopened"}
-              and result.get("groupable") and not _RECOVERED_TRIP.search(entry.description)):
+              and (result.get("groupable") or outage_stations) and not _RECOVERED_TRIP.search(entry.description)):
             action, kind = "impact", impact
         else:
             return None
+        subjects = restored if action == "update" else set(self._subjects(result if action == "impact" else {}, row, entry))
         identity = f"{row['record_id']}\0workbook\0{action}\0{kind}"
         return Report(
             id=sha256(identity.encode()).hexdigest(), available_at=entry.at, occurred_at=entry.at,
             actor=f"workbook:{entry.cell}", action=action, kind=kind,
-            subjects=self._subjects(result if action == "impact" else {}, row, entry),
+            subjects=tuple(sorted(subjects | outage_stations)),
             evidence=Evidence(row["path"], row["locator"], row["body"], row["record_id"]),
-            reference=entry.reference,
+            reference=entry.reference, restores_supply=action == "update", outage_stations=tuple(sorted(outage_stations)),
         )
 
     def _interpreted_report(self, row, result: dict) -> Report | None:
@@ -208,8 +242,13 @@ class IncidentSources:
         kind = result["name"]
         state = result.get("occurrence_state")
         action = None
+        restored = set()
         if result["kind"] == "occurrence":
-            if state == "closed":
+            if (state == "closed" or kind == "service_restoration") and result.get("groupable"):
+                restored = self._status_assets(row["body"], result["citation"], _POWER_RESTORED)
+            if kind == "service_restoration":
+                action = "update" if restored else "unclear"
+            elif state == "closed":
                 if result.get("groupable"):
                     action = "close" if _CASE_CLOSED.search(quote) else "update"
                 else:
@@ -229,6 +268,8 @@ class IncidentSources:
                 action = "unclear"
         elif result["kind"] == "property" and kind == "operating_status" and row["active_claim"]:
             action = "update"
+            if result.get("value") == "in_service" and result.get("resolved_subject_id"):
+                restored = {result["resolved_subject_id"]}
         if action is None:
             return None
         attribution = result.get("attribution", {})
@@ -236,12 +277,15 @@ class IncidentSources:
         actor = author_ids[0] if attribution.get("status") == "resolved" and len(author_ids) == 1 else ""
         cite = result["citation"]
         reference = result.get("occurrence_reference")
+        outage_stations = self._status_assets(row["body"], cite, _STATION_OUT, kinds={"station"}) if action == "impact" else set()
+        subjects = restored if action == "update" and restored else set(self._subjects(result, row, None))
         identity = f"{row['record_id']}\0{cite['start']}\0{cite['end']}\0{action}\0{kind}\0{reference or ''}"
         return Report(
             id=sha256(identity.encode()).hexdigest(),
             available_at=datetime.fromisoformat(result["source_available_at"]),
-            actor=actor, action=action, kind=kind, subjects=self._subjects(result, row, None),
+            actor=actor, action=action, kind=kind, subjects=tuple(sorted(subjects | outage_stations)),
             evidence=Evidence(row["path"], cite["locator"], quote, row["record_id"]),
             occurred_at=datetime.fromisoformat(result["event_at"]) if result.get("event_at") else None,
             reference=reference.casefold() if reference else None,
+            restores_supply=action == "update" and bool(restored), outage_stations=tuple(sorted(outage_stations)),
         )

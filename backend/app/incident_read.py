@@ -9,6 +9,7 @@ from sqlalchemy.engine import Engine
 
 from .claims import _config, iso
 from .incident_flow import Report, replay
+from .incident_phases import display_fields
 from .incident_sources import IncidentSources
 from .import_interpretation import References
 
@@ -42,7 +43,8 @@ def reports_from_interpretations(rows, sources: IncidentSources) -> list[Report]
             continue
         if earlier := reports.get(report.id):
             # Two validated subjects in the same cited statement are one report.
-            report = replace(report, subjects=tuple(sorted(set(earlier.subjects + report.subjects))))
+            report = replace(report, subjects=tuple(sorted(set(earlier.subjects + report.subjects))),
+                             outage_stations=tuple(sorted(set(earlier.outage_stations + report.outage_stations))))
         reports[report.id] = report
     return list(reports.values())
 
@@ -68,7 +70,8 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
         **scope, "valid_at": iso(valid_at), "known_at": iso(known_at),
         "incidents": [
             {**asdict(incident), "subjects": sorted(incident.subjects),
-             "related_incident_ids": sorted(incident.related_incident_ids)}
+             "related_incident_ids": sorted(incident.related_incident_ids),
+             **display_fields(incident, sources.references.attributes)}
             for incident in incidents
         ],
         "decisions": [asdict(decision) for decision in decisions],

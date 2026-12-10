@@ -23,8 +23,8 @@ from .import_pdf_spans import pdf_spans
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, is_workbook_row
 from .press_updates import PRESS_GUIDANCE, press_source, press_update
 
-VERSION = "conversational-v12"
-DOCUMENT_VERSION = "document-v6"
+VERSION = "conversational-v13"
+DOCUMENT_VERSION = "document-v7"
 DOCUMENT_CHANNELS = {"logging", "eecomm", "email", "forms", "press", "social", "notes"}
 MONITORING_TIME_VERSION = "monitoring-source-time-v1"
 CONTEXT_LIMIT = 6
@@ -153,6 +153,16 @@ Omit value unless needed; then copy a contiguous excerpt unique within the selec
 For an explicit correction or copy, cite context [{"source":1,"line":7}] and use corrects or origin with
 that source number. Equal text and a later export do not establish lineage. Omit unused fields.
 """ + DOCUMENT_LINE_GUIDANCE
+
+INCIDENT_EVENT_GUIDANCE = (
+    "\nFor a confirmed outage affecting named equipment, emit a factual occurrence with occurrence_state=open or "
+    "active. For a confirmed return to service or re-energization, emit a factual occurrence named "
+    "service_restoration with occurrence_state=closed and the asset mentioned in the source line. This closes "
+    "the outage occurrence. Only use incident_closure when the report explicitly closes the incident. "
+    "In a workbook row, use the authored description or action as evidence for what occurred. The status cell "
+    "describes the logging row. Proposed switching, permission to try a reclosure, and scheduled repairs are plans. "
+    "Use time_text only for a time explicitly assigned to the event on the cited line. A workbook row has its own report clock."
+)
 
 ASSET_WORK_STATE_GUIDANCE = {
     "isolation_status": "For isolation_status, use isolated for confirmed electrical isolation or lockout "
@@ -407,6 +417,7 @@ def messages(current: Any, context: list, config: dict, references: References,
                "references": references.prompt_refs([current.body, *(r.body for r in context)])}
     system = PROMPT
     if not evidence_only:
+        system += INCIDENT_EVENT_GUIDANCE
         system += "".join(f"\n{guidance}" for name, guidance in ASSET_WORK_STATE_GUIDANCE.items()
                           if name in config["properties"])
         if "crisis" in config["things"]:

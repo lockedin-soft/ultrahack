@@ -2434,7 +2434,7 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     original = [
         record(0, "220.142 is out_of_service.", "Field observer"),
         record(1, "220.142 failed. Equipment incident opened.", authorized),
-        record(2, "220.142 restored.", authorized),
+        record(2, "220.142 restored at 14:01:30.", authorized),
         record(3, "220.142 equipment incident closed.", authorized, snapshot=True),
         record(4, "220.142 equipment incident closed.", authorized),
     ]
@@ -2448,9 +2448,10 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
                         "occurrence_state": "open" if index == 1 else "closed"}
         candidates = [{**proposal, "modality": "asserted", "subject": "220.142", "evidence": row["body"]}]
         if index == 2:
+            candidates[0]["time_text"] = "14:01:30"
             candidates.append({"kind": "occurrence", "name": "service_restoration",
                                "modality": "observed", "subject": "220.142",
-                               "occurrence_state": "closed", "evidence": row["body"]})
+                               "occurrence_state": "closed", "evidence": row["body"], "time_text": "14:01:30"})
         assert all(result["rejection"] is None for result in submit(index, candidates))
 
     def snapshot(at):
@@ -2465,7 +2466,19 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert len(at_open["incidents"]) == 1, at_open["decisions"]
     opened, = at_open["incidents"]
     assert opened["trigger"]["evidence"]["record_id"] == ids[1]
+    assert opened["title"] == "Circuit 220.142 outage"
+    assert [(marker["at"], marker["state"]) for marker in opened["phase_markers"]] == [
+        ("2027-01-19T13:01:00Z", "out"),
+    ]
     still_open, = snapshot(3)["incidents"]
     assert still_open["id"] == opened["id"] and still_open["closure"] is None
+    assert still_open["title"] == opened["title"] and still_open["closed_at"] is None
+    assert [marker["state"] for marker in still_open["phase_markers"]] == ["out", "restored"]
+    recovery = still_open["phase_markers"][-1]
+    assert recovery["at"] == "2027-01-19T13:01:30Z" and recovery["available_at"] == "2027-01-19T13:02:00Z"
+    assert recovery["source"]["record_id"] == ids[2]
+    assert recovery["text"] == "Circuit 220.142 returned to service."
     closed, = snapshot(4)["incidents"]
     assert closed["id"] == opened["id"] and closed["closure"]["evidence"]["record_id"] == ids[4]
+    assert closed["closed_at"] == "2027-01-19T13:04:00Z"
+    assert closed["phase_markers"] == still_open["phase_markers"]
