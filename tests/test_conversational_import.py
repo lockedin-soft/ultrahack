@@ -2336,8 +2336,12 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
         else:
             proposal = {"kind": "occurrence", "name": "equipment_failure",
                         "occurrence_state": "open" if index == 1 else "closed"}
-        stored, = submit(index, [{**proposal, "modality": "asserted", "subject": "220.142", "evidence": row["body"]}])
-        assert stored["rejection"] is None
+        candidates = [{**proposal, "modality": "asserted", "subject": "220.142", "evidence": row["body"]}]
+        if index == 2:
+            candidates.append({"kind": "occurrence", "name": "service_restoration",
+                               "modality": "observed", "subject": "220.142",
+                               "occurrence_state": "closed", "evidence": row["body"]})
+        assert all(result["rejection"] is None for result in submit(index, candidates))
 
     def snapshot(at):
         return client.get("/api/incidents", headers=AUTH, params={

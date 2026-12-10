@@ -1,0 +1,115 @@
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+import json
+from types import SimpleNamespace
+
+from backend.app.import_interpretation import References
+from backend.app.incident_flow import replay
+from backend.app.incident_sources import IncidentSources
+from backend.import_dataset import DEFAULT_ROOT, SCENARIOS, parse_dataset_source
+
+
+S1 = "SYN-2027-S1"
+
+
+def reference(ref, kind, aliases, **attributes):
+    return {"record_id": ref, "reference_id": ref, "record_type": kind,
+            "aliases_json": json.dumps(aliases), "attributes_json": json.dumps(attributes)}
+
+
+def sources():
+    rows = [
+        reference("contact:south", "contact", ["South lead"],
+                  rosters={S1: {}}, role="Regional crisis cell lead South"),
+        reference("station:city", "station", ["City", "City 220 kV"], region="Wallonia", display_name="City 220 kV"),
+        reference("station:end", "station", ["End"], region="Wallonia"),
+        reference("station:north", "station", ["Balen-Noord"], region="Flanders", display_name="Balen-Noord 150 kV"),
+        reference("circuit:north", "circuit", ["150.158"], from_station_id="station:north", to_station_id="station:north"),
+        reference("circuit:a", "circuit", ["220.142"], from_station_id="station:city", to_station_id="station:end"),
+        reference("circuit:b", "circuit", ["220.143"], from_station_id="station:city", to_station_id="station:end"),
+    ]
+    conn = SimpleNamespace(execute=lambda *_: SimpleNamespace(mappings=lambda: rows))
+    return IncidentSources(S1, References(conn, "test-config", [S1]), {})
+
+
+def report_row(body, subject, state="active", groupable=True, subject_id=None):
+    instant = "2027-01-19T14:12:00Z"
+    return {
+        "channel": "teams", "metadata": {}, "path": "teams/General.json",
+        "record_id": "claim", "body": body, "active_claim": False,
+        "interpretation": {
+            "kind": "occurrence", "name": "equipment_failure", "modality": "observed",
+            "source_available_at": instant, "event_at": instant,
+            "subject": subject, "resolved_subject_id": subject_id,
+            "resolved_subject_type": "station" if subject_id else None,
+            "occurrence_state": state, "groupable": groupable,
+            "citation": {"start": 0, "end": len(body), "locator": "/messages/1", "quote": body},
+            "attribution": {"status": "resolved", "candidate_ids": ["contact:south"]},
+        },
+    }
+
+
+def test_one_confirmed_report_resolves_multiple_circuits_and_checks_each_area():
+    source = sources()
+    report = source.report(report_row("220.142 ET 220.143 déclenchés, réenclenchement échoué.", "220.142 ET 220.143"))
+    assert report.subjects == ("circuit:a", "circuit:b")
+    assert source.authorize(report)
+    assert not source.authorize(replace(report, subjects=("circuit:a", "station:north")))
+    assert not source.authorize(replace(report, actor="contact:unverified"))
+
+
+def test_confirmed_capability_loss_opens_case_and_hypothetical_loss_goes_to_review():
+    source = sources()
+    loss = "City 220 kV: sectionneurs gelés, pas de manoeuvre possible à distance."
+    issue = source.report(report_row(loss, "City 220 kV", groupable=False, subject_id="station:city"))
+    assert (issue.action, issue.kind) == ("impact", "restriction")
+    hypothetical = "If City 220 kV has remote switching unavailable, call dispatch."
+    review = source.report(report_row(hypothetical, "City 220 kV", groupable=False, subject_id="station:city"))
+    assert review.action == "unclear"
+
+
+def test_recovery_updates_an_incident_and_a_transient_trip_stays_evidence():
+    source = sources()
+    opened = source.report(report_row("220.142 déclenché, réenclenchement échoué.", "220.142"))
+    instant = opened.available_at
+    recovery = source.report(report_row("220.142 restored.", "220.142", state="closed"))
+    transient = source.report(report_row("220.142 déclenché et réenclenché OK.", "220.142", state="open"))
+    assert recovery.action == "update"
+    assert transient.action == "observe"
+    incidents, decisions = replay(S1, [
+        replace(transient, id="transient", available_at=instant - timedelta(minutes=1)),
+        opened,
+        replace(recovery, id="recovery", available_at=instant + timedelta(minutes=1)),
+    ], source.authorize)
+    assert [decision.outcome for decision in decisions] == ["recorded", "opened", "updated"]
+    assert incidents[0].closure is None
+
+
+def test_original_workbook_closure_uses_exercise_date_and_explicit_marker():
+    scope = sources()
+    workbook = scope.policy["workbook"]
+    filename = DEFAULT_ROOT / workbook["path"]
+    raw = filename.read_bytes()
+    records = parse_dataset_source(DEFAULT_ROOT, filename, "logging", raw)
+    kempen = {r.source_time_text: r for r in records if r.conversation == "Kempen 150.157-158"}
+    def row(record):
+        return {"channel": "logging", "path": workbook["path"], "sha256": sha256(raw).hexdigest(),
+                "record_id": record.locator, "body": record.body, "metadata": record.metadata,
+                "source_time_text": record.source_time_text, "locator": record.locator, "interpretation": None}
+    second_loss = row(kempen["16u24"])
+    second_loss["interpretation"] = {"kind": "occurrence", "modality": "observed",
+                                    "occurrence_state": "open", "groupable": True,
+                                    "resolved_subject_type": "station", "resolved_subject_id": "station:north"}
+    confirmed = scope.report(second_loss)
+    assert confirmed.action == "impact"
+    assert confirmed.subjects == ("circuit:north", "station:north")
+    assert scope.authorize(confirmed)
+    recovered = row(kempen["18u52"])
+    closed = row(kempen["19u10"])
+    assert scope.report(recovered) is None
+    closure = scope.report(closed)
+    assert closure.action == "close"
+    assert closure.available_at == datetime(2027, 1, 19, 18, 10, tzinfo=UTC)
+    assert closure.evidence.locator == "'Kempen 150.157-158'!16:16"
+    assert scope.report({**closed, "sha256": "unregistered"}) is None

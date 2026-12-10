@@ -309,11 +309,15 @@ fixture responses from recorded model output.
 
 `GET /api/incidents` uses the source-evidence token and accepts the same scenario,
 projection, exercise-time and knowledge-time scope as the facts API. It builds
-the incident view from retained import interpretations. The configured authority
-source roles govern automatic decisions. A confirmed opening occurrence can
-open an incident. A uniquely matching occurrence updates it. Closure requires
-an explicit, authorized report. Operating status updates can add evidence to an
-existing incident. Each decision carries its source citation.
+the incident view from retained import interpretations. The case-opening policy
+checks the verified role and asset area. A confirmed opening occurrence can open
+a case for several resolved assets. Recovery reports update the case. An
+authorized report explicitly closing the incident can close it.
+
+The S1 exercise policy trusts the pinned control-room workbook for its authored
+incident rows. It anchors those clocks to the exercise date in Brussels and
+treats a written closure marker on a closed row as an incident decision. Each
+decision carries its original source citation.
 
 Run this command to replay the reviewed S1 source reports locally.
 
