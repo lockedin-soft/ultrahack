@@ -23,7 +23,7 @@ from .import_document_evidence import validate_candidate as validate_document_ca
 from .import_grouping import POLICY_VERSION, apply_grouping, evidence_only_source, validate_origin_metadata
 from .import_interpretation import CONTEXT_LIMIT, DOCUMENT_CHANNELS, VERSION, References, available, candidate_parts, interpret, messages
 from .import_sources import Record
-from .import_tool import PROFILE, definition as tool_definition, validate_selectors
+from .import_tool import PROFILE, definition as tool_definition, remove_omitted_slots, validate_selectors
 from .import_workbook_evidence import PENDING_RESOURCES_POLICY, pending_resource_evidence
 
 _JSON_FENCE = re.compile(r"[ \t\r\n]*```json[ \t]*\r?\n(.*)\r?\n```[ \t\r\n]*", re.DOTALL)
@@ -338,7 +338,7 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
                                 .replace('Return only {"candidates":[...]} (an empty array if none).', ""))
         prompt[0]["content"] += ("\nUse the required evidence proposal tool once. Put the candidates in its "
                                  "candidates array (empty only if no passage supports evidence). "
-                                 "Omit fields that are unsupported or not in the tool schema.")
+                                 "Use null for unsupported optional fields.")
     key = _digest(run["projection_id"], run["extractor_version"], prompt[1]["content"], dumps(refs.author(record)))
     return config, refs, prompt, key
 
@@ -466,17 +466,18 @@ def _submit_candidates(engine, conn, attempt, candidates, record, context, confi
                        document_contract: bool, fallback_rule: str | None, native_tool: bool) -> int:
     rejected = 0
     projected = {}
-    parts = ((candidate, part) for candidate in candidates
-             for part in ((candidate,) if document_contract else candidate_parts(candidate)))
-    for ordinal, (candidate, part) in enumerate(parts):
+    parts = ((candidate, shaped, part) for candidate in candidates
+             for shaped in ((remove_omitted_slots(candidate, document_contract) if native_tool else candidate),)
+             for part in ((shaped,) if document_contract else candidate_parts(shaped)))
+    for ordinal, (candidate, shaped, part) in enumerate(parts):
         reason = result = claim_id = None
         encoded = dumps(candidate)
         try:
             _validate_text(candidate)
             if native_tool:
-                validate_selectors(candidate)
+                validate_selectors(shaped)
             if document_contract:
-                validate_document_candidate(candidate)
+                validate_document_candidate(part)
             result = interpret(part, record, context, config, refs)
             if fallback_rule:
                 result["extraction_rule"] = fallback_rule

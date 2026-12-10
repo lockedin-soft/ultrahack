@@ -48,7 +48,8 @@ def test_forced_provider_uses_native_arguments_without_reencoding(monkeypatch):
 
 
 @pytest.mark.parametrize(("arguments", "status", "reason"), [
-    (' {"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1}]} ', "accepted", None),
+    (' {"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1,'
+     '"value_span":null,"context":null,"corrects":null,"origin":null}]} ', "accepted", None),
     ('{"candidates": [{"line":1,"line":2}]}', "failed", "duplicate JSON object key"),
     ('{"candidates": [{"kind":"work","modality":"planned","name":"work_update","line":1,"evidence":"Tools still awaited"}]}',
      "rejected_candidates", "tool evidence requires indexed selectors"),

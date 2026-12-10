@@ -4,8 +4,25 @@ from .import_document_evidence import KINDS, MODALITIES, schema
 
 MODEL = "openai/gpt-5.4-mini"
 PROVIDER = "azure"
-PROFILE = "forced-evidence-v1"
+PROFILE = "forced-evidence-v2"
 TOOL = "propose_evidence"
+
+
+def _strict_parameters(node: dict) -> None:
+    """Azure requires every declared object key; null represents an omitted slot."""
+    for constraint in ("minimum", "minItems", "maxItems"):
+        node.pop(constraint, None)  # Selector bounds are checked against the actual source on the server.
+    if "properties" in node:
+        required = set(node.get("required", ()))
+        for key, field in node["properties"].items():
+            _strict_parameters(field)
+            if key not in required:
+                node["properties"][key] = {"anyOf": [field, {"type": "null"}]}
+        node["required"] = list(node["properties"])
+    if "items" in node:
+        _strict_parameters(node["items"])
+    for variant in node.get("anyOf", ()):
+        _strict_parameters(variant)
 
 
 def definition(properties: dict, evidence_only: bool) -> dict:
@@ -39,8 +56,24 @@ def definition(properties: dict, evidence_only: bool) -> dict:
             {**item, "properties": nonproperty},
             {**item, "properties": property_fields, "required": sorted([*required, "subject", "value"])},
         ]}
+    _strict_parameters(parameters)
     return {"type": "function", "function": {"name": TOOL, "strict": True, "parameters": parameters,
-            "description": "Propose source-backed evidence only. Use exact line IDs and omit unsupported fields. This tool cannot perform actions."}}
+            "description": "Propose evidence from exact line IDs. Use null for unsupported optional fields."}}
+
+
+def remove_omitted_slots(candidate, evidence_only):
+    if not isinstance(candidate, dict):
+        return candidate
+    optional = {"value_span", "context", "corrects", "origin"}
+    if not evidence_only:
+        optional.update({"subject", "qualifier", "time_text", "value", "participants", "observations",
+                         "work_reference", "work_state", "occurrence_reference", "occurrence_state"})
+    if candidate.get("kind") == "property":
+        optional.difference_update({"subject", "value"})
+    fields = {key: value for key, value in candidate.items() if value is not None or key not in optional}
+    if isinstance(participants := fields.get("participants"), dict):
+        fields["participants"] = {role: mention for role, mention in participants.items() if mention is not None}
+    return fields
 
 
 def validate_selectors(candidate) -> None:

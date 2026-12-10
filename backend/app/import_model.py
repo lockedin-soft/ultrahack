@@ -38,6 +38,10 @@ class CompletionError(ValueError):
         super().__init__(_REQUEST_ERROR)
         self.cost = cost
 
+class GatewayStatus(ValueError):
+    """Keep the HTTP status, never the upstream response body."""
+
+
 
 def _usd(value: object, error: str) -> Decimal:
     if type(value) not in (int, str, Decimal):
@@ -64,11 +68,13 @@ def _request(api_key: str, path: str, error: str, payload: dict[str, Any] | None
             connection.request(method, f"/api/v1/{path}", body, headers)
             with connection.getresponse() as response:
                 if response.status != 200:
-                    raise ValueError(error)
+                    raise GatewayStatus(f"{error.rstrip('.')} (HTTP {response.status}).")
                 data = response.read(_RESPONSE_LIMIT + 1)
         if len(data) > _RESPONSE_LIMIT:
             raise ValueError(error)
         result = json.loads(data, parse_float=Decimal)
+    except GatewayStatus:
+        raise
     except (OSError, HTTPException, ValueError, DecimalException, RecursionError):
         raise ValueError(error) from None
     if not isinstance(result, dict) or result.get("error") is not None:
