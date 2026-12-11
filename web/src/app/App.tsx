@@ -15,6 +15,7 @@ import { clock, minutes, type GridData } from '@/map/grid-adapter';
 import { gridSubjects, reportedAssets } from '@/map/reported-assets';
 import { useReplaySnapshot, useWinterStormFacts } from '@/map/use-winter-storm-facts';
 import { readReplayHistory, type FactDetail } from '@/map/winter-storm-facts';
+import { CrisisRoom } from './crisis-room/CrisisRoom';
 import { ActivityReplay } from './activity-replay';
 import { Wordmark } from './icons';
 import { workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from './workspace-copy';
@@ -55,6 +56,8 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const [now, setNow] = useState(() => workspaceReplayTime(window.location.hash, crisisStart, crisisEnd) ?? seconds(winterStorm.initial));
   const isMap = screen === 'map';
   const dashboard = screen === 'dashboard';
+  const wall = screen === 'crisis-room';
+  const overview = dashboard || wall;
   const [crisisPlaying, setCrisisPlaying] = useState(false);
   const [crisisSpeed, setCrisisSpeed] = useState<ClockSpeed>(1);
   const stopCrisisClock = useCallback(() => setCrisisPlaying(false), []);
@@ -100,18 +103,18 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   };
   const minute = now / 60;
   const clockMinute = Math.floor(now / 60);
-  const facts = useWinterStormFacts(dashboard || isMap ? winterStorm.date : undefined, clockMinute,
-    isMap ? playing : crisisPlaying, dashboard);
+  const facts = useWinterStormFacts(overview || isMap ? winterStorm.date : undefined, clockMinute,
+    isMap ? playing : dashboard && crisisPlaying, dashboard);
 
   const accessToken = account?.accessToken;
   const readIncidentSnapshot = useCallback((date: string, time: number, signal: AbortSignal) =>
     readIncidents(date, time, signal, accessToken), [accessToken]);
   // The full map reads the incident reports once, then applies their replay timestamps locally.
-  const incidentReplay = useReplaySnapshot(dashboard || isMap ? winterStorm.date : undefined,
+  const incidentReplay = useReplaySnapshot(overview || isMap ? winterStorm.date : undefined,
     isMap ? mapEnd : clockMinute, dashboard && crisisPlaying, readIncidentSnapshot);
   const incidentStatus = incidentReplay.snapshot ? 'ready' : incidentReplay.failed ? 'unavailable' : 'loading';
-  const data = useMemo(() => workspaceData(dashboard ? incidentReplay.snapshot : undefined, dashboard ? facts.snapshot : undefined, subjects),
-    [incidentReplay.snapshot, facts.snapshot, dashboard]);
+  const data = useMemo(() => workspaceData(overview ? incidentReplay.snapshot : undefined, overview ? facts.snapshot : undefined, subjects),
+    [incidentReplay.snapshot, facts.snapshot, overview]);
   const incidentMembers = useMemo(() => new Map(data.incidents.map(({ id, mapAssets }) => [id, new Set(mapAssets)])), [data.incidents]);
   const crisis = useMemo(() => withBackendReports(data, history ?? [], subjects, incidentMembers), [data, history, incidentMembers]);
   const incident = crisis.incidents.find(({ id }) => id === incidentId);
@@ -174,6 +177,13 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const current = copy.screens.find(({ id }) => id === screen) ?? copy.screens[0];
   const openOnMap = () => setScreen('map');
   const nav = { screens: copy.screens, current: screen, onSelect: setScreen, label: copy.screensLabel };
+
+  if (wall) {
+    return <CrisisRoom crisis={crisis} now={now} map={crisisMap} assets={previewAssets} reportedOut={reportedOut}
+      incidentStatus={incidentStatus} historyStatus={historyStatus}
+      assetStatus={facts.snapshot ? 'ready' : facts.failed ? 'unavailable' : 'loading'}
+      exitHref={workspaceScreenHref('dashboard', now)} />;
+  }
 
   return (
     <ReviewContext.Provider value={reviews}>
