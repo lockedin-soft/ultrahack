@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from . import relevance_store
 from .analysis_workspace import Question, investigate
+from .c_trap_report import render_c_trap
 from .claims import (
     add_reference_records,
     get_claim,
@@ -325,7 +326,9 @@ def conflict_resolve(fact_key: str, conflict_id: str, body: dict[str, Any] = Bod
     return resolve_conflict(database(), fact_key, conflict_id, body)
 
 
-@app.get("/api/incidents")
+@app.get("/api/incidents", response_model=dict[str, Any], responses={200: {"content": {"application/pdf": {
+    "schema": {"type": "string", "format": "binary"},
+}}}})
 def incident_query(
     scenario_id: str,
     projection_id: str,
@@ -333,12 +336,24 @@ def incident_query(
     response: Response,
     valid_at: str | None = None,
     known_at: str | None = None,
-) -> dict[str, Any]:
+    accept: Annotated[str | None, Header()] = None,
+) -> dict[str, Any] | Response:
     valid, known = _read_times(valid_at, known_at)
+    pdf = accept == "application/pdf"
+    if pdf:
+        if scenario_id != "SYN-2027-S1":
+            raise HTTPException(422, "C-trap reports are available for the S1 replay")
+        result = read_incidents(database(), scenario_id, projection_id, valid, known, include_cci_lead=True)
+        return Response(render_c_trap(result, valid, known), media_type="application/pdf", headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="C-trap-report.pdf"',
+            "Vary": "Accept",
+        })
     result = read_incidents(database(), scenario_id, projection_id, valid, known)
     if not importer:
         result.pop("decisions", None)
     response.headers["Cache-Control"] = "no-store"
+    response.headers["Vary"] = "Accept"
     return result
 
 

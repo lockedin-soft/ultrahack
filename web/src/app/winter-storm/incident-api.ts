@@ -85,3 +85,15 @@ export async function readIncidents(date: string, minute: number, signal: AbortS
     unassigned_actions: Array.isArray(body.unassigned_actions) ? body.unassigned_actions : [],
   };
 }
+
+export async function readCTrapPdf(date: string, minute: number, signal: AbortSignal, accessToken?: string): Promise<Blob> {
+  const headers: HeadersInit = { Accept: 'application/pdf' };
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  const response = await fetch(`${incidentReplayPath()}?${replayQuery(scenarioTime(date, minute))}`, {
+    headers, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  });
+  if (!response.ok || response.headers.get('Content-Type')?.split(';')[0] !== 'application/pdf') {
+    throw new Error('C-trap report unavailable');
+  }
+  return response.blob();
+}

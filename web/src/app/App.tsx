@@ -20,7 +20,7 @@ import { ActivityReplay } from './activity-replay';
 import { Wordmark } from './icons';
 import { workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from './workspace-copy';
 import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
-import { readIncidents } from './winter-storm/incident-api';
+import { readCTrapPdf, readIncidents } from './winter-storm/incident-api';
 import { winterStorm } from './winter-storm/replay';
 import { withIncidentAssetStatuses, workspaceData } from './winter-storm/workspace-data';
 
@@ -188,7 +188,10 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   return (
     <ReviewContext.Provider value={reviews}>
       <ChatDock id="assistant-panel" open={assistant.open} onClose={assistant.close} triggerRef={assistantTrigger}
-        labels={copy.assistant} suggestions={[]}
+        labels={copy.assistant} suggestions={copy.assistant.prompts} suggestionsOnly
+        onAsk={async (_question, signal) => ({
+          file: { name: 'C-trap-report.pdf', blob: await readCTrapPdf(winterStorm.date, clockMinute, signal, accessToken) },
+        })}
         workspaceClassName={isMap ? 'relative h-dvh bg-card text-foreground group-data-docked/chat:h-full' : 'relative bg-card text-foreground'}>
         <AppBar
           className={isMap ? 'shrink-0 border-b' : undefined}

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
-import { ChevronRight, SendIcon, SparkleIcon, XIcon } from 'lucide-react';
+import { ChevronRight, DownloadIcon, SendIcon, SparkleIcon, XIcon } from 'lucide-react';
 import type { SourceCitation } from '@/app/winter-storm/citations';
 import { CitationPreview } from '@/components/CitationPreview';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -14,10 +14,12 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Pressable } from '@/components/ui/pressable';
 
-export type ChatAnswer = {
+type TextAnswer = {
   sentences: readonly { text: string; refs: readonly string[] }[];
   sources: Readonly<Record<string, SourceCitation | (Omit<SourceCitation, 'at'> & { time: string })>>;
 };
+type FileAnswer = { file: { name: string; blob: Blob } };
+export type ChatAnswer = TextAnswer | FileAnswer;
 
 export type ChatPanelProps = {
   id: string;
@@ -38,12 +40,13 @@ export type ChatPanelProps = {
     sources: string;
   };
   suggestions: readonly string[];
+  suggestionsOnly?: boolean;
   onAsk?: (question: string, signal: AbortSignal) => Promise<ChatAnswer>;
 };
 
 type Turn = { id: number; question: string; answer?: ChatAnswer; failed?: boolean };
 
-export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, onAsk }: ChatPanelProps) {
+export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, suggestionsOnly, onAsk }: ChatPanelProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const request = useRef<AbortController | null>(null);
   const nextId = useRef(0);
@@ -121,7 +124,7 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
               ))}
             </div>
           )}
-          <form onSubmit={(event) => { event.preventDefault(); void send(text); }}>
+          {!suggestionsOnly && <form onSubmit={(event) => { event.preventDefault(); void send(text); }}>
             <InputGroup size="lg" className="border-line-strong">
               <InputGroupInput type="text" value={text} onChange={(event) => setText(event.target.value)} maxLength={500}
                 placeholder={labels.placeholder} aria-label={labels.input} className="h-full pl-3 text-ui narrow:text-ui" />
@@ -131,7 +134,7 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
                 </InputGroupButton>
               </InputGroupAddon>
             </InputGroup>
-          </form>
+          </form>}
         </div>
       </Card>
     </aside>
@@ -140,12 +143,6 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, on
 
 function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels'] }) {
   const { answer } = turn;
-  const sources = Object.fromEntries(Object.entries(answer?.sources ?? {}).map(
-    ([id, source]) => [id, 'at' in source ? source : { ...source, at: source.time }],
-  ));
-  const sourcesHeading = useId();
-  const order = answer ? [...new Set(answer.sentences.flatMap(({ refs }) => refs))]
-    .filter((ref) => Object.hasOwn(sources, ref)) : [];
   return (
     <MessageGroup>
       <Message align="end">
@@ -157,51 +154,82 @@ function ChatTurn({ turn, labels }: { turn: Turn; labels: ChatPanelProps['labels
         <MessageContent className="gap-2">
           {!answer && !turn.failed && <p role="status" className="text-xs leading-normal text-muted-foreground">{labels.loading}</p>}
           {turn.failed && <p role="alert" className="text-ui leading-normal text-op-out-foreground">{labels.error}</p>}
-          {answer && (
-            <>
-              <Bubble variant="ghost">
-                <BubbleContent aria-live="polite" className="text-ui text-foreground">
-                  {answer.sentences.map(({ text, refs }, index) => (
-                    <span key={index}>{text}{refs.map((ref) => {
-                      const number = order.indexOf(ref) + 1;
-                      if (!number) return null;
-                      const source = sources[ref];
-                      return (
-                        <CitationPreview key={ref} citation={source} side="left" trigger={(
-                          <Button variant="outline" size="xs" className="t ml-1 align-baseline"
-                            aria-label={`Preview source ${number} for ${source.label}`}>
-                            {number}
-                          </Button>
-                        )} />
-                      );
-                    })}{' '}</span>
-                  ))}
-                </BubbleContent>
-              </Bubble>
-              {order.length > 0 && (
-                <>
-                  <Separator />
-                  <h3 id={sourcesHeading} className="text-xs text-text-secondary">{labels.sources}</h3>
-                  <ol aria-labelledby={sourcesHeading} className="m-0 flex list-none flex-col gap-1 p-0">
-                    {order.map((ref, index) => (
-                      <li key={ref}>
-                        <CitationPreview citation={sources[ref]} side="left" trigger={(
-                          <Pressable className="grid min-h-9 w-full grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 rounded-sm px-2 py-1 text-left text-xs hover:bg-accent">
-                            <span className="t text-muted-foreground">[{index + 1}]</span>
-                            <time className="t text-text-secondary">{sources[ref].at}</time>
-                            <span className="wrap-anywhere">{sources[ref].label}</span>
-                            <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                          </Pressable>
-                        )} />
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              )}
-            </>
-          )}
+          {answer && ('file' in answer
+            ? <FileReply file={answer.file} />
+            : <TextReply answer={answer} sourcesLabel={labels.sources} />)}
         </MessageContent>
       </Message>
     </MessageGroup>
+  );
+}
+
+function FileReply({ file }: FileAnswer) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file.blob);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file.blob]);
+
+  return url && (
+    <Button asChild size="sm" variant="outline" className="self-start">
+      <a href={url} download={file.name}>
+        <DownloadIcon aria-hidden="true" />
+        Download {file.name}
+      </a>
+    </Button>
+  );
+}
+
+function TextReply({ answer, sourcesLabel }: { answer: TextAnswer; sourcesLabel: string }) {
+  const sources = Object.fromEntries(Object.entries(answer.sources).map(
+    ([id, source]) => [id, 'at' in source ? source : { ...source, at: source.time }],
+  ));
+  const sourcesHeading = useId();
+  const order = [...new Set(answer.sentences.flatMap(({ refs }) => refs))]
+    .filter((ref) => Object.hasOwn(sources, ref));
+
+  return (
+    <>
+      <Bubble variant="ghost">
+        <BubbleContent aria-live="polite" className="text-ui text-foreground">
+          {answer.sentences.map(({ text, refs }, index) => (
+            <span key={index}>{text}{refs.map((ref) => {
+              const number = order.indexOf(ref) + 1;
+              if (!number) return null;
+              const source = sources[ref];
+              return (
+                <CitationPreview key={ref} citation={source} side="left" trigger={(
+                  <Button variant="outline" size="xs" className="t ml-1 align-baseline"
+                    aria-label={`Preview source ${number} for ${source.label}`}>
+                    {number}
+                  </Button>
+                )} />
+              );
+            })}{' '}</span>
+          ))}
+        </BubbleContent>
+      </Bubble>
+      {order.length > 0 && (
+        <>
+          <Separator />
+          <h3 id={sourcesHeading} className="text-xs text-text-secondary">{sourcesLabel}</h3>
+          <ol aria-labelledby={sourcesHeading} className="m-0 flex list-none flex-col gap-1 p-0">
+            {order.map((ref, index) => (
+              <li key={ref}>
+                <CitationPreview citation={sources[ref]} side="left" trigger={(
+                  <Pressable className="grid min-h-9 w-full grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-2 rounded-sm px-2 py-1 text-left text-xs hover:bg-accent">
+                    <span className="t text-muted-foreground">[{index + 1}]</span>
+                    <time className="t text-text-secondary">{sources[ref].at}</time>
+                    <span className="wrap-anywhere">{sources[ref].label}</span>
+                    <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  </Pressable>
+                )} />
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </>
   );
 }

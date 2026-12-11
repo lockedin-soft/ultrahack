@@ -32,8 +32,10 @@ export const workspaceCopy = {
   user: { triggerLabel: 'Open the user menu', menuLabel: 'User menu' },
   assistant: {
     title: 'Ask Assistant', close: 'Close Assistant', conversation: 'Conversation',
-    intro: 'Assistant is unavailable for this replay.', suggestions: 'Suggested questions',
+    intro: 'Generate a draft for the Infrastructure crisis-cell lead at the current replay time.',
+    suggestions: 'Suggested questions',
+    prompts: ['Generate a C-trap report'],
     input: 'Question', placeholder: 'Ask a question...', send: 'Send question',
-    loading: 'Loading…', error: 'Assistant is unavailable for this replay.', sources: 'Sources',
+    loading: 'Generating report…', error: 'Could not generate the report. Try again.', sources: 'Sources',
   },
 };
