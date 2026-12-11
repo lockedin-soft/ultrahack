@@ -106,16 +106,19 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const accessToken = account?.accessToken;
   const readIncidentSnapshot = useCallback((date: string, time: number, signal: AbortSignal) =>
     readIncidents(date, time, signal, accessToken), [accessToken]);
-  const incidentReplay = useReplaySnapshot(dashboard ? winterStorm.date : undefined, clockMinute, crisisPlaying, readIncidentSnapshot);
+  // The full map reads the incident reports once, then applies their replay timestamps locally.
+  const incidentReplay = useReplaySnapshot(dashboard || floating ? winterStorm.date : undefined,
+    floating ? mapEnd : clockMinute, dashboard && crisisPlaying, readIncidentSnapshot);
   const incidentStatus = incidentReplay.snapshot ? 'ready' : incidentReplay.failed ? 'unavailable' : 'loading';
-  const data = useMemo(() => workspaceData(incidentReplay.snapshot, dashboard ? facts.snapshot : undefined, subjects),
+  const data = useMemo(() => workspaceData(dashboard ? incidentReplay.snapshot : undefined, dashboard ? facts.snapshot : undefined, subjects),
     [incidentReplay.snapshot, facts.snapshot, dashboard]);
   const incidentMembers = useMemo(() => new Map(data.incidents.map(({ id, mapAssets }) => [id, new Set(mapAssets)])), [data.incidents]);
   const crisis = useMemo(() => withBackendReports(data, history ?? [], subjects, incidentMembers), [data, history, incidentMembers]);
   const incident = crisis.incidents.find(({ id }) => id === incidentId);
   const assets = useMemo(() => reportedAssets(facts.snapshot?.facts ?? [], subjects), [facts.snapshot]);
-  const previewAssets = useMemo(() => withIncidentAssetStatuses(assets, incidentReplay.snapshot, subjects),
-    [assets, incidentReplay.snapshot]);
+  const assetSnapshot = floating && !facts.snapshot ? undefined : incidentReplay.snapshot;
+  const previewAssets = useMemo(() => withIncidentAssetStatuses(assets, assetSnapshot, subjects, facts.snapshot?.validAt),
+    [assets, assetSnapshot, facts.snapshot?.validAt]);
   const reportedOut = [...previewAssets.values()].filter(({ state }) => state === 'out' || state === 'underControl').length;
   const crisisMap = useMemo(() => {
     const involved = new Set([...previewAssets.keys(), ...data.incidents.flatMap(({ mapAssets }) => mapAssets)]);
@@ -199,7 +202,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
           {floating && (
             <>
               <div className="min-h-0 flex-1">
-                <BelgiumGridMap backend={{ ...facts, assets }} selectedId={selectedId} onSelect={setSelectedId}>
+                <BelgiumGridMap backend={{ ...facts, assets: previewAssets }} selectedId={selectedId} onSelect={setSelectedId}>
                   <MapOptionPicker options={[winterStorm]} value={winterStorm.id} label="Incident scenario" onValueChange={() => {}} />
                 </BelgiumGridMap>
               </div>
