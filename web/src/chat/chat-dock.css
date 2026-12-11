@@ -1,7 +1,7 @@
 @reference "../index.css";
 
 .chat-layout {
-  --chat-width: clamp(calc(var(--spacing) * 62), 30vw, calc(var(--spacing) * 96));
+  --chat-width: clamp(calc(var(--spacing) * 62), calc(30vw + var(--spacing) * 8), calc(var(--spacing) * 104));
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr) 0;
   min-height: 100dvh;
