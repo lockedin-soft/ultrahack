@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CheckCheck, ChevronDown, Mail, Map as MapIcon, Maximize, Minimize, Newspaper, Phone, Search, type LucideIcon } from 'lucide-react';
+import { CheckCheck, ChevronDown, ChevronRight, GitFork, Mail, Map as MapIcon, Maximize, Minimize, Newspaper, Phone, Search, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -20,6 +20,12 @@ import { useLastSeen } from './use-last-seen';
 const FACTS = 8;
 const INCIDENTS_PER_PAGE = 6;
 const ATTENTION_PREVIEW = 4;
+const ATTENTION_ROW = 'grid min-w-0 w-full grid-cols-[minmax(0,1fr)_auto_--spacing(4)] items-baseline gap-x-2 gap-y-1 px-3 py-2 text-left';
+const TEAM_BACKGROUNDS = new Map([
+  ['CCNO', 'bg-(--team-ccno)'],
+  ['CCP', 'bg-(--team-ccp)'],
+  ['IT', 'bg-(--team-it)'],
+]);
 const DEFAULT_COLUMNS = { 'dashboard-incidents': 58, 'dashboard-details': 42 };
 const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: string }> = {
   release: { icon: Newspaper, label: 'Press release' },
@@ -231,37 +237,55 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
         } details={
           <aside className="grid min-w-0 gap-4">
             <section aria-labelledby="attention" className="overflow-hidden rounded-md border bg-card">
-              <header className="flex items-center gap-2 border-b px-3 py-2">
+              <header className="flex min-h-11 items-center gap-2 border-b px-3 py-2">
                 <h2 id="attention" className="text-base font-semibold">Needs attention</h2>
-                {attentionCount > 0 && <Badge variant="count" className="text-ui">{attentionCount}</Badge>}
+                {attentionCount > 0 && <span className="t text-ui text-text-secondary">
+                  {attentionCount}<span className="sr-only"> items</span>
+                </span>}
               </header>
               <ul id="attention-items" className="divide-y divide-border">
                 {visibleConflicts.map(({ conflict }) => (
-                  <li key={conflict.id}>
-                    <Pressable onClick={() => openConflict(conflict.id)} className="grid w-full gap-0.5 px-3 py-2.5 text-left hover:bg-accent">
-                      <span className="text-sm font-medium wrap-anywhere">{conflict.subject}</span>
-                      <span className="flex flex-wrap gap-x-2 text-ui wrap-anywhere">
-                        <span className="text-iq-conflict">{conflict.property}</span>
-                        <span className="t text-text-secondary">{conflict.reports[0].value} vs {conflict.reports[1].value}</span>
+                  <li key={conflict.id} className="bg-iq-conflict/5">
+                    <Pressable onClick={() => openConflict(conflict.id)}
+                      className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 px-3 py-2 text-left hover:bg-iq-conflict/10">
+                      <GitFork aria-hidden="true" className="mt-0.5 size-4 text-iq-conflict" />
+                      <span className="grid min-w-0 gap-0.5">
+                        <span className="text-sm font-medium wrap-anywhere text-iq-conflict">{conflict.property} conflict</span>
+                        <span className="flex flex-wrap items-baseline gap-x-2 text-ui wrap-anywhere">
+                          <span className="text-text-secondary">{conflict.subject}</span>
+                          <span className="t">{conflict.reports[0].value} <span className="text-text-secondary">vs</span> {conflict.reports[1].value}</span>
+                        </span>
                       </span>
+                      <ChevronRight aria-hidden="true" className="mt-0.5 size-4 text-text-secondary" />
                     </Pressable>
                   </li>
                 ))}
                 {visibleActions.map(({ action, incident }) => {
                   const scope = incident?.title ?? (action.scope === 'crisis' ? 'Crisis-wide' : action.detail);
                   const content = <>
-                    <span className="text-sm font-medium wrap-anywhere">{action.title}</span>
-                    <span className="text-ui wrap-anywhere text-text-secondary">
-                      {action.owner}{scope && ` · ${scope}`} · {waited(action.at, now)} waiting
+                    <span className="col-span-2 row-start-1 min-w-0 text-sm font-medium wrap-anywhere">{action.title}</span>
+                    <span className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-ui wrap-anywhere">
+                      <Badge variant="outline" shape="square" className={cn(
+                        'h-auto max-w-full px-1.5 py-0 text-ui wrap-anywhere whitespace-normal text-text-secondary',
+                        TEAM_BACKGROUNDS.get(action.owner) ?? 'bg-muted',
+                      )}>
+                        <span className="sr-only">Owner </span>{action.owner}
+                      </Badge>
+                      {scope && <span className="min-w-0 text-text-tertiary">{scope}</span>}
                     </span>
+                    <span className="t col-start-2 row-start-2 justify-self-end whitespace-nowrap text-ui text-text-secondary"
+                      title={`Waiting since ${action.at}`}>
+                      <span className="sr-only">Waiting </span>{waited(action.at, now)}
+                    </span>
+                    {incident && <ChevronRight aria-hidden="true" className="col-start-3 row-span-2 row-start-1 size-4 self-center text-text-secondary" />}
                   </>;
                   return (
                     <li key={action.id}>
                       {incident ? (
-                        <Pressable onClick={() => onOpen(incident.id)} className="grid w-full gap-0.5 px-3 py-2.5 text-left hover:bg-accent">
+                        <Pressable onClick={() => onOpen(incident.id)} className={cn(ATTENTION_ROW, 'hover:bg-accent')}>
                           {content}
                         </Pressable>
-                      ) : <div className="grid gap-0.5 px-3 py-2.5">{content}</div>}
+                      ) : <div className={ATTENTION_ROW}>{content}</div>}
                     </li>
                   );
                 })}
@@ -273,9 +297,11 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
               </ul>
               {attentionCount > ATTENTION_PREVIEW && (
                 <div className="border-t px-2 py-1">
-                  <Button size="sm" variant="ghost" aria-expanded={attentionExpanded} aria-controls="attention-items"
+                  <Button size="sm" variant="ghost" className="w-full justify-between px-1 text-text-secondary"
+                    aria-expanded={attentionExpanded} aria-controls="attention-items"
                     onClick={() => setAttentionExpanded(!attentionExpanded)}>
-                    {attentionExpanded ? 'Show fewer items' : `Show ${attentionCount - ATTENTION_PREVIEW} more items`}
+                    {attentionExpanded ? 'Show fewer' : `Show ${attentionCount - ATTENTION_PREVIEW} more`}
+                    <ChevronDown aria-hidden="true" className={attentionExpanded ? 'rotate-180' : undefined} />
                   </Button>
                 </div>
               )}
@@ -313,11 +339,13 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
                       <li key={message.id} className="grid grid-cols-[--spacing(10)_minmax(0,1fr)] gap-2 px-3 py-2">
                         <time className="t text-ui text-muted-foreground">{message.at}</time>
                         <span className="grid gap-0.5">
-                          <span className="flex flex-wrap items-center gap-1.5 text-ui text-muted-foreground">
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui text-muted-foreground">
                             <Icon aria-hidden="true" className="size-3 shrink-0" />
-                            <span className="wrap-anywhere">{label} · {message.to} · {message.by}</span>
+                            <span>{label}</span>
+                            <span className="wrap-anywhere">To {message.to}</span>
+                            <span className="wrap-anywhere">From {message.by}</span>
                             <span className="uppercase">{message.lang}</span>
-                            {message.status === 'draft' && <Badge variant="degraded" shape="square" size="tag">Draft · not sent</Badge>}
+                            {message.status === 'draft' && <Badge variant="degraded" shape="square" size="tag">Draft</Badge>}
                           </span>
                           <span className="text-sm wrap-anywhere text-text-secondary">{message.title}</span>
                         </span>
