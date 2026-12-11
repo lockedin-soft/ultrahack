@@ -77,8 +77,8 @@ def _pending_action_lines(snapshot: dict) -> list[str]:
     return lines
 
 
-def render_c_trap(snapshot: dict, valid_at: datetime, known_at: datetime) -> bytes:
-    return _render_report("C-trap report - draft", _briefing_lines(snapshot, valid_at, known_at))
+def render_sitrep(snapshot: dict, valid_at: datetime, known_at: datetime) -> bytes:
+    return _render_report("Situation Report (SITREP) - draft", _briefing_lines(snapshot, valid_at, known_at))
 
 
 def render_shift_handover(snapshot: dict, valid_at: datetime, known_at: datetime) -> bytes:

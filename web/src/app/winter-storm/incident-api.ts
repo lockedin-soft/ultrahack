@@ -87,7 +87,7 @@ export async function readIncidents(date: string, minute: number, signal: AbortS
 }
 
 export const incidentReportNames = {
-  'c-trap': 'C-trap-report.pdf',
+  sitrep: 'SITREP.pdf',
   'shift-handover': 'shift-handover-report.pdf',
 } as const;
 

@@ -20,7 +20,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from . import relevance_store
 from .analysis_workspace import Question, investigate
-from .c_trap_report import render_c_trap, render_shift_handover
 from .claims import (
     add_reference_records,
     get_claim,
@@ -41,6 +40,7 @@ from .import_evidence import (
 )
 from .import_interpretation import CONTEXT_LIMIT
 from .incident_read import read_incidents
+from .incident_reports import render_sitrep, render_shift_handover
 from .supabase_audit import audit_auth_config, authorize_supabase_audit
 from .tasks import evaluate_projection_tasks, read_tasks
 
@@ -337,18 +337,19 @@ def incident_query(
     valid_at: str | None = None,
     known_at: str | None = None,
     accept: Annotated[str | None, Header()] = None,
-    report_type: Literal["c-trap", "shift-handover"] = "c-trap",
+    report_type: Literal["sitrep", "shift-handover", "c-trap"] = "sitrep",
 ) -> dict[str, Any] | Response:
     valid, known = _read_times(valid_at, known_at)
     pdf = accept == "application/pdf"
     if pdf:
         if scenario_id != "SYN-2027-S1":
             raise HTTPException(422, "Incident reports are available for the S1 replay")
-        c_trap = report_type == "c-trap"
-        render, filename = (render_c_trap, "C-trap-report.pdf") if c_trap else (
+        # Older clients may still request the SITREP using the legacy report type.
+        sitrep = report_type != "shift-handover"
+        render, filename = (render_sitrep, "SITREP.pdf") if sitrep else (
             render_shift_handover, "shift-handover-report.pdf")
         result = read_incidents(database(), scenario_id, projection_id, valid, known,
-                                include_cci_lead=c_trap, include_report_sources=True)
+                                include_cci_lead=sitrep, include_report_sources=True)
         return Response(render(result, valid, known), media_type="application/pdf", headers={
             "Cache-Control": "no-store",
             "Content-Disposition": f'attachment; filename="{filename}"',
