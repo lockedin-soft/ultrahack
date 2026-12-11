@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from shutil import copyfile
 from uuid import uuid4
@@ -14,7 +15,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from openpyxl import Workbook
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from sqlalchemy import text
 
 from backend import grid_dataset, import_conversations
@@ -2430,6 +2431,8 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     authorized = "michiel.de.smet@elia.example"
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
         {"id": f"contact:{authorized}", "type": "contact", "aliases": ["Shift operator", authorized], "rosters": {S1: {}}},
+        {"id": "contact:infrastructure@example.test", "type": "contact", "name": "Inès Lead",
+         "role": "CCI lead (Infrastructure)", "rosters": {S1: {"crisis_cell": "CCI"}}},
     ]}).raise_for_status()
 
     def record(index, body, who, **metadata):
@@ -2488,6 +2491,21 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert closed["id"] == opened["id"] and closed["closure"]["evidence"]["record_id"] == ids[4]
     assert closed["closed_at"] == "2027-01-19T13:04:00Z"
     assert closed["phase_markers"] == still_open["phase_markers"]
+
+    params = {"scenario_id": S1, "projection_id": projection, "valid_at": "2027-01-19T13:02:00Z",
+              "known_at": datetime.now(UTC).isoformat()}
+    assert client.get("/api/incidents", headers={"Accept": "application/pdf"}, params=params).status_code == 401
+    pdf = client.get("/api/incidents", headers={**AUTH, "Accept": "application/pdf"}, params=params).raise_for_status()
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-disposition"] == 'attachment; filename="C-trap-report.pdf"'
+    assert pdf.headers["cache-control"] == "no-store"
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages)
+    assert "C-trap report - draft" in text
+    assert "Inès Lead" in text
+    assert "Circuit 220.142 returned to service." in text
+    assert "incidents.json (/messages/2)" in text
+    assert "No closure recorded" in text
+    assert "equipment incident closed" not in text
 
 
 def test_confirmed_workbook_restoration_projects_both_reported_asset_statuses(client, dataset):

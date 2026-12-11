@@ -56,7 +56,7 @@ def reports_from_interpretations(rows, sources: IncidentSources) -> list[Report]
 
 
 def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
-                   valid_at: datetime, known_at: datetime) -> dict:
+                   valid_at: datetime, known_at: datetime, *, include_cci_lead: bool = False) -> dict:
     scope = {"scenario_id": scenario_id, "projection_id": projection_id}
     clocks = {"valid_at": valid_at, "known_at": known_at}
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
@@ -70,6 +70,17 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
         rows = conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings().all()
         snapshot = _incident_snapshot(scenario_id, rows, sources, valid_at)
         assessments = latest_for_records(conn, _cited_record_ids(snapshot), version, known_at)
+        if include_cci_lead:
+            leads = []
+            for record_id, attributes in sources.references.attributes.items():
+                if sources.references.roster_role(scenario_id, record_id) != "CCI lead (Infrastructure)":
+                    continue
+                entry = {**attributes, **attributes["rosters"][scenario_id]}
+                if entry.get("name") and entry.get("crisis_cell") == "CCI":
+                    leads.append(entry["name"])
+            if len(leads) != 1:
+                raise HTTPException(409, "an unambiguous CCI lead is required for the report")
+            snapshot["cci_lead"] = leads[0]
     return {**scope, "valid_at": iso(valid_at), "known_at": iso(known_at), **snapshot,
             "relevance_by_record_id": assessments}
 
