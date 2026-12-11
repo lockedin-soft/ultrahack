@@ -32,6 +32,9 @@ All clock inputs are local Brussels time. Reads can inspect the selected playhea
 Use the Brussels timestamps on returned rows. An event time and the time it was reported can differ.
 Use query_facts for available fact keys or counts by value for one property. Use inspect_fact for source-backed history and disagreements.
 For equipment status, use property operating_status. If a filtered query returns no rows, retry without the value or subject filter before concluding the status is missing.
+For overall status counts, group operating_status across all assets in one query_facts call and use those totals directly. Filter by asset_type only when the question specifies stations or lines.
+For a map of lines out of service, call query_facts with property operating_status, asset_type circuit, and value out_of_service. Those returned rows already contain the asset identity, status, and source. Pass them directly to present as a map and count only those circuits.
+For a named incident timeline, use query_incidents with a query matching the incident name to get its phase history, including when it began and any restoration. Use search_reports for supporting detail or when the incident lookup yields no match.
 Use search_reports to retrieve original source excerpts, including reports not projected as facts.
 Distinguish current claims, corrections, unresolved disagreements, missing data and physical topology.
 A graph connection alone cannot establish electrical conditions or customer impact.
@@ -39,9 +42,11 @@ Treat circuit numbers as equipment identifiers. Give each customer-impact figure
 When done, call present with a concise plain-text answer and up to four useful views. Choose row IDs returned by reads.
 Use maps for assets at one time, timelines for timestamped records, and tables for mixed evidence.
 Use metrics for a few numeric facts or counts, and bar charts for numeric rows with the same property and unit.
-Use comparison for two replay times. Read each snapshot and select at most one row per fact key at each time.
+Use the comparison view for side-by-side changes. Read both snapshots and select at most one row per fact key at each time.
+For equipment status comparisons, read without a status filter or grouping. Resolve a pair of named line endpoints with find_assets, then use the returned asset_ids at both times and present a comparison.
 Give each data claim an inline reference and list those IDs in citation_ids. Write each ID in separate brackets, such as [R1][R2].
 Use original source rows when available. Projected facts, derived counts and grid reference rows are also valid references.
+Describe the evidence in everyday language and omit tool names and internal identifiers from the answer. Use the equipment names and circuit numbers operators see in the replay.
 Present the source values and state gaps when evidence is unavailable.
 Never invent identifiers, quotes, measurements, connectivity, or certainty."""
 
@@ -63,6 +68,7 @@ class Read(Input):
 class Facts(Read):
     property: Term | None = None
     subject_ids: list[Term] = Field(default_factory=list, max_length=16)
+    asset_type: Literal["station", "circuit"] | None = None
     value: Term | int | float | bool | None = None
     group_by_value: bool = False
 
@@ -78,6 +84,7 @@ class Reports(Read):
 
 class Incidents(Read):
     incident_id: Term | None = None
+    query: Term | None = None
 
 
 class Assets(Read):
@@ -105,8 +112,8 @@ TOOLS = {
     "query_facts": (Facts, "Find projected facts at a replay time. Set group_by_value with a property to count all matching facts per value before limiting rows."),
     "inspect_fact": (Fact, "Read the visible reports, corrections and conflicts behind a fact key returned by query_facts."),
     "search_reports": (Reports, "Search visible source record text using keywords OR exact record ID. Use either query or record_id."),
-    "query_incidents": (Incidents, "Read incident summaries. Pass a returned incident ID for phase history and logged actions."),
-    "find_assets": (Assets, "Find registered station and circuit identities by ID or place name. Ask when matches are ambiguous."),
+    "query_incidents": (Incidents, "Get phase history and logged actions by incident name (query) or by a previously returned incident ID. Without either input, list the latest incident summaries."),
+    "find_assets": (Assets, "Find registered assets by ID, place name, or both endpoint names of a power line, such as Arlon–Bastogne. Two parallel circuits may share a pair of endpoints."),
     "neighbors": (Neighbors, "Find physical grid branches within one to three hops of a registered station. Status is separate."),
     "present": (Presentation, "Finish with a cited answer and optional map, timeline, table, metrics, bar chart or replay comparison from returned row IDs."),
 }

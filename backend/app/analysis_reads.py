@@ -1,5 +1,6 @@
 """Read-only, replay-scoped data for the S1 analysis workspace."""
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
@@ -150,7 +151,7 @@ class ReplayReads:
         }
 
     def query_facts(self, at: datetime, property: str = "", subject_ids: list[str] | None = None,
-                    value: Any = None, group_by_value: bool = False) -> dict:
+                    value: Any = None, group_by_value: bool = False, asset_type: str = "") -> dict:
         if group_by_value and not property:
             raise ValueError("Choose a fact property before counting values.")
         if property == "operating_status" and isinstance(value, str):
@@ -159,6 +160,7 @@ class ReplayReads:
         facts = [fact for fact in self._facts(at)
                  if (not property or fact["property"] == property)
                  and (not ids or fact["subject_id"] in ids)
+                 and (not asset_type or fact["subject_id"].startswith(f"{asset_type}:"))
                  and (value is None or fact["value"] == value)]
         if group_by_value:
             groups = defaultdict(list)
@@ -228,15 +230,19 @@ class ReplayReads:
             "truncated": len(reports) > 8,
         }
 
-    def query_incidents(self, at: datetime, incident_id: str = "") -> dict:
+    def query_incidents(self, at: datetime, incident_id: str = "", query: str = "") -> dict:
         snapshot = read_incidents(self.engine, SCENARIO, self.projection, valid_at=at, known_at=KNOWN_AT)
+        terms = set(re.findall(r"\w+", query.casefold()))
+        include_history = bool(incident_id or terms)
         rows = []
         for incident in snapshot["incidents"]:
             if incident_id and incident["id"] != incident_id:
                 continue
+            if terms and not terms.issubset(re.findall(r"\w+", incident["title"].casefold())):
+                continue
             markers = incident["phase_markers"]
             assets = [subject for subject in incident["subjects"] if subject.startswith(("station:", "circuit:"))]
-            for marker in (markers if incident_id else markers[-1:]):
+            for marker in (markers if include_history else markers[-1:]):
                 rows.append({
                     "label": incident["title"], "detail": marker["text"], "value": marker["state"],
                     "at": _replay_time(marker["at"]), "available_at": _replay_time(marker["available_at"]),
@@ -244,11 +250,11 @@ class ReplayReads:
                     "report_id": marker["report_id"],
                     "source": _source({**marker["source"], "source_time": marker["available_at"]}),
                 })
-            if incident_id:
+            if include_history:
                 for action in incident["actions"]:
                     rows.append({
                         "label": action["title"], "detail": action["owner"], "at": _replay_time(action["recorded_at"]),
-                        "value": action["reported_status"], "incident_id": incident_id, "action_id": action["id"],
+                        "value": action["reported_status"], "incident_id": incident["id"], "action_id": action["id"],
                         "source": _source(action["sources"][-1]) if action["sources"] else None,
                     })
         rows.sort(key=lambda row: row["at"], reverse=True)
@@ -256,14 +262,21 @@ class ReplayReads:
 
     def find_assets(self, at: datetime, query: str) -> dict:
         aliases = self.references.aliases
+        refs = self.references.attributes
         key = query.casefold()
         matches = set(aliases.get(key, ()))
         if not matches:
             matches = {identifier for alias, ids in aliases.items() if key in alias for identifier in ids}
+        if not matches:
+            words = sorted(re.findall(r"\w+", key))
+            for identifier, ref in refs.items():
+                endpoints = [refs.get(ref.get(field), {}).get("station") for field in ("from_station_id", "to_station_id")]
+                if all(endpoints) and words == sorted(re.findall(r"\w+", " ".join(endpoints).casefold())):
+                    matches.add(identifier)
         assets = [identifier for identifier in sorted(matches) if identifier.startswith(("station:", "circuit:"))]
         rows = []
         for identifier in assets[:LIMIT]:
-            ref = self.references.attributes[identifier]
+            ref = refs[identifier]
             endpoints = [ref[key] for key in ("from_station_id", "to_station_id") if ref.get(key)]
             row = {"label": self._label(identifier), "asset_ids": [identifier], "source": _grid_source(ref)}
             if endpoints:
