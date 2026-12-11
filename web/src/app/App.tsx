@@ -116,7 +116,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const assets = useMemo(() => reportedAssets(facts.snapshot?.facts ?? [], subjects), [facts.snapshot]);
   const previewAssets = useMemo(() => withIncidentAssetStatuses(assets, incidentReplay.snapshot, subjects),
     [assets, incidentReplay.snapshot]);
-  const reportedOut = [...previewAssets.values()].filter(({ state }) => state === 'out').length;
+  const reportedOut = [...previewAssets.values()].filter(({ state }) => state === 'out' || state === 'underControl').length;
   const crisisMap = useMemo(() => {
     const involved = new Set([...previewAssets.keys(), ...data.incidents.flatMap(({ mapAssets }) => mapAssets)]);
     return incidentMapData(grid, previewAssets, involved);
