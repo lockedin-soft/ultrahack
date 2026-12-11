@@ -32,7 +32,7 @@ function CrisisRoomControls({ exitHref }: { exitHref: string }) {
   const closeLabel = fullscreen ? 'Exit fullscreen and return to dashboard' : 'Close Crisis room';
 
   return (
-    <div className="ml-auto flex items-center gap-2">
+    <div className="col-start-2 row-start-1 flex items-center justify-self-end gap-2 narrow:col-start-3">
       {!fullscreen && document.fullscreenEnabled && (
         <Tip label="Enter fullscreen" side="bottom">
           <Button size="icon-sm" variant="outline" aria-label="Enter fullscreen" onClick={enterCrisisRoomFullscreen}>
@@ -41,8 +41,8 @@ function CrisisRoomControls({ exitHref }: { exitHref: string }) {
         </Tip>
       )}
       <Tip label={closeLabel} side="bottom">
-        <Button asChild size="icon-sm" variant="outline">
-          <a href={exitHref} aria-label={closeLabel}>{fullscreen ? <Minimize /> : <X />}</a>
+        <Button asChild size={fullscreen ? 'default' : 'icon-sm'} variant={fullscreen ? 'default' : 'outline'}>
+          <a href={exitHref} aria-label={closeLabel}>{fullscreen ? <><Minimize />Exit fullscreen</> : <X />}</a>
         </Button>
       </Tip>
     </div>
@@ -73,9 +73,9 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
 
   return (
     <main aria-labelledby="wall-brief" className="font-display-scope flex min-h-dvh min-w-0 flex-col gap-5 dashboard-dot-grid bg-background px-4 pb-6 narrow:px-8 full:px-10 wall:gap-6 wall:px-12">
-      <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b py-4">
+      <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 border-b py-4 narrow:grid-cols-[minmax(0,1fr)_auto_auto]">
         <p className="text-base font-medium tracking-wide uppercase wall:text-title">Axiom / Crisis room</p>
-        <div className="flex flex-wrap items-baseline gap-x-5">
+        <div className="col-span-2 flex flex-wrap items-baseline justify-end gap-x-5 text-right narrow:col-span-1 narrow:col-start-2 narrow:row-start-1">
           <p className="text-sm text-text-secondary wall:text-lg">
             Latest update <time className="t">{brief.changes[0]?.at ?? '—'}</time>
           </p>
