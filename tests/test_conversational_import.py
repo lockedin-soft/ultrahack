@@ -2502,10 +2502,17 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert client.get("/api/incidents", headers={"Accept": "application/pdf"}, params=params).status_code == 401
     pdf = client.get("/api/incidents", headers={**AUTH, "Accept": "application/pdf"}, params=params).raise_for_status()
     assert pdf.headers["content-type"] == "application/pdf"
-    assert pdf.headers["content-disposition"] == 'attachment; filename="C-trap-report.pdf"'
+    assert pdf.headers["content-disposition"] == 'attachment; filename="SITREP.pdf"'
     assert pdf.headers["cache-control"] == "no-store"
-    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages)
-    assert "C-trap report - draft" in text
+    for report_type in ("sitrep", "c-trap"):
+        same_report = client.get("/api/incidents", headers={**AUTH, "Accept": "application/pdf"},
+                                 params={**params, "report_type": report_type}).raise_for_status()
+        assert same_report.headers["content-disposition"] == pdf.headers["content-disposition"]
+        assert same_report.content == pdf.content
+    document = PdfReader(BytesIO(pdf.content))
+    assert document.metadata.title == "Situation Report (SITREP) - draft"
+    text = "\n".join(page.extract_text() for page in document.pages)
+    assert "Situation Report (SITREP) - draft" in text
     assert "Inès Lead" in text
     assert "Circuit 220.142 returned to service." in text
     assert f"Source: {label} | Reporter: Shift operator" in text

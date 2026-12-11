@@ -34,8 +34,8 @@ Screens from Winter Storm Aurel, a simulated Belgian grid crisis.
 
 | [Crisis room briefing](https://ultrahack.lockedin.software/#/crisis-room) | [AI Assistant and handover](https://ultrahack.lockedin.software/#/) |
 | --- | --- |
-| [![Crisis room showing the grid situation, affected locations, and response priorities](docs/screenshots/crisis-room.webp)](docs/screenshots/crisis-room.webp) | [![Assistant panel with C-trap and shift handover PDFs ready to download](docs/screenshots/assistant.webp)](docs/screenshots/assistant.webp) |
-| Give every team the same briefing on grid status, affected locations, and response priorities. | Ask replay questions or generate draft C-trap and shift handover PDFs from the same evidence. Assistant is available from the Dashboard toolbar. |
+| [![Crisis room showing the grid situation, affected locations, and response priorities](docs/screenshots/crisis-room.webp)](docs/screenshots/crisis-room.webp) | [![Assistant panel with SITREP and shift handover PDFs ready to download](docs/screenshots/assistant.webp)](docs/screenshots/assistant.webp) |
+| Give every team the same briefing on grid status, affected locations, and response priorities. | Ask replay questions or generate draft situation reports (SITREPs) and shift handover PDFs from the same evidence. Assistant is available from the Dashboard toolbar. |
 
 ## Project links
 

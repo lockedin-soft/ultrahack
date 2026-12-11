@@ -55,7 +55,7 @@ export const workspaceCopy = {
     intro: 'Ask about the crisis or generate a draft report at the current replay time.',
     suggestions: 'Suggested questions',
     reports: {
-      'c-trap': 'Generate a C-trap report',
+      sitrep: 'Generate a SITREP',
       'shift-handover': 'Generate a handover report for someone starting their shift',
     },
     input: 'Question', placeholder: 'Ask a question...', send: 'Send question',
