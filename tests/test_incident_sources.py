@@ -33,8 +33,10 @@ def sources():
                   from_station_id="station:north", to_station_id="station:north"),
         reference("station:bastogne", "station", ["Bastogne 220 kV"], region="Wallonia", display_name="Bastogne 220 kV"),
         reference("circuit:la-roche", "circuit", ["220.135"], from_station_id="station:bastogne", to_station_id="station:end"),
-        reference("circuit:a", "circuit", ["220.142"], from_station_id="station:city", to_station_id="station:end"),
-        reference("circuit:b", "circuit", ["220.143"], from_station_id="station:city", to_station_id="station:end"),
+        reference("circuit:a", "circuit", ["220.142", "220.142/143"], circuit_group="220.142/143",
+                  from_station_id="station:city", to_station_id="station:end"),
+        reference("circuit:b", "circuit", ["220.143", "220.142/143"], circuit_group="220.142/143",
+                  from_station_id="station:city", to_station_id="station:end"),
     ]
     conn = SimpleNamespace(execute=lambda *_: SimpleNamespace(mappings=lambda: rows))
     return IncidentSources(S1, References(conn, "test-config", [S1]), {})
@@ -231,6 +233,42 @@ def test_original_workbook_action_completion_is_visible_at_report_time():
     assert crisis["owner"] == "CM" and crisis["reported_status"] == "completed"
     assert crisis["closed_at"] is None and not crisis["status_history"]
     assert scope.workbook_action({**rows[0], "sha256": "unregistered"}) is None
+
+
+def test_original_workbook_action_can_link_without_an_extracted_scope():
+    source = sources()
+    filename = DEFAULT_ROOT / source.policy["workbook"]["path"]
+    raw = filename.read_bytes()
+    (record,) = [item for item in parse_dataset_source(DEFAULT_ROOT, filename, "logging", raw)
+                 if item.locator == "'ACTIES'!6:6"]
+    row = {
+        "channel": "logging", "path": filename.relative_to(DEFAULT_ROOT).as_posix(),
+        "sha256": sha256(raw).hexdigest(), "record_id": record.locator, "body": record.body,
+        "locator": record.locator, "metadata": record.metadata,
+        "interpretation": {"kind": "work", "modality": "planned", "name": "send_patrol"},
+    }
+    trigger = source.report(report_row("220.142 et 220.143 déclenchés.", "220.142 et 220.143"))
+    assert source.action_assets(source.workbook_action(row).title) == {"circuit:a", "circuit:b"}
+    incidents, _ = replay(S1, [trigger], source.authorize)
+    incident, = incidents
+    before = datetime(2027, 1, 19, 14, 19, tzinfo=UTC)
+    at = datetime(2027, 1, 19, 14, 20, tzinfo=UTC)
+    assert not actions_at([row], incidents, source, before)
+    linked, = actions_at([row], incidents, source, at)["incident", incident.id]
+    assert linked["owner"] == "CC-Sud" and linked["reported_status"] == "in_progress"
+    assert linked["sources"][0]["locator"] == record.locator
+
+    other = replace(incident, id="other-incident")
+    ambiguous, = actions_at([row], [incident, other], source, at)["unassigned", None]
+    assert ambiguous["id"] == linked["id"]
+    withheld, = actions_at([row], [replace(incident, trigger=replace(trigger, available_at=at + timedelta(minutes=1)))],
+                           source, at)["unassigned", None]
+    assert withheld["id"] == linked["id"]
+
+    row["interpretation"] = {"kind": "work", "modality": "asserted", "name": "unassigned_action",
+                             "citation": {"record_id": record.locator, "quote": record.body}}
+    unassigned, = actions_at([row], incidents, source, at)["unassigned", None]
+    assert unassigned["id"] == linked["id"]
 
 
 def test_original_workbook_switching_recovery_and_confirmed_circuit_fact():

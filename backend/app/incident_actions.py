@@ -18,8 +18,10 @@ def _scope(row, action: WorkbookAction, scopes: set[str], incidents: list[Incide
         assets = sources.action_assets(action.title)
         if not assets and scopes == {"crisis_action"}:
             return "crisis", None
-        matches = [case for case in candidates if assets and assets <= case.subjects
-                   and scopes == {"incident_action"}]
+        # Older extractions recorded the work itself without a scope label.
+        # Exact asset matches can supply the link when no scope was recorded.
+        incident_scope = not scopes or scopes == {"incident_action"}
+        matches = [case for case in candidates if incident_scope and assets and assets <= case.subjects]
     active = [case for case in matches if case.closure is None or case.closure.available_at >= action.recorded_at]
     matches = active or matches
     if len(matches) == 1:
