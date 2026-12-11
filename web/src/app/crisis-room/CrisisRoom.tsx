@@ -41,7 +41,7 @@ function CrisisRoomControls({ exitHref }: { exitHref: string }) {
         </Tip>
       )}
       <Tip label={closeLabel} side="bottom">
-        <Button asChild size={fullscreen ? 'default' : 'icon-sm'} variant={fullscreen ? 'default' : 'outline'}>
+        <Button asChild size={fullscreen ? 'default' : 'icon-sm'} variant={fullscreen ? 'secondary' : 'outline'}>
           <a href={exitHref} aria-label={closeLabel}>{fullscreen ? <><Minimize />Exit fullscreen</> : <X />}</a>
         </Button>
       </Tip>
