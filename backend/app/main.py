@@ -347,7 +347,8 @@ def incident_query(
         c_trap = report_type == "c-trap"
         render, filename = (render_c_trap, "C-trap-report.pdf") if c_trap else (
             render_shift_handover, "shift-handover-report.pdf")
-        result = read_incidents(database(), scenario_id, projection_id, valid, known, include_cci_lead=c_trap)
+        result = read_incidents(database(), scenario_id, projection_id, valid, known,
+                                include_cci_lead=c_trap, include_report_sources=True)
         return Response(render(result, valid, known), media_type="application/pdf", headers={
             "Cache-Control": "no-store",
             "Content-Disposition": f'attachment; filename="{filename}"',

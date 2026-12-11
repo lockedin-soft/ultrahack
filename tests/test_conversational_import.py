@@ -2427,10 +2427,12 @@ def test_icing_source_requires_observed_frozen_equipment_at_the_named_voltage(cl
             assert evidence["provenance"]["citation"]["locator"] == record.locator
 
 
-def test_incident_projection_uses_authorized_occurrences_and_exercise_time(client, dataset):
+@pytest.mark.parametrize(("channel", "label"), [("email", "Email"), ("whatsapp", "WhatsApp")])
+def test_incident_projection_uses_authorized_occurrences_and_exercise_time(client, dataset, channel, label):
     authorized = "michiel.de.smet@elia.example"
     client.post("/api/reference-records", json={"config_version": "grid-v1", "records": [
-        {"id": f"contact:{authorized}", "type": "contact", "aliases": ["Shift operator", authorized], "rosters": {S1: {}}},
+        {"id": f"contact:{authorized}", "type": "contact", "name": "Shift operator",
+         "aliases": ["Shift operator", authorized], "rosters": {S1: {}}},
         {"id": "contact:infrastructure@example.test", "type": "contact", "name": "Inès Lead",
          "role": "CCI lead (Infrastructure)", "rosters": {S1: {"crisis_cell": "CCI"}}},
     ]}).raise_for_status()
@@ -2442,12 +2444,13 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
 
     original = [
         record(0, "220.142 is out_of_service.", "Field observer"),
-        record(1, "220.142 failed. Equipment incident opened.", authorized),
+        record(1, "14:01: 220.142 failed. Equipment incident opened.", authorized),
         record(2, "220.142 restored at 14:01:30.", authorized),
-        record(3, "220.142 equipment incident closed.", authorized, snapshot=True),
-        record(4, "220.142 equipment incident closed.", authorized),
+        record(3, "14:03: 220.142 equipment incident closed.", authorized, snapshot=True),
+        record(4, "14:04: 220.142 equipment incident closed.", authorized),
     ]
-    projection, ids, submit = _submit_source_records(client, "incidents.json", S1, original, with_context=False)
+    projection, ids, submit = _submit_source_records(client, "incidents.json", S1, original,
+                                                    channel=channel, with_context=False)
     for index, row in enumerate(original):
         if index in {0, 2}:
             proposal = {"kind": "property", "name": "operating_status",
@@ -2456,6 +2459,8 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
             proposal = {"kind": "occurrence", "name": "equipment_failure",
                         "occurrence_state": "open" if index == 1 else "closed"}
         candidates = [{**proposal, "modality": "asserted", "subject": "220.142", "evidence": row["body"]}]
+        if index in {1, 3, 4}:
+            candidates[0]["time_text"] = f"14:0{index}"
         if index == 2:
             candidates[0]["time_text"] = "14:01:30"
             candidates.append({"kind": "occurrence", "name": "service_restoration",
@@ -2503,7 +2508,9 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert "C-trap report - draft" in text
     assert "Inès Lead" in text
     assert "Circuit 220.142 returned to service." in text
-    assert "incidents.json (/messages/2)" in text
+    assert f"Source: {label} | Reporter: Shift operator" in text
+    assert "incidents.json" not in text
+    assert "/messages/" not in text
     assert "No closure recorded" in text
     assert "equipment incident closed" not in text
 
@@ -2517,6 +2524,9 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert "Open incidents" in text
     assert "Circuit 220.142 returned to service." in text
     assert "Actions to carry over" in text
+    assert f"Source: {label} | Reporter: Shift operator" in text
+    assert "incidents.json" not in text
+    assert "/messages/" not in text
     assert "No grid incident closures recorded" in text
 
     handover_params["valid_at"] = "2027-01-19T13:04:00Z"
@@ -2623,6 +2633,16 @@ def test_site_diagram_replays_cited_bastogne_conditions_without_inventing_connec
     [visible_action] = later["unassigned_actions"]
     assert visible_action["status_history"][0]["source"]["record_id"] == ids[3]
     assert later["relevance_by_record_id"][ids[3]]["status"] == "pending"
+
+    handover = client.get("/api/incidents", headers={**AUTH, "Accept": "application/pdf"}, params={
+        "scenario_id": S1, "projection_id": projection, "valid_at": "2027-01-19T17:20:00Z",
+        "known_at": datetime.now(UTC).isoformat(), "report_type": "shift-handover",
+    }).raise_for_status()
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(handover.content)).pages)
+    assert "Bastogne 220 kV operating restriction" in text
+    assert workbook not in text
+    assert "'SUD Bastogne 220 kV'!" not in text
+    assert "Reporter:" not in text
 
 
 def test_incident_people_use_linked_report_time_and_cited_personnel_updates(client, dataset):
