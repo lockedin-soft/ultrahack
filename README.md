@@ -5,20 +5,15 @@
 
 **A crisis desk for power-grid operators.** Built for Elia’s Crisis Response Intelligence challenge.
 
-When a storm takes down power lines, updates arrive in chats, emails, call notes, and spreadsheets. Axiom brings those reports onto one map and timeline so operators can see what changed, who reported it, and where sources disagree.
+When a storm takes down power lines, operators have to piece together what happened from chats, emails, call notes, and spreadsheets. Axiom turns those reports into a shared view of the grid.
 
 [Open the demo](https://ultrahack.lockedin.software/) · [Open Analysis](https://ultrahack.lockedin.software/#/analysis) · Google sign-in required
 
-## Try the winter storm replay
+## Features
 
-1. Open **Map** and move the replay clock through Winter Storm Aurel, a simulated Belgian grid crisis. Select a line or substation and open **Reported facts** to see the evidence behind its status.
-
-   ![Belgian grid replay at 17:45 with the source report for the Arlon–Bastogne outage](docs/screenshots/grid-replay.webp)
-
-2. In **Analysis**, choose the Arlon–Bastogne restoration example. It shows when the outage was reported and what had returned to service by the selected time. Open a citation to inspect the source.
-
-   ![Analysis showing the preset questions for investigating the Arlon–Bastogne outage](docs/screenshots/analysis.webp)
-
-AI extracts claims from the exercise reports. The backend links those claims to grid assets, keeps the source excerpts, and flags conflicting accounts. The replay shows only reports available by the selected time.
+- **Grid replay.** Follow outages and restoration across the map and timeline as Winter Storm Aurel, a simulated Belgian grid crisis, unfolds.
+- **Source evidence.** AI extracts claims from exercise reports. Axiom links equipment reports to the affected line or station and keeps the original excerpt for review.
+- **Conflict review.** Compare reports side by side when sources disagree about what happened or when.
+- **Analysis.** Ask what happened and get a cited answer for the selected time. The Arlon–Bastogne example traces the outage and partial restoration.
 
 [Exercise dataset](data/1_dataset_for_teams/README.md) · [API docs](https://ultrahack.lockedin.software/docs) · [Local setup and architecture](docs/developer-guide.md) · [Deployment](deploy/README.md)
