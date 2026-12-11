@@ -31,8 +31,8 @@ async function mockChatAnswer(question: string, signal: AbortSignal): Promise<Ch
     signal.addEventListener('abort', abort, { once: true });
   });
 
-  if (/\bc[ -]?trap\b/i.test(question)) {
-    return { file: { name: 'C-trap-report.pdf' } };
+  if (/\bsit-?reps?\b|situation report/i.test(question)) {
+    return { file: { name: 'Sitrep.pdf' } };
   }
   if (/hand[ -]?over/i.test(question)) {
     return {
@@ -123,7 +123,7 @@ export const PLACEHOLDER = {
         sources: 'Sources',
       },
       suggestions: [
-        'Generate a C trap report for one of the groups room leads',
+        'Generate a sitrep for one of the room leads',
         'Generate a handover report for someone starting their shift',
       ],
       onAsk: mockChatAnswer,
