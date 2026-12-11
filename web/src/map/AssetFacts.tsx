@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { CitationPreview } from '@/components/CitationPreview';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { readStationEvidence, reportCitation, reportSource, reportTime, sourceTime, type FactEvidence, type FactSnapshot, type FactValue } from './winter-storm-facts';
+import { readStationEvidence, reportAuthor, reportCitation, reportSource, reportTime, sourceTime, type FactEvidence, type FactSnapshot, type FactValue } from './winter-storm-facts';
 
 const propertyLabels: Record<string, string> = {
   incident_event: 'Incident',
@@ -52,8 +52,9 @@ function ReportList({ reports }: { reports: FactEvidence[] }) {
       {Array.from(groups, ([key, [report, ...otherFacts]]) => {
         const reportedAt = sourceTime(report);
         const timestamp = reportedAt ?? report.observed_at;
-        const source = reportSource(report);
         const citation = reportCitation(report, reportTime(timestamp));
+        const author = reportAuthor(report);
+        const source = citation?.label ?? reportSource(report);
         const timeLabel = reportedAt ? 'Source time' : 'Observed';
         return (
           <li key={key} className="grid gap-1.5 rounded-md border bg-card p-2.5">
@@ -72,7 +73,7 @@ function ReportList({ reports }: { reports: FactEvidence[] }) {
               <blockquote className="wrap-anywhere text-text-secondary">{report.provenance.citation.quote}</blockquote>
             )}
             <p className="wrap-anywhere text-muted-foreground">
-              Reported by {source} · {timeLabel} <time dateTime={timestamp}>{reportTime(timestamp)}</time>
+              {author ? `Reported by ${author}` : source} · {timeLabel} <time dateTime={timestamp}>{reportTime(timestamp)}</time>
             </p>
             {citation && <CitationPreview citation={citation} className="justify-self-start" />}
           </li>

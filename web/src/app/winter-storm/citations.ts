@@ -1,5 +1,6 @@
 import index from './document-index.generated.json';
 import { MESSAGES, RELEASES, TABS, type SourceRow } from './sources';
+import type { SourceKind } from '@/incident/model';
 
 export type SourceCitation = {
   label: string;
@@ -29,6 +30,16 @@ function exerciseSourcePath(path: string | undefined) {
   return relative?.startsWith(`${exerciseFolder}/`) ? relative.slice(exerciseFolder.length + 1) : relative;
 }
 
+const sourceKinds: Partial<Record<string, SourceKind>> = {
+  logging: 'log', teams: 'chat', whatsapp: 'chat', calls: 'call', email: 'email',
+  transcripts: 'transcript', notes: 'note', social: 'social', press: 'press',
+};
+
+export function replaySourceKind(path: string | undefined) {
+  const folder = exerciseSourcePath(path)?.split('/')[0];
+  return folder && Object.hasOwn(sourceKinds, folder) ? sourceKinds[folder] : undefined;
+}
+
 const messagesByFile = new Map<string, (typeof MESSAGES)[number][]>();
 for (const message of MESSAGES) {
   const messages = messagesByFile.get(message.file) ?? [];
@@ -39,10 +50,15 @@ const releasesByFile = new Map(RELEASES.map((release) => [release.file, release]
 const normalize = (text: string) => text.replace(/\s+/g, ' ').trim();
 const sourceRecords = index.records as Record<string, (string | number)[]>;
 
-export function readSourceDocument(citation: SourceCitation) {
+export function resolveSourceLocation(citation: Pick<SourceCitation, 'path' | 'recordId' | 'locator'>) {
   const record = citation.recordId && Object.hasOwn(sourceRecords, citation.recordId) ? sourceRecords[citation.recordId] : undefined;
   const path = exerciseSourcePath(citation.path) ?? (typeof record?.[0] === 'number' ? index.paths[record[0]] : undefined);
   const locator = citation.locator ?? (typeof record?.[1] === 'string' ? record[1] : undefined);
+  return { path, locator };
+}
+
+export function readSourceDocument(citation: SourceCitation) {
+  const { path, locator } = resolveSourceLocation(citation);
   const filename = path?.split('/').at(-1);
   const messages = path ? messagesByFile.get(path) : undefined;
   const release = path ? releasesByFile.get(path) : undefined;
