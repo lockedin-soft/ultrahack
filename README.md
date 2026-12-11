@@ -11,9 +11,18 @@ When a storm takes down power lines, operators have to piece together what happe
 
 ## Features
 
-- **Grid replay.** Follow outages and restoration across the map and timeline as Winter Storm Aurel, a simulated Belgian grid crisis, unfolds.
-- **Source evidence.** AI extracts claims from exercise reports. Axiom links equipment reports to the affected line or station and keeps the original excerpt for review.
-- **Conflict review.** Compare reports side by side when sources disagree about what happened or when.
-- **Analysis.** Ask what happened and get a cited answer for the selected time. The Arlon–Bastogne example traces the outage and partial restoration.
+### Grid replay and source evidence
+
+The map and timeline show how outages and restoration unfold during Winter Storm Aurel, a simulated Belgian grid crisis. Axiom extracts claims from exercise reports, links equipment updates to the affected line or station, and shows the original excerpts. Conflicting reports appear side by side for review.
+
+![Grid replay at 17:45 with the source report for an Arlon–Bastogne line outage](docs/screenshots/grid-replay.webp)
+
+### Analysis with citations
+
+Analysis answers questions about what was known at a specific time and cites the underlying reports. The Arlon–Bastogne example traces the outage and partial restoration in a timeline.
+
+![Analysis workspace with example questions about the Arlon–Bastogne outage](docs/screenshots/analysis.webp)
+
+## Project links
 
 [Exercise dataset](data/1_dataset_for_teams/README.md) · [API docs](https://ultrahack.lockedin.software/docs) · [Local setup and architecture](docs/developer-guide.md) · [Deployment](deploy/README.md)
