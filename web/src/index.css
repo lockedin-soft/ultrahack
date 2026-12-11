@@ -141,15 +141,17 @@
     --z-overlay: 50;
 
     /* Console breakpoints. Tailwind's default breakpoints (sm, md, lg, xl, 2xl) are removed: use only these.
-       Variants: narrow:, compact:, mid:, full: (min-width) and max-narrow: … (below the width).
+       Variants: narrow:, compact:, mid:, full:, wall: (min-width) and max-narrow: … (below the width).
        In CSS: @media (width < theme(--breakpoint-compact)). Media queries cannot read var().
        narrow 720px: one column. compact 1000px: touch layout without side columns.
-       mid 1100px: two columns. full 1200px: the full three-column console. wide 1360px: extra room for side panels. */
+       mid 1100px: two columns. full 1200px: the full three-column console. wide 1360px: extra room for side panels.
+       wall 1600px: a control-room video wall (1920 × 1080), read from across the room; wall screens use their large type from here. */
     --breakpoint-*: initial;
     --breakpoint-narrow: 45rem;
     --breakpoint-compact: 62.5rem;
     --breakpoint-mid: 68.75rem;
     --breakpoint-full: 75rem;
+    --breakpoint-wall: 100rem;
 }
 
 @theme inline {
