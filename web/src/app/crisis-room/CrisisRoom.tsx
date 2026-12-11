@@ -106,11 +106,11 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
             <IncidentMap data={map} compact countryOverview fitAssets label="Grid assets at the selected replay time" />
           </div>
         </CrisisPanel>
-        <CrisisPanel title="Reported locations" footnote="Observation times · CET">
+        <CrisisPanel title="Reported locations" footnote="Observation times · CET" contentClassName="full:[contain:size]">
           {locations.length ? (
-            <div className="full:max-h-64 full:overflow-y-auto wall:max-h-96" tabIndex={0} role="group" aria-label="Location reports">
+            <div className="full:h-full full:overflow-y-auto" tabIndex={0} role="group" aria-label="Location reports">
               <table className="w-full table-fixed border-collapse text-left text-sm wall:text-lg">
-                <thead className="bg-muted text-ui tracking-wide text-text-secondary uppercase">
+                <thead className="bg-muted text-ui tracking-wide text-text-secondary uppercase full:sticky full:top-0">
                   <tr>
                     <th scope="col" className="w-5/12 p-2 font-medium">Location</th>
                     <th scope="col" className="p-2 font-medium">Status</th>
@@ -132,9 +132,9 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
             {assetStatus === 'loading' ? 'Loading locations…' : assetStatus === 'unavailable' ? 'Location reports are unavailable.' : 'No locations reported at this replay time.'}
           </p>}
         </CrisisPanel>
-        <CrisisPanel title="Response priorities">
+        <CrisisPanel title="Response priorities" contentClassName="full:[contain:size]">
           {brief.actions.length ? (
-            <ol tabIndex={0} aria-label="Open response actions" className="divide-y full:max-h-64 full:overflow-y-auto wall:max-h-96">
+            <ol tabIndex={0} aria-label="Open response actions" className="divide-y full:h-full full:overflow-y-auto">
               {brief.actions.map(({ action, incident }) => {
                 const scope = incident?.title ?? (action.scope === 'crisis' ? 'Crisis-wide' : action.detail);
                 const content = <>
