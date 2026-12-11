@@ -1,4 +1,7 @@
-import { ArrowLeft } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+import { CircleAlert, LoaderCircle, Maximize, Minimize, X } from 'lucide-react';
+import { enterCrisisRoomFullscreen } from '@/app/workspace-copy';
+import { Alert, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { IncidentMap } from '@/incident/IncidentMap';
@@ -6,6 +9,7 @@ import type { IncidentMapData } from '@/incident/incident-map';
 import { actionStatus, clockOf, SEVERITY, stateTone, type Crisis } from '@/incident/model';
 import type { ReportedAsset } from '@/map/reported-assets';
 import { reportTime } from '@/map/winter-storm-facts';
+import { Tip } from '@/navigation/Tip';
 import { BriefHeadline } from './BriefHeadline';
 import { ChangeStrip } from './ChangeStrip';
 import { CrisisMetricStrip } from './CrisisMetricStrip';
@@ -13,6 +17,37 @@ import { CrisisPanel } from './CrisisPanel';
 import { CRISIS_METRICS } from './crisis-metrics';
 import { replayBrief } from './replay-brief';
 import type { ReportStatus } from './types';
+
+function subscribeFullscreen(listener: () => void) {
+  document.addEventListener('fullscreenchange', listener);
+  return () => document.removeEventListener('fullscreenchange', listener);
+}
+
+function isFullscreen() {
+  return document.fullscreenElement === document.documentElement;
+}
+
+function CrisisRoomControls({ exitHref }: { exitHref: string }) {
+  const fullscreen = useSyncExternalStore(subscribeFullscreen, isFullscreen);
+  const closeLabel = fullscreen ? 'Exit fullscreen and return to dashboard' : 'Close Crisis room';
+
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      {!fullscreen && document.fullscreenEnabled && (
+        <Tip label="Enter fullscreen" side="bottom">
+          <Button size="icon-sm" variant="outline" aria-label="Enter fullscreen" onClick={enterCrisisRoomFullscreen}>
+            <Maximize />
+          </Button>
+        </Tip>
+      )}
+      <Tip label={closeLabel} side="bottom">
+        <Button asChild size="icon-sm" variant="outline">
+          <a href={exitHref} aria-label={closeLabel}>{fullscreen ? <Minimize /> : <X />}</a>
+        </Button>
+      </Tip>
+    </div>
+  );
+}
 
 type CrisisRoomProps = {
   crisis: Crisis;
@@ -37,20 +72,25 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
   }).sort((a, b) => SEVERITY[a.report.state] - SEVERITY[b.report.state] || a.label.localeCompare(b.label));
 
   return (
-    <main aria-labelledby="wall-brief" className="font-display-scope flex min-h-dvh min-w-0 flex-col gap-5 bg-background px-4 pb-6 narrow:px-8 full:px-10 wall:gap-6 wall:px-12">
+    <main aria-labelledby="wall-brief" className="font-display-scope flex min-h-dvh min-w-0 flex-col gap-5 dashboard-dot-grid bg-background px-4 pb-6 narrow:px-8 full:px-10 wall:gap-6 wall:px-12">
       <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b py-4">
-        <Button asChild size="sm" variant="outline"><a href={exitHref}><ArrowLeft />Dashboard</a></Button>
         <p className="text-base font-medium tracking-wide uppercase wall:text-title">Axiom / Crisis room</p>
-        <div className="flex flex-wrap items-baseline gap-x-5 narrow:ml-auto">
+        <div className="flex flex-wrap items-baseline gap-x-5">
           <p className="text-sm text-text-secondary wall:text-lg">
             Latest update <time className="t">{brief.changes[0]?.at ?? '—'}</time>
           </p>
           <p className="text-base wall:text-title">Replay <time className="t">{clockOf(now)}</time> CET</p>
         </div>
+        <CrisisRoomControls exitHref={exitHref} />
       </header>
       <BriefHeadline id="wall-brief" eyebrow="Replay briefing" headline={crisis.title} summary={brief.lead ?? ''} />
-      {loading && <p role="status" className="text-sm text-text-secondary">Loading replay reports…</p>}
-      {incomplete && <p role="status" className="text-sm text-text-secondary">Some replay reports are unavailable.</p>}
+      {loading && <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+        <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />Loading replay reports…
+      </p>}
+      {incomplete && <Alert variant="degraded">
+        <CircleAlert aria-hidden="true" />
+        <AlertTitle>Some replay reports are unavailable.</AlertTitle>
+      </Alert>}
       <CrisisMetricStrip metrics={CRISIS_METRICS} values={{
         incidents: incidentStatus === 'ready' ? brief.incidents : undefined,
         'assets-out': assetStatus === 'ready' && incidentStatus === 'ready' ? reportedOut : undefined,
@@ -94,7 +134,7 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
             <ol tabIndex={0} aria-label="Open response actions" className="divide-y full:max-h-64 full:overflow-y-auto wall:max-h-96">
               {brief.actions.map(({ id, title, owner, status, detail }) => (
                 <li key={id} className="grid gap-1 py-3 first:pt-0">
-                  <Badge variant={actionStatus[status].badge}>{actionStatus[status].label}</Badge>
+                  <Badge shape="square" variant={actionStatus[status].badge}>{actionStatus[status].label}</Badge>
                   <p className="text-md font-medium wrap-anywhere wall:text-title">{title}</p>
                   <p className="text-ui text-text-secondary wall:text-base">{owner}{detail && ` · ${detail}`}</p>
                 </li>

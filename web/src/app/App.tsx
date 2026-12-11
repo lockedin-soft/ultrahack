@@ -18,7 +18,7 @@ import { readReplayHistory, type FactDetail } from '@/map/winter-storm-facts';
 import { CrisisRoom } from './crisis-room/CrisisRoom';
 import { ActivityReplay } from './activity-replay';
 import { Wordmark } from './icons';
-import { workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from './workspace-copy';
+import { navigateWorkspaceScreen, workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from './workspace-copy';
 import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
 import { readIncidents } from './winter-storm/incident-api';
 import { winterStorm } from './winter-storm/replay';
@@ -99,7 +99,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const setScreen = (id: string) => {
     setPlaying(false);
     setCrisisPlaying(false);
-    window.location.hash = workspaceScreenHref(id, now);
+    navigateWorkspaceScreen(id, now);
   };
   const minute = now / 60;
   const clockMinute = Math.floor(now / 60);

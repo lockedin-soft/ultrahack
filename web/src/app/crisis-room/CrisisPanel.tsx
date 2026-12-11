@@ -15,8 +15,8 @@ export type CrisisPanelProps = {
 export function CrisisPanel({ title, footnote, children, className, contentClassName }: CrisisPanelProps) {
   const titleId = useId();
   return (
-    <Card role="region" aria-labelledby={titleId} className={cn('min-w-0 gap-3 rounded-lg py-5 [--card-spacing:--spacing(5)] wall:[--card-spacing:--spacing(6)]', className)}>
-      <CardHeader>
+    <Card role="region" aria-labelledby={titleId} className={cn('min-w-0 gap-3 rounded-md py-5 [--card-spacing:--spacing(5)] wall:[--card-spacing:--spacing(6)]', className)}>
+      <CardHeader className="border-b pb-3">
         <CardTitle id={titleId} className="text-base font-normal tracking-wide text-text-secondary uppercase wall:text-title">
           <h2>{title}</h2>
         </CardTitle>
