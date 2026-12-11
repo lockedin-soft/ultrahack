@@ -26,18 +26,18 @@ export const views: MapViews = { overview: bounds, detail: [3.95, 4.65, 50.63, 5
 
 /* The "Map colours and highlighting" doc: one colour per state, a glyph so that colour is never the only cue,
    voltage as thickness, and the normal grid as a quiet background. */
-/* `glyph` marks stations and the legend; `tag` is its text form for line tags. */
 type MapAssetState = AssetState | 'normal';
-export const stateLook: Record<MapAssetState, { status: MapStatus; glyph: ReactNode; tag: string; label: string; dash?: string }> = {
-  out: { status: 'alarm', glyph: '×', tag: '×', label: 'Out, active' },
-  atRisk: { status: 'warning', glyph: '!', tag: '!', label: 'At risk' },
-  restored: { status: 'normal', glyph: '✓', tag: '✓', label: 'Restored (first hour)' },
-  planned: { status: 'info', glyph: createElement(WrenchIcon), tag: 'planned', label: 'Planned outage' },
-  underControl: { status: 'unknown', glyph: createElement(PauseIcon), tag: '‖', label: 'Out, under control', dash: '6 4' },
-  normal: { status: 'normal', glyph: '✓', tag: '✓', label: 'In service' },
+export const stateLook: Record<MapAssetState, { status: MapStatus; glyph: ReactNode; label: string; dash?: string }> = {
+  out: { status: 'alarm', glyph: '×', label: 'Out, active' },
+  atRisk: { status: 'warning', glyph: '!', label: 'At risk' },
+  restored: { status: 'normal', glyph: '✓', label: 'Restored (first hour)' },
+  planned: { status: 'info', glyph: createElement(WrenchIcon), label: 'Planned outage' },
+  underControl: { status: 'alarm', glyph: createElement(PauseIcon), label: 'Out, under control', dash: '6 4' },
+  normal: { status: 'normal', glyph: '✓', label: 'In service' },
 };
 const INVOLVED_EXTRA = 2;
 const PARALLEL_GAP = 5;
+const overviewPlaces = new Set(['Antwerpen', 'Brugge', 'Brussels', 'Charleroi', 'Gent', 'Hasselt', 'Liege', 'Liège', 'Mons', 'Namur']);
 
 function voltageWidth(kv: number) {
   if (kv >= 380) return 4;
@@ -85,7 +85,7 @@ export function adaptGrid({ features }: GridGeometry) {
     { id: uid, coordinates, voltage: kv, circuit: circuit_id, fromName: from_name, toName: to_name, offset: offsets.get(uid) }));
 
   const labels = Array.from(places, ([text, position]): MapContent['labels'][number] => ({
-    id: text, text, position, size: 'medium',
+    id: text, text, position, size: overviewPlaces.has(text) ? 'large' : 'medium',
   }));
   return { stations, connections, labels };
 }
@@ -101,17 +101,16 @@ export function clock(minute: number) {
 }
 
 export function incidentLines(connections: GridConnection[],
-  situation: ReadonlyMap<string, { state: MapAssetState; label: string }>, selectedCircuit?: string): MapLine[] {
-  const lines = connections.map(({ voltage, circuit, id, coordinates, offset }): MapLine => {
+  situation: ReadonlyMap<string, { state: MapAssetState }>, selectedId?: string): MapLine[] {
+  const lines = connections.map(({ voltage, id, coordinates, offset }): MapLine => {
     const line = { id, coordinates, offset };
-    const asset = situation.get(line.id);
-    const width = voltageWidth(voltage) + (selectedCircuit && circuit === selectedCircuit ? INVOLVED_EXTRA : 0);
-    if (!asset) return { ...line, status: 'unknown', width, muted: true };
-    const look = stateLook[asset.state];
-    const involved = asset.state === 'out' || asset.state === 'atRisk' || asset.state === 'restored';
-    return { ...line, status: look.status, dash: look.dash, width: width + (involved ? INVOLVED_EXTRA : 0),
-      tag: [`${look.tag} ${circuit ?? id}`, asset.label].join(' · ') };
+    const asset = situation.get(id);
+    const selected = id === selectedId;
+    const width = voltageWidth(voltage);
+    if (!asset && !selected) return { ...line, status: 'unknown', width: width / 2, muted: true };
+    const look = asset && stateLook[asset.state];
+    return { ...line, status: look?.status ?? 'unknown', dash: look?.dash, width: width + INVOLVED_EXTRA, selected };
   });
-  // Involved lines are drawn last, on top of the background grid.
-  return [...lines.filter(({ muted }) => muted), ...lines.filter(({ muted }) => !muted)];
+  return [...lines.filter(({ muted }) => muted), ...lines.filter(({ muted, selected }) => !muted && !selected),
+    ...lines.filter(({ selected }) => selected)];
 }

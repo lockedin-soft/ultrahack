@@ -23,7 +23,7 @@ function reportCount(count: number) {
 }
 
 function FactStatus({ status, tripTimes }: { status?: string; tripTimes?: [string, string] }) {
-  return status && <Badge variant={status === 'Disputed' ? 'conflict' : 'outline'} shape="square" size="tag">
+  return status && <Badge variant={status === 'Disputed' ? 'conflict' : 'outline'} shape="square" className="text-ui">
     {status}{tripTimes && ' · Trip time ' + tripTimes.join(' vs ')}
   </Badge>;
 }
@@ -37,20 +37,9 @@ function Report({ report, summarizes }: { report: FactReport; summarizes: boolea
       </span>
       <article className="grid min-w-0 gap-2">
         <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
-          <h4 className="text-sm font-medium wrap-anywhere">{report.source}</h4>
+          <h3 className="text-sm font-medium wrap-anywhere">{report.reporter ?? report.source}</h3>
           <time className="t text-ui text-muted-foreground">{report.at}</time>
-          <dl className="col-span-2 flex flex-wrap gap-x-4 gap-y-1 text-ui text-text-secondary">
-            <div className="min-w-0 wrap-anywhere">
-              <dt className="inline text-muted-foreground">Source:</dt>{' '}
-              <dd className="inline">{sourceLabels[report.kind]}</dd>
-            </div>
-            {report.reporter && (
-              <div className="min-w-0 wrap-anywhere">
-                <dt className="inline text-muted-foreground">Reported by:</dt>{' '}
-                <dd className="inline">{report.reporter}</dd>
-              </div>
-            )}
-          </dl>
+          <p className="col-span-2 text-ui text-text-secondary">{sourceLabels[report.kind]}</p>
           {(summarizes || report.hidden) && (
             <div className="col-span-2 flex flex-wrap gap-1">
               {summarizes && <Badge variant="outline" shape="square" size="tag">Basis for summary</Badge>}
@@ -65,11 +54,12 @@ function Report({ report, summarizes }: { report: FactReport; summarizes: boolea
   );
 }
 
-export function ActivityFacts({ time, facts: history, current, reportStatus, onOpen }: {
+export function ActivityFacts({ time, facts: history, current, reportStatus, readingsFailed, onOpen }: {
   time: string;
   facts: ActivityFact[];
   current: readonly ReportedFact[];
   reportStatus: 'loading' | 'unavailable' | 'ready';
+  readingsFailed: boolean;
   onOpen: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -109,9 +99,12 @@ export function ActivityFacts({ time, facts: history, current, reportStatus, onO
 
   return (
     <div className={cn('grid items-start gap-5', selected && 'compact:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]')}>
+      {readingsFailed && reportStatus === 'ready' && (
+        <p role="status" className="text-sm text-text-secondary compact:col-span-full">Current readings are unavailable. Earlier reports are still available.</p>
+      )}
       <section aria-labelledby="activity-facts-title" className={cn('min-w-0', selected && 'hidden compact:block')}>
         <div className="mb-3 grid gap-2">
-          <h2 id="activity-facts-title" className="text-xl">Facts</h2>
+          <h2 id="activity-facts-title" className="sr-only">Facts</h2>
           <InputGroup>
             <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
             <InputGroupInput ref={search} aria-label="Find a fact" placeholder="Find a fact" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -155,7 +148,7 @@ export function ActivityFacts({ time, facts: history, current, reportStatus, onO
           </Button>
           <div className="flex items-start justify-between gap-2">
             <div className="grid min-w-0 gap-1">
-              <h2 id={headingId} ref={heading} tabIndex={-1} className="text-xl outline-none wrap-anywhere">{selected.title}</h2>
+              <h2 id={headingId} ref={heading} tabIndex={-1} className="text-xl wrap-anywhere">{selected.title}</h2>
               {selected.reading && <p className="text-sm text-text-secondary">{selected.reading.value}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-ui text-muted-foreground">Reports through {time}</p>

@@ -1,30 +1,26 @@
 import { useState, type ReactNode } from 'react';
-import { GitFork, History, LayoutGrid, ListChecks, Map as MapIcon, Network, Users, Workflow } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { GitFork, ListChecks, Map as MapIcon, Users, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { cn } from '@/lib/utils';
 import { ActionList } from './ActionList';
 import { ConflictList } from './ConflictList';
 import { IncidentHeader } from './IncidentHeader';
 import { IncidentMap } from './IncidentMap';
 import type { IncidentMapData } from './incident-map';
-import { conflictsAt, isOpen, known, openActions, seconds, type Crisis, type Incident } from './model';
+import { conflictsAt, known, openActions, seconds, type Crisis, type Incident } from './model';
 import { PeopleList } from './PeopleList';
 import { PreviewTile } from './PreviewTile';
 import { SiteDiagram } from './SiteDiagram';
 import { TimelineLog } from './TimelineLog';
+import { createTimelineTimeFormat } from './timeline-time';
 
-/* On wide screens: map 2 : actions 3 : people 2 (≈ 28% · 43% · 28%) in the first row; the site over the first two columns and the conflicts in the third. */
-const GRID = 'grid gap-3 compact:grid-cols-2 full:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)]';
-const ROW_ONE = 'full:h-[--spacing(124)]';
-
-export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOpenMap, onSeek, onScrubStart }: {
+export function IncidentScreen({ crisis, incident, loading, failed, map, now, clock, onBack, onOpenMap, onSeek, onScrubStart }: {
   crisis: Crisis;
-  incident: Incident;
+  incident?: Incident;
+  loading: boolean;
+  failed: boolean;
   map: IncidentMapData;
   now: number;
-  /** The crisis clock control, shown in the sticky bar. */
   clock: ReactNode;
   onBack: () => void;
   onOpenMap: () => void;
@@ -33,76 +29,85 @@ export function IncidentScreen({ crisis, incident, map, now, clock, onBack, onOp
 }) {
   const [mapSelection, setMapSelection] = useState<string>();
   const [siteSelection, setSiteSelection] = useState<string>();
-  const actions = openActions(incident.actions, now);
-  const waiting = actions.filter(isOpen).length;
-  const people = incident.people.filter(({ firstAt }) => known(firstAt, now));
-  const teams = new Set(people.map(({ team }) => team)).size;
-  const conflicts = conflictsAt(incident.conflicts, now);
-  const facts = incident.log.filter(({ at }) => known(at, now)).length;
-  const ownMap = incident.mapAssets.length > 0;
-  const mapMeta = ownMap
-    ? `${map.lines.length} circuits · ${map.stations.filter(({ state }) => state !== 'endpoint').length} stations`
-    : 'No grid assets: whole crisis shown';
-  const site = incident.site;
-  const schematic = site
-    ? <SiteDiagram site={site} now={now} selected={siteSelection} onSelect={setSiteSelection} />
-    : <p className="p-1 text-muted-foreground">No site diagram is available.</p>;
+  const [view, setView] = useState('overview');
+  const unavailable = <p role="status" className="text-sm text-text-secondary">{loading ? 'Loading incident…' : failed
+    ? 'Incident reports are unavailable.' : 'No report for this incident at this replay time.'}</p>;
+  const actions = openActions(incident?.actions ?? [], now);
+  const people = incident?.people.filter(({ firstAt }) => known(firstAt, now)) ?? [];
+  const conflicts = conflictsAt(incident?.conflicts ?? [], now);
+  const site = incident?.site;
+  const equipmentFirst = incident?.kind === 'substation' && Boolean(site);
+  const hasIncidentMap = Boolean(incident?.mapAssets.length);
+  const hasConflicts = conflicts.open.length > 0 || conflicts.settled.length > 0;
+  const mapInSidebar = !hasIncidentMap && Boolean(site || actions.length || hasConflicts);
+  const mapLabel = hasIncidentMap && incident ? `Map of ${incident.title}` : 'Crisis grid map';
+  const schematic = site && (
+    <PreviewTile id="tile-site" title={equipmentFirst ? 'Equipment' : site.title} icon={Workflow}
+      expanded={<div className="p-5"><SiteDiagram site={site} now={now} selected={siteSelection} onSelect={setSiteSelection} /></div>}>
+      <SiteDiagram site={site} now={now} selected={siteSelection} onSelect={setSiteSelection} compact />
+    </PreviewTile>
+  );
+  const mapPreview = (
+    <PreviewTile id="tile-map" title={hasIncidentMap ? 'Map' : 'Crisis grid map'} icon={MapIcon} hideTitle={hasIncidentMap} flush
+      action={<Button variant="ghost" size="sm" onClick={onOpenMap}><MapIcon />Open map</Button>}
+      expanded={<div className="size-full"><IncidentMap data={map} label={mapLabel} selected={mapSelection} onSelect={setMapSelection} /></div>}>
+      <div className={mapInSidebar || equipmentFirst ? 'h-56' : 'h-64'}>
+        <IncidentMap data={map} label={mapLabel} selected={mapSelection} onSelect={setMapSelection} />
+      </div>
+    </PreviewTile>
+  );
+  const conflictPanel = incident && hasConflicts && (
+    <PreviewTile id="tile-conflicts" title="Conflicts" icon={GitFork}
+      expanded={<div className="p-4"><ConflictList conflicts={incident.conflicts} now={now} open /></div>}>
+      <ConflictList conflicts={incident.conflicts} now={now} />
+    </PreviewTile>
+  );
+  const formatTime = createTimelineTimeFormat(crisis.start, crisis.end, crisis.timeZone);
 
   return (
-    <article aria-labelledby="incident-title" className="font-display-scope flex min-h-full flex-col bg-background">
-      <IncidentHeader incident={incident} crisisTitle={crisis.title} now={now} onBack={onBack} />
-
-      <Tabs defaultValue="overview" className="flex-1 gap-0">
-        <div className="sticky top-0 z-(--z-sticky) flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-background px-4 py-2 narrow:px-6">
-          <TabsList aria-label="Incident views" variant="line">
-            <TabsTrigger value="overview" className="px-3 data-active:text-primary"><LayoutGrid aria-hidden="true" />Overview</TabsTrigger>
-            <TabsTrigger value="timeline" className="px-3 data-active:text-primary">
-              <History aria-hidden="true" />Timeline and log<Badge variant="count" size="sm">{facts}</Badge>
-            </TabsTrigger>
-          </TabsList>
-          <div className="min-w-0 flex-1 basis-96">{clock}</div>
-        </div>
-
-        <TabsContent value="overview" className="px-4 py-4 narrow:px-6">
-          <div className={GRID}>
-            <PreviewTile id="tile-map" title="Map" icon={Network} meta={mapMeta} flush
-              className={cn('order-1 h-[--spacing(96)]', ROW_ONE)}
-              action={<Button size="icon-sm" variant="ghost" aria-label="Open on the live map" onClick={onOpenMap}><MapIcon /></Button>}
-              expanded={<div className="h-full min-h-[--spacing(150)]"><IncidentMap data={map} label={`Map of ${incident.title}`} selected={mapSelection} onSelect={setMapSelection} /></div>}>
-              <IncidentMap data={map} compact label={`Map of ${incident.title}, preview`} />
-            </PreviewTile>
-
-            <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={actions.length} meta={waiting ? `${waiting} still open` : undefined}
-              className={cn('order-3 max-h-[--spacing(124)] compact:col-span-2 full:order-2 full:col-span-1 full:max-h-none', ROW_ONE)}
-              expanded={<div className="p-4"><ActionList actions={actions} now={now} /></div>}>
-              {actions.length ? <ActionList actions={actions} now={now} /> : <p className="p-1 text-muted-foreground">No open actions at this time.</p>}
-            </PreviewTile>
-
-            <PreviewTile id="tile-people" title="People involved" icon={Users} count={people.length} meta={`${teams} teams`}
-              className={cn('order-2 max-h-[--spacing(124)] full:order-3 full:max-h-none', ROW_ONE)}
-              expanded={<div className="p-4"><PeopleList people={people} /></div>}>
-              <PeopleList people={people} />
-            </PreviewTile>
-
-            <PreviewTile id="tile-site" title={site?.title ?? 'Site diagram'} icon={Workflow} meta={site ? 'Schematic' : undefined}
-              className="order-4 compact:col-span-2 full:col-span-2"
-              expanded={<div className="p-5">{schematic}</div>}>
-              <div className="p-1">{schematic}</div>
-            </PreviewTile>
-
-            <PreviewTile id="tile-conflicts" title="Conflicts" icon={GitFork} count={conflicts.open.length} countVariant="conflict-count"
-              meta={conflicts.settled.length ? `${conflicts.settled.length} settled` : 'Two sources disagree'}
-              className="order-5 max-h-[--spacing(160)] compact:col-span-2 full:col-span-1 full:max-h-none"
-              expanded={<div className="p-4"><ConflictList conflicts={incident.conflicts} now={now} open /></div>}>
-              <ConflictList conflicts={incident.conflicts} now={now} />
-            </PreviewTile>
+    <article aria-labelledby={incident ? 'incident-title' : undefined} aria-label={incident ? undefined : 'Incident detail'}
+      className="min-h-full bg-background text-foreground">
+      <div className="mx-auto max-w-7xl px-4 pb-8 narrow:px-6">
+        {incident ? <IncidentHeader incident={incident} now={now} onBack={onBack} /> : (
+          <div className="py-2"><Button variant="ghost" size="sm" onClick={onBack}>Back to dashboard</Button></div>
+        )}
+        <Tabs value={view} onValueChange={setView} className="gap-0">
+          <div className="sticky top-0 z-(--z-sticky) grid items-start gap-2 border-b bg-background pt-1 pb-2 narrow:grid-cols-[minmax(0,1fr)_minmax(0,--spacing(116))]">
+            <TabsList aria-label="Incident views" variant="line" className="self-center">
+              <TabsTrigger value="overview" className="px-3 data-active:text-primary">Overview</TabsTrigger>
+              <TabsTrigger value="timeline" className="px-3 data-active:text-primary">Incident timeline</TabsTrigger>
+            </TabsList>
+            <div className="min-w-0 rounded-md border bg-card px-3 py-1 narrow:px-4">{clock}</div>
           </div>
-        </TabsContent>
-
-        <TabsContent value="timeline" className="px-4 py-4 narrow:px-6">
-          <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)} now={now} onSeek={onSeek} onScrubStart={onScrubStart} />
-        </TabsContent>
-      </Tabs>
+          <TabsContent value="overview" className="pt-4">
+            {incident ? <div className="grid items-start gap-4 compact:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+              <div className="grid min-w-0 gap-4">
+                {actions.length > 0 && (
+                  <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={actions.length}
+                    expanded={<div className="p-4"><ActionList actions={actions} now={now} /></div>}>
+                    <ActionList actions={actions} now={now} />
+                  </PreviewTile>
+                )}
+                {conflicts.open.length > 0 && conflictPanel}
+                {equipmentFirst && schematic}
+                {!mapInSidebar && mapPreview}
+                {!equipmentFirst && schematic}
+                {conflicts.open.length === 0 && conflictPanel}
+              </div>
+              <aside className="grid min-w-0 gap-4" aria-label="Incident people and context">
+                <PreviewTile id="tile-people" title="People" icon={Users} count={people.length || undefined}>
+                  <PeopleList people={people} />
+                </PreviewTile>
+                {mapInSidebar && mapPreview}
+              </aside>
+            </div> : unavailable}
+          </TabsContent>
+          <TabsContent value="timeline" className="pt-4">
+            {incident ? <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)}
+              now={now} onSeek={onSeek} onScrubStart={onScrubStart} formatTime={formatTime} /> : unavailable}
+          </TabsContent>
+        </Tabs>
+      </div>
     </article>
   );
 }

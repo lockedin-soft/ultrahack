@@ -23,7 +23,7 @@ const badgeVariants = cva(
         unknown: "border-op-unknown text-text-tertiary",
         conflict: "border-iq-conflict/55 text-iq-conflict",
         // Solid alarm count, for example the unread count on the rail.
-        alert: "border-transparent bg-op-out font-bold text-primary-foreground tabular-nums",
+        alert: "border-transparent bg-op-out font-bold text-op-solid-foreground tabular-nums",
         notification: "border-transparent bg-primary font-bold text-primary-foreground tabular-nums",
         // Quiet provenance marker such as "AI proposed": hollow dot + tertiary text, no box.
         marker: "h-auto border-transparent px-0 py-0 font-normal text-text-tertiary",

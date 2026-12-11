@@ -63,15 +63,15 @@ export function ReplayTimeline({
   }
 
   return (
-    <section className="replay-timeline flex min-w-0 items-center gap-4 rounded-md border border-line-strong bg-secondary py-2 pr-3 pl-2 shadow-menu"
+    <section className="replay-timeline flex min-w-0 items-center gap-4 bg-card px-4 py-2"
       aria-label={labels.region}>
-      <div className="flex flex-none items-center gap-2.5 rounded-md border border-line-strong bg-strip py-1 pr-3 pl-1">
-        <Button size="icon-lg" onClick={onTogglePlayback} aria-label={playing ? labels.pause : labels.play} disabled={start >= end}>
+      <div className="flex flex-none items-center gap-2.5">
+        <Button size="icon" onClick={onTogglePlayback} aria-label={playing ? labels.pause : labels.play} disabled={start >= end}>
           <PlaybackIcon className="fill-current" />
         </Button>
-        <span className="flex min-w-10.5 flex-col gap-1 pr-1 leading-none">
-          <span className="text-2xs text-muted-foreground">{dateLabel}</span>
-          <time className="text-sm tabular-nums">{timeLabel}</time>
+        <span className="flex flex-col gap-1 pr-1 leading-none">
+          <time className="text-base font-medium tabular-nums">{timeLabel}</time>
+          <span className="text-ui text-muted-foreground">Replay · {dateLabel}</span>
         </span>
       </div>
       <div className="replay-timeline-scrub flex min-w-20 flex-1 flex-col gap-1">
@@ -88,12 +88,12 @@ export function ReplayTimeline({
             {...scrub.handlers} onKeyDown={onScrubKey}
             thumbProps={{ 'aria-label': labels.seek, 'aria-valuetext': timeLabel }} />
         </div>
-        <div aria-hidden="true" className="flex justify-between text-2xs leading-none text-muted-foreground tabular-nums max-compact:hidden">
+        <div aria-hidden="true" className="flex justify-between text-ui leading-none text-muted-foreground tabular-nums max-compact:hidden">
           <span>{formatTime(start)}</span><span>{formatTime(end)}</span>
         </div>
       </div>
       <div className="replay-timeline-end flex flex-none items-stretch gap-3">
-        <Button variant="outline" size="sm" className="h-auto self-stretch" onClick={() => onSeek(end)} disabled={!playing && time >= end}>
+        <Button variant="outline" size="sm" className="h-auto self-stretch text-ui" onClick={() => onSeek(end)} disabled={!playing && time >= end}>
           <Clock data-icon="inline-start" />{labels.end}
         </Button>
         <span className="flex flex-none items-center gap-2">
@@ -101,10 +101,10 @@ export function ReplayTimeline({
             aria-label={labels.speed} value={String(speed)} onValueChange={(next) => { if (next) onSpeedChange(Number(next)); }}>
             {speeds.map((option) => (
               <ToggleGroupItem key={option} value={String(option)} aria-label={labels.speedOption(option)}
-                className="w-10 px-1 tabular-nums">{option}</ToggleGroupItem>
+                className="w-10 px-1 text-ui tabular-nums">{option}</ToggleGroupItem>
             ))}
           </ToggleGroup>
-          <span className="text-2xs text-muted-foreground max-compact:hidden" aria-hidden="true">{labels.speedUnit}</span>
+          <span className="text-ui text-muted-foreground max-compact:hidden" aria-hidden="true">{labels.speedUnit}</span>
         </span>
       </div>
     </section>

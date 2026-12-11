@@ -9,6 +9,7 @@ export type MapMarker = {
   secondaryLabel?: string;
   status: MapStatus;
   icon?: ReactNode;
+  kind?: 'line' | 'station';
   onSelect: () => void;
 };
 export type MapShape = {
@@ -20,24 +21,19 @@ export type MapShape = {
   width?: number;
   /** Drawn faint, as background. */
   muted?: boolean;
+  selected?: boolean;
   /** Shift in screen pixels to the right of the drawing direction, so that parallel lines sit side by side. */
   offset?: number;
 };
-export type MapLine = MapShape & { tag?: string };
+export type MapLine = MapShape;
 export type MapLabel = { id: string; position: Pt; text: string; size: 'small' | 'medium' | 'large' };
-export type MapSelection = {
-  id: string;
-  title: string;
-  details?: ReactNode;
-  actions?: { label: string; onClick: () => void }[];
-};
 export type MapLegendEntry = { label: string; status: MapStatus; swatch?: 'line' | 'dash' | 'marker'; glyph?: ReactNode; muted?: boolean };
 export type MapContent = {
   markers: MapMarker[];
   lines: MapLine[];
   areas: MapShape[];
   labels: MapLabel[];
-  selected?: MapSelection | null;
+  selectedId?: string;
 };
 export type MapViews = { overview: LonLatBox; detail: LonLatBox };
 
@@ -55,14 +51,13 @@ const RADIUS = 40;
 const PLACE_DEPTH = 1.6;
 const LABEL_DEPTH = 2.8;
 const CLUSTER_LABEL_DEPTH = 3.4;
-const SECONDARY_DEPTH = 3.8;
 const LABEL_GAP = 10;
 const loud = (status: MapStatus) => status === 'alarm' || status === 'warning';
 
 type Point = { x: number; y: number };
 type Side = 'right' | 'left' | 'bottom' | 'top';
 type Box = [number, number, number, number];
-type ProjectedMarker = MapMarker & Point & { hiddenAt?: Point; labelSide?: Side; showSecondary?: boolean };
+type ProjectedMarker = MapMarker & Point & { hiddenAt?: Point; labelSide?: Side };
 export type Cluster = Point & { id: string; items: ProjectedMarker[]; zoomTo?: Camera; labelSide?: Side };
 
 const sides: Side[] = ['right', 'left', 'bottom', 'top'];
@@ -77,15 +72,15 @@ function labelBox(side: Side, { x, y }: Point, w: number, h: number): Box {
 
 export function projectView(content: MapContent, camera: Camera, width: number, height: number, minZoom: number, maxZoom: number) {
   const depth = camera.zoom - minZoom;
-  const { selected } = content;
+  const { selectedId } = content;
   const project = (position: Pt): Point => {
     const [x, y] = toScreen(camera, width, height, position);
     return { x, y };
   };
   const onscreen = ({ x, y }: Point) => x >= -20 && x <= width + 20 && y >= -20 && y <= height + 20;
   const markers: ProjectedMarker[] = content.markers.map((marker) => ({ ...marker, ...project(marker.position) }))
-    .filter((marker) => marker.id === selected?.id || onscreen(marker));
-  const free = markers.filter(({ id }) => id !== selected?.id).sort((a, b) => severity[b.status] - severity[a.status]);
+    .filter((marker) => marker.id === selectedId || onscreen(marker));
+  const free = markers.filter(({ id }) => id !== selectedId).sort((a, b) => severity[b.status] - severity[a.status]);
   const clusters: Cluster[] = [];
   for (const lead of free) {
     if (lead.hiddenAt) continue;
@@ -124,64 +119,45 @@ export function projectView(content: MapContent, camera: Camera, width: number, 
     taken.push([l - LABEL_GAP, t - LABEL_GAP, r + LABEL_GAP, b + LABEL_GAP]);
     return true;
   });
-  const paths = new Map<string, { status: MapStatus; dash?: string; width: number; muted: boolean; segments: string[] }>();
+  const paths = new Map<string, { status: MapStatus; dash?: string; width: number; muted: boolean; selected?: boolean; segments: string[] }>();
   function addPath(shape: MapShape, closed: boolean) {
     if (shape.coordinates.length < (closed ? 3 : 2)) return;
     const width = shape.width ?? (closed ? 1.2 : 2.5);
     const dash = shape.dash ?? (closed ? '3 3' : undefined);
     const muted = !!shape.muted;
-    const key = `${shape.status}:${dash ?? ''}:${width}:${muted}`;
+    const key = `${shape.status}:${dash ?? ''}:${width}:${muted}:${!!shape.selected}`;
     const points = offsetLine(shape.coordinates.map(project), shape.offset ?? 0)
       .map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`);
     const segment = `M${points.join('L')}${closed ? 'Z' : ''}`;
     const path = paths.get(key);
     if (path) path.segments.push(segment);
-    else paths.set(key, { status: shape.status, dash, width, muted, segments: [segment] });
+    else paths.set(key, { status: shape.status, dash, width, muted, selected: shape.selected, segments: [segment] });
   }
   content.areas.forEach((area) => addPath(area, true));
   content.lines.forEach((line) => addPath(line, false));
-  const tags = content.lines.flatMap(({ id, coordinates, tag }) => {
-    if (!tag || coordinates.length < 2) return [];
-    const i = Math.floor(coordinates.length / 2);
-    const a = coordinates[i - 1], b = coordinates[i];
-    const point = project([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
-    const near = (other: Point, x: number, y: number) =>
-      Math.abs(other.x - point.x) < x && Math.abs(other.y - point.y) < y;
-    if (!onscreen(point) || visible.some((marker) => near(marker, 26, 18)) ||
-      clusters.some((cluster) => near(cluster, 30, 22))) return [];
-    return [{ ...point, id, text: tag }];
-  });
-
   visible.forEach((marker) => reserve(marker, 13));
   clusters.forEach((cluster) => reserve(cluster, 17));
   const labelMarker = (marker: ProjectedMarker) => {
-    marker.showSecondary = !!marker.secondaryLabel && depth >= SECONDARY_DEPTH;
-    marker.labelSide = placeLabel(marker,
-      Math.max(marker.label.length, marker.showSecondary ? marker.secondaryLabel!.length : 0) * 6.9 + 4,
-      marker.showSecondary ? 28 : 16);
+    marker.labelSide = placeLabel(marker, marker.label.length * 7.4 + 4, 18);
   };
   const labelCluster = (cluster: Cluster) => {
-    cluster.labelSide = placeLabel(cluster, clusterLabel(cluster).length * 6.9 + 6, 16);
+    cluster.labelSide = placeLabel(cluster, clusterLabel(cluster).length * 7.4 + 6, 18);
   };
-  visible.filter(({ status }) => loud(status)).forEach(labelMarker);
-  clusters.filter(({ items }) => loud(items[0].status)).forEach(labelCluster);
-  if (depth >= LABEL_DEPTH) {
-    visible.filter(({ status }) => !loud(status)).forEach(labelMarker);
-  }
-  if (depth >= CLUSTER_LABEL_DEPTH) clusters.filter(({ items }) => !loud(items[0].status)).forEach(labelCluster);
-  for (const tag of tags) {
-    const box: Box = [tag.x + 10, tag.y - 7, tag.x + 14 + tag.text.length * 5.5, tag.y + 7];
-    if (isFree(box)) taken.push(box);
-    else tag.text = '';
-  }
-  const labels = depth < PLACE_DEPTH ? [] : content.labels.flatMap((label) => {
+  const highlighted = visible.find(({ id }) => id === selectedId);
+  if (highlighted) labelMarker(highlighted);
+  visible.filter((marker) => marker !== highlighted && (loud(marker.status) || depth >= LABEL_DEPTH) &&
+    !(marker.label === highlighted?.label && Math.hypot(marker.x - highlighted.x, marker.y - highlighted.y) < RADIUS))
+    .forEach(labelMarker);
+  clusters.filter(({ items }) => loud(items[0].status) || depth >= CLUSTER_LABEL_DEPTH).forEach(labelCluster);
+  const labels = content.labels.flatMap((label) => {
+    if (depth < PLACE_DEPTH && label.size !== 'large') return [];
     const { x, y } = project(label.position);
-    const box: Box = [x + 5, y - 9, x + 8 + label.text.length * 6.2, y + 5];
+    const box: Box = [x + 5, y - 9, x + 8 + label.text.length * 7, y + 7];
     if (!isFree(box)) return [];
     taken.push([box[0] - LABEL_GAP, box[1] - LABEL_GAP, box[2] + LABEL_GAP, box[3] + LABEL_GAP]);
     return [{ ...label, x, y }];
   });
-  return { markers, clusters, paths, tags, labels, selected: visible.find(({ id }) => id === selected?.id) };
+  return { markers, clusters, paths, labels };
 }
 
 function offsetLine(points: Point[], offset: number): Point[] {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceAccount } from '@/auth/AuthGate';
-import { AppBar, AppBarLogo, AssistantButton, LiveStatus, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
+import { AppBar, AppBarLogo, AssistantButton, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
 import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { Dashboard } from '@/dashboard/Dashboard';
 import { ConflictRoom } from '@/incident/ConflictRoom';
@@ -10,7 +10,6 @@ import { IncidentScreen } from '@/incident/IncidentScreen';
 import { incidentMapData } from '@/incident/incident-map';
 import { seconds } from '@/incident/model';
 import { BelgiumGridMap } from '@/map/BelgiumGridMap';
-import { MapOptionPicker } from '@/map/MapOptionPicker';
 import { ReplayTimeline } from '@/timeline/ReplayTimeline';
 import { clock, minutes, type GridData } from '@/map/grid-adapter';
 import { gridSubjects, reportedAssets } from '@/map/reported-assets';
@@ -18,7 +17,7 @@ import { useReplaySnapshot, useWinterStormFacts } from '@/map/use-winter-storm-f
 import { readReplayHistory, type FactDetail } from '@/map/winter-storm-facts';
 import { ActivityReplay } from './activity-replay';
 import { Wordmark } from './icons';
-import { workspaceCopy as copy, workspaceScreenHref } from './workspace-copy';
+import { workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from './workspace-copy';
 import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
 import { readIncidents } from './winter-storm/incident-api';
 import { winterStorm } from './winter-storm/replay';
@@ -36,45 +35,47 @@ const replayDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'sh
 const incidentHash = '#/incidents/';
 
 function screenRoute() {
-  return copy.screens.find(({ id }) => workspaceScreenHref(id) === window.location.hash)?.id ?? 'dashboard';
+  const path = window.location.hash.split('?', 1)[0];
+  return copy.screens.find(({ id }) => workspaceScreenHref(id) === path)?.id ?? 'dashboard';
 }
 
 function incidentRoute() {
-  if (!window.location.hash.startsWith(incidentHash)) return {};
-  const [encoded, query] = window.location.hash.slice(incidentHash.length).split('?', 2);
+  if (!window.location.hash.startsWith(incidentHash)) return undefined;
+  const [encoded] = window.location.hash.slice(incidentHash.length).split('?', 1);
   try {
-    const time = Number(new URLSearchParams(query).get('at'));
-    return { id: decodeURIComponent(encoded), at: time >= crisisStart && time <= crisisEnd ? time : undefined };
+    return decodeURIComponent(encoded) || undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
 export function App({ account }: { account: WorkspaceAccount | null }) {
   const [screen, setScreenState] = useState(screenRoute);
-  const [incidentId, setIncidentId] = useState(() => incidentRoute().id);
-  const [now, setNow] = useState(() => incidentRoute().at ?? seconds(winterStorm.initial));
-  const floating = screen === 'map';
+  const [incidentId, setIncidentId] = useState(incidentRoute);
+  const [now, setNow] = useState(() => workspaceReplayTime(window.location.hash, crisisStart, crisisEnd) ?? seconds(winterStorm.initial));
+  const isMap = screen === 'map';
   const dashboard = screen === 'dashboard';
-  const [crisisPlaying, setCrisisPlaying] = useState(true);
+  const [crisisPlaying, setCrisisPlaying] = useState(false);
   const [crisisSpeed, setCrisisSpeed] = useState<ClockSpeed>(1);
   const stopCrisisClock = useCallback(() => setCrisisPlaying(false), []);
   useCrisisClock({ now, end: crisisEnd, playing: dashboard && crisisPlaying, speed: crisisSpeed, onChange: setNow, onStop: stopCrisisClock });
   useEffect(() => {
     const onHash = () => {
-      const { id, at } = incidentRoute();
-      setIncidentId(id);
+      const at = workspaceReplayTime(window.location.hash, crisisStart, crisisEnd);
+      setIncidentId(incidentRoute());
       setScreenState(screenRoute());
-      if (at !== undefined) setNow(at);
+      setPlaying(false);
+      if (at !== undefined) { setCrisisPlaying(false); setNow(at); }
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   const openIncident = (id: string) => {
+    setCrisisPlaying(false);
     window.location.hash = `${incidentHash}${encodeURIComponent(id)}?at=${Math.floor(now)}`;
     window.scrollTo(0, 0);
   };
-  const closeIncident = () => { if (incidentId) window.location.hash = '#/'; };
+  const closeIncident = () => { if (incidentId) window.location.hash = workspaceScreenHref('dashboard', now); };
 
   const [history, setHistory] = useState<FactDetail[] | null>();
   useEffect(() => {
@@ -95,20 +96,19 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const setScreen = (id: string) => {
     setPlaying(false);
     setCrisisPlaying(false);
-    window.location.hash = workspaceScreenHref(id);
-    if (id !== 'analysis') setScreenState(id);
+    window.location.hash = workspaceScreenHref(id, now);
   };
   const minute = now / 60;
   const clockMinute = Math.floor(now / 60);
-  const facts = useWinterStormFacts(dashboard || floating ? winterStorm.date : undefined, clockMinute,
-    floating ? playing : crisisPlaying, dashboard);
+  const facts = useWinterStormFacts(dashboard || isMap ? winterStorm.date : undefined, clockMinute,
+    isMap ? playing : crisisPlaying, dashboard);
 
   const accessToken = account?.accessToken;
   const readIncidentSnapshot = useCallback((date: string, time: number, signal: AbortSignal) =>
     readIncidents(date, time, signal, accessToken), [accessToken]);
   // The full map reads the incident reports once, then applies their replay timestamps locally.
-  const incidentReplay = useReplaySnapshot(dashboard || floating ? winterStorm.date : undefined,
-    floating ? mapEnd : clockMinute, dashboard && crisisPlaying, readIncidentSnapshot);
+  const incidentReplay = useReplaySnapshot(dashboard || isMap ? winterStorm.date : undefined,
+    isMap ? mapEnd : clockMinute, dashboard && crisisPlaying, readIncidentSnapshot);
   const incidentStatus = incidentReplay.snapshot ? 'ready' : incidentReplay.failed ? 'unavailable' : 'loading';
   const data = useMemo(() => workspaceData(dashboard ? incidentReplay.snapshot : undefined, dashboard ? facts.snapshot : undefined, subjects),
     [incidentReplay.snapshot, facts.snapshot, dashboard]);
@@ -116,9 +116,11 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   const crisis = useMemo(() => withBackendReports(data, history ?? [], subjects, incidentMembers), [data, history, incidentMembers]);
   const incident = crisis.incidents.find(({ id }) => id === incidentId);
   const assets = useMemo(() => reportedAssets(facts.snapshot?.facts ?? [], subjects), [facts.snapshot]);
-  const assetSnapshot = floating && !facts.snapshot ? undefined : incidentReplay.snapshot;
+  const assetSnapshot = isMap && !facts.snapshot ? undefined : incidentReplay.snapshot;
   const previewAssets = useMemo(() => withIncidentAssetStatuses(assets, assetSnapshot, subjects, facts.snapshot?.validAt),
     [assets, assetSnapshot, facts.snapshot?.validAt]);
+  const mapBackend = useMemo(() => ({ snapshot: facts.snapshot, failed: facts.failed, assets: previewAssets }),
+    [facts.snapshot, facts.failed, previewAssets]);
   const reportedOut = [...previewAssets.values()].filter(({ state }) => state === 'out' || state === 'underControl').length;
   const crisisMap = useMemo(() => {
     const involved = new Set([...previewAssets.keys(), ...data.incidents.flatMap(({ mapAssets }) => mapAssets)]);
@@ -136,7 +138,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   );
 
   useEffect(() => {
-    if (!playing || !floating) return;
+    if (!playing || !isMap) return;
     let frame: number;
     let previous = performance.now();
     function advance(frameTime: number) {
@@ -147,7 +149,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     }
     frame = requestAnimationFrame(advance);
     return () => cancelAnimationFrame(frame);
-  }, [playing, floating, speed]);
+  }, [playing, isMap, speed]);
 
   useEffect(() => {
     if (now >= crisisEnd) setPlaying(false);
@@ -177,11 +179,10 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     <ReviewContext.Provider value={reviews}>
       <ChatDock id="assistant-panel" open={assistant.open} onClose={assistant.close} triggerRef={assistantTrigger}
         labels={copy.assistant} suggestions={[]}
-        workspaceClassName="relative bg-card text-foreground">
+        workspaceClassName={isMap ? 'relative h-dvh bg-card text-foreground group-data-docked/chat:h-full' : 'relative bg-card text-foreground'}>
         <AppBar
-          floating={floating}
-          status={<LiveStatus live={false} liveLabel="Live" offLabel="Replay" />}
-          logo={<AppBarLogo href={copy.homeHref}><Wordmark /></AppBarLogo>}
+          className={isMap ? 'shrink-0 border-b' : undefined}
+          logo={<AppBarLogo href={workspaceScreenHref('dashboard', now)}><Wordmark /></AppBarLogo>}
           tabs={<ScreenTabs {...nav} />}
           menu={<ScreenMenu {...nav} />}
           search={<SearchButton {...copy.search} disabled />}
@@ -198,15 +199,11 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
             </>
           )}
         />
-        <main className={floating ? 'flex h-dvh flex-col group-data-docked/chat:h-full' : 'min-h-0 flex-1 group-data-docked/chat:overflow-auto'} aria-label={current.label}>
-          {floating && (
+        <main className={isMap ? 'flex min-h-0 flex-1 flex-col' : 'min-h-0 flex-1 group-data-docked/chat:overflow-auto'} aria-label={current.label}>
+          {isMap && (
             <>
-              <div className="min-h-0 flex-1">
-                <BelgiumGridMap backend={{ ...facts, assets: previewAssets }} selectedId={selectedId} onSelect={setSelectedId}>
-                  <MapOptionPicker options={[winterStorm]} value={winterStorm.id} label="Incident scenario" onValueChange={() => {}} />
-                </BelgiumGridMap>
-              </div>
-              <div className="shrink-0 p-3 max-narrow:p-2">
+              <BelgiumGridMap backend={mapBackend} minute={clockMinute} selectedId={selectedId} onSelect={setSelectedId} />
+              <div className="shrink-0 border-t">
                 <ReplayTimeline start={mapStart} end={mapEnd} time={minute} dateLabel={replayDate.format(new Date(winterStorm.date))}
                   events={mapEvents} playing={playing} speed={speed} speeds={replaySpeeds} formatTime={clock}
                   onSeek={seek} onScrubStart={() => setPlaying(false)} onTogglePlayback={togglePlayback} onSpeedChange={setSpeed} labels={copy.replay} />
@@ -214,14 +211,15 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
             </>
           )}
           {screen === 'activity' && <ActivityReplay time={now} setTime={setNow} facts={activityFacts} reportStatus={historyStatus} />}
-          {dashboard && !incident && (
+          {dashboard && !incidentId && (
             <Dashboard crisis={crisis} crisisMap={crisisMap} now={now} clock={crisisClock}
               reportMinute={facts.snapshot?.minute ?? incidentReplay.snapshot?.minute} reportStatus={historyStatus} incidentStatus={incidentStatus}
               reportedOut={reportedOut}
               onOpen={openIncident} onOpenMap={openOnMap} />
           )}
-          {dashboard && incident && (
-            <IncidentScreen key={incident.id} crisis={crisis} incident={incident} map={incidentMap}
+          {dashboard && incidentId && (
+            <IncidentScreen key={incidentId} crisis={crisis} incident={incident} map={incidentMap}
+              loading={incidentStatus === 'loading'} failed={incidentStatus === 'unavailable'}
               now={now} clock={crisisClock} onBack={closeIncident} onOpenMap={openOnMap}
               onSeek={(time) => { setCrisisPlaying(false); setNow(time); }} onScrubStart={stopCrisisClock} />
           )}

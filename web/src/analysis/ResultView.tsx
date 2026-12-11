@@ -1,8 +1,11 @@
 import { lazy, Suspense } from 'react';
-import { ChartBar, Clock3, Columns2, Gauge, List, Map as MapIcon } from 'lucide-react';
+import { ChartBar, ChevronDown, Clock3, Columns2, Gauge, List, Map as MapIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { reportTime } from '@/map/winter-storm-facts';
+import { seconds } from '@/incident/model';
+import { createTimelineTimeFormat, type TimelineTimeFormat } from '@/incident/timeline-time';
 import type { AnalysisRow, AnalysisView } from './analysis-api';
 import { BarChart, displayValue, MetricCards, ReplayComparison } from './MeasureViews';
 import { ReferenceButton, type OpenReference } from './References';
@@ -13,8 +16,10 @@ const viewIcons = {
 };
 const MapView = lazy(() => import('./MapView').then((module) => ({ default: module.MapView })));
 
-function EvidenceRow({ row, onReference }: { row: AnalysisRow; onReference: OpenReference }) {
+function EvidenceRow({ row, onReference, format }: { row: AnalysisRow; onReference: OpenReference; format: TimelineTimeFormat }) {
   const source = row.source;
+  const reported = row.available_at && row.available_at !== row.at ? seconds(row.available_at) : NaN;
+  const asOf = row.as_of && row.as_of !== row.at ? seconds(row.as_of) : NaN;
   return (
     <div className="grid gap-1">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -25,15 +30,35 @@ function EvidenceRow({ row, onReference }: { row: AnalysisRow; onReference: Open
         <ReferenceButton id={row.id} onReference={onReference} />
       </div>
       {(row.detail || row.scope) && <p className="text-ui text-muted-foreground">{[row.detail, row.scope].filter(Boolean).join(' · ')}</p>}
-      {source?.quote && <blockquote className="whitespace-pre-wrap break-words border-l pl-2 text-ui text-text-secondary">{source.quote}</blockquote>}
-      {(source?.path || source?.locator) && <p className="break-all text-2xs text-muted-foreground">{[source.path?.split('/').at(-1), source.locator].filter(Boolean).join(' · ')}</p>}
+      {(source?.quote || source?.path || source?.locator || Number.isFinite(reported) || Number.isFinite(asOf)) && (
+        <Collapsible className="group/evidence">
+          <CollapsibleTrigger asChild>
+            <Button size="sm" variant="ghost" className="px-0 text-ui text-text-secondary">
+              Report details <ChevronDown className="transition-transform group-data-[state=open]/evidence:rotate-180" />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="grid gap-1 text-ui wrap-anywhere text-text-secondary">
+            {Number.isFinite(reported) && <p>Reported {format(reported, reported % 60 !== 0)}</p>}
+            {Number.isFinite(asOf) && <p>As of {format(asOf, asOf % 60 !== 0)}</p>}
+            {source?.quote && <blockquote className="border-l pl-2 whitespace-pre-wrap">{source.quote}</blockquote>}
+            {(source?.path || source?.locator) && <p>{[source.path?.split('/').at(-1), source.locator].filter(Boolean).join(' · ')}</p>}
+          </CollapsibleContent>
+        </Collapsible>
+      )}
     </div>
   );
 }
 
 export function ResultView({ view, onReference }: { view: AnalysisView; onReference: OpenReference }) {
   const Icon = viewIcons[view.kind];
-  const rows = view.kind === 'timeline' ? [...view.rows].sort((a, b) => Date.parse(a.at ?? '') - Date.parse(b.at ?? '')) : view.rows;
+  const timestamps = view.rows.flatMap(({ at, available_at, as_of }) => [at, available_at, as_of])
+    .filter((timestamp): timestamp is string => Boolean(timestamp && Number.isFinite(seconds(timestamp))))
+    .sort((a, b) => seconds(a) - seconds(b));
+  const first = timestamps[0] ?? '00:00';
+  const format = createTimelineTimeFormat(first, timestamps.at(-1) ?? first, 'Europe/Brussels');
+  const occurred = (row: AnalysisRow) => row.at ? seconds(row.at) : NaN;
+  const order = (row: AnalysisRow) => Number.isFinite(occurred(row)) ? occurred(row) : Infinity;
+  const rows = view.kind === 'timeline' ? [...view.rows].sort((a, b) => order(a) - order(b)) : view.rows;
   return (
     <Card>
       <CardHeader>
@@ -62,16 +87,17 @@ export function ResultView({ view, onReference }: { view: AnalysisView; onRefere
         {view.kind === 'comparison' && <ReplayComparison rows={rows} title={view.title} onReference={onReference} />}
         {(view.kind === 'table' || view.kind === 'timeline') && (
           <ul className="divide-y border-y" aria-label={view.title}>
-            {rows.map((row) => (
-              <li key={row.id} className="grid gap-1 py-2 narrow:grid-cols-6 narrow:gap-3">
-                <div className="text-xs tabular-nums text-muted-foreground">
-                  {row.at && <time dateTime={row.at}>{reportTime(row.at)}</time>}
-                  {row.available_at && row.available_at !== row.at && <span className="block">Reported {reportTime(row.available_at)}</span>}
-                  {row.as_of && row.as_of !== row.at && <span className="block">As of {reportTime(row.as_of)}</span>}
-                </div>
-                <div className="min-w-0 narrow:col-span-5"><EvidenceRow row={row} onReference={onReference} /></div>
-              </li>
-            ))}
+            {rows.map((row) => {
+              const time = occurred(row);
+              return (
+                <li key={row.id} className="grid gap-2 py-2 narrow:grid-cols-[minmax(--spacing(14),max-content)_minmax(0,1fr)] narrow:gap-3">
+                  <div className="t text-ui text-text-secondary">
+                    {Number.isFinite(time) && <time dateTime={row.at}>{format(time, time % 60 !== 0)}</time>}
+                  </div>
+                  <EvidenceRow row={row} onReference={onReference} format={format} />
+                </li>
+              );
+            })}
           </ul>
         )}
       </CardContent>

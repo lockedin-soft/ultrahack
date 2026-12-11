@@ -136,7 +136,7 @@ export const foundations: DocEntry[] = [
     slug: 'typography',
     title: 'Typography',
     // ds-allow: the docs name the font family as text
-    description: 'Use Chakra Petch for headings and the wordmark. Use Inter for body text, controls and figures. Card screens that follow the card design (the incident dashboard) use Outfit for all their text.',
+    description: 'Use Inter for dashboard and incident headings, body text, controls and figures. The wordmark uses Chakra Petch.',
     sections: [
       {
         title: 'Families',
@@ -241,7 +241,7 @@ export const foundations: DocEntry[] = [
   {
     slug: 'radius',
     title: 'Radius',
-    description: <>All radii derive from <code>--radius</code> (0.375rem): <code>--radius-xs</code> to <code>--radius-xl</code>, and <code>--radius-4xl</code> for pills. Tailwind's rounded-2xl and rounded-3xl are removed. Keep corners small: the console is a technical tool.</>,
+    description: <>Corners use the <code>--radius-xs</code> through <code>--radius-xl</code> scale. <code>--radius-4xl</code> is available for pills.</>,
     sections: [{
       body: (
         <div className="grid grid-cols-3 gap-4 narrow:grid-cols-5">

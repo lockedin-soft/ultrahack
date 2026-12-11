@@ -15,7 +15,7 @@ const Analysis = lazy(() => import('@/analysis/AnalysisWorkspace').then((m) => (
 function workspaceRoute() {
   const route = window.location.hash;
   if (route.startsWith('#/design-system')) return 'design-system';
-  if (route === '#/analysis') return 'analysis';
+  if (route.split('?', 1)[0] === '#/analysis') return 'analysis';
   return 'app';
 }
 
