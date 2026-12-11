@@ -258,6 +258,11 @@
     --source-email: #e6a894;
     --source-sensor: #92baff;
 
+    /* Quiet team identity fills for owner labels. */
+    --team-ccno: #1c2a3c;
+    --team-ccp: #192f2d;
+    --team-it: #292e36;
+
     /* Text ramp. foreground > text-secondary > text-tertiary > muted-foreground > text-faint. */
     --text-secondary: #c9ced3;
     --text-tertiary: #a8afb6;

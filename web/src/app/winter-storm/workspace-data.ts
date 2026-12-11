@@ -46,7 +46,6 @@ function action(item: WorkbookAction): IncidentAction {
     owner: item.owner ?? 'Owner not recorded',
     status: item.reported_status === 'in_progress' ? 'in-progress' : item.reported_status ?? 'unknown',
     closedAt: item.closed_at ? reportTime(item.closed_at) : undefined,
-    detail: item.scope === 'unassigned' ? 'Incident link unconfirmed' : undefined,
     logged: item.reported_status_text ?? undefined,
   };
 }
@@ -95,7 +94,7 @@ function incident(item: BackendIncident, number: number, subjects: ReturnType<ty
     })),
   } : null;
   return {
-    id: item.id, number, title: item.title, location: [...locations].join(' · ') || undefined,
+    id: item.id, number, title: item.title, location: [...locations].join(', ') || undefined,
     description: trigger.evidence.quote.replaceAll('\t', ' · '),
     tab: trigger.evidence.locator.match(/^'(.+)'!/)?.[1],
     region: regions.size === 1 ? regions.has('Wallonia') ? 'South' : regions.has('Flanders') ? 'North' : undefined : undefined,
