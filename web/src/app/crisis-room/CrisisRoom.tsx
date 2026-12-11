@@ -100,7 +100,7 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
       <div className="grid flex-1 items-stretch gap-5 full:grid-cols-3 wall:gap-6">
         <CrisisPanel title="Grid situation" contentClassName="flex flex-col">
           <div className="min-h-64 flex-1 overflow-hidden rounded-sm border">
-            <IncidentMap data={map} compact countryOverview label="Grid assets at the selected replay time" />
+            <IncidentMap data={map} compact countryOverview fitAssets label="Grid assets at the selected replay time" />
           </div>
         </CrisisPanel>
         <CrisisPanel title="Reported locations" footnote="Observation times · CET">

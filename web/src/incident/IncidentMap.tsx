@@ -26,10 +26,12 @@ const CITY_LABEL_SIDES: LabelSide[] = ['right', 'left', 'above', 'below'];
  * A flat drawing of the involved grid: the incident's lines and stations in their state colours over the quiet 220/380 kV grid.
  * It fits the involved assets on first view. `compact` hides controls and secondary labels for previews.
  */
-export function IncidentMap({ data, compact = false, countryOverview = false, legend = true, selected, onSelect, label }: {
+export function IncidentMap({ data, compact = false, countryOverview = false, fitAssets = false, legend = true, selected, onSelect, label }: {
   data: IncidentMapData;
   compact?: boolean;
   countryOverview?: boolean;
+  /** Frame the involved assets while retaining the country basemap. */
+  fitAssets?: boolean;
   /** The count of assets by state under the map. Off in thumbnails. */
   legend?: boolean;
   selected?: string;
@@ -53,20 +55,21 @@ export function IncidentMap({ data, compact = false, countryOverview = false, le
 
   const selectedLine = data.lines.find(({ id }) => id === selected);
   const selectedStation = data.stations.find(({ id }) => id === selected);
+  const useCountryBounds = countryOverview && (!fitAssets || (!data.lines.length && !data.stations.length));
   const box = useMemo(() => {
-    const [minX, minY, maxX, maxY] = countryOverview ? belgiumOverview.focus : data.focus;
+    const [minX, minY, maxX, maxY] = useCountryBounds ? belgiumOverview.focus : data.focus;
     const centre = selectedStation?.point
       ?? (selectedLine ? selectedLine.points[Math.floor(selectedLine.points.length / 2)] : undefined)
       ?? [(minX + maxX) / 2, (minY + maxY) / 2];
     // Leave room for labels beyond the edge of the focused area.
-    const padding = countryOverview ? 1.2 : 1.5;
+    const padding = useCountryBounds ? 1.2 : 1.5;
     let width = Math.max(MIN_SPAN, (maxX - minX) * padding);
     let height = Math.max(MIN_SPAN / aspect, (maxY - minY) * padding);
     if (width / height > aspect) height = width / aspect; else width = height * aspect;
     width /= ZOOMS[zoom];
     height /= ZOOMS[zoom];
     return { x: centre[0] - width / 2, y: centre[1] - height / 2, width, height };
-  }, [data.focus, countryOverview, aspect, zoom, selectedLine, selectedStation]);
+  }, [data.focus, useCountryBounds, aspect, zoom, selectedLine, selectedStation]);
 
   const at = ([x, y]: Point) => ({ left: `${100 * (x - box.x) / box.width}%`, top: `${100 * (y - box.y) / box.height}%` });
   const inside = ([x, y]: Point) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
