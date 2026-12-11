@@ -382,7 +382,7 @@ transition: background var(--duration-fast) var(--ease-standard);`,
     slug: 'breakpoints',
     title: 'Breakpoints',
     // ds-allow: the docs name the removed Tailwind breakpoints as text; no class is set here
-    description: <>The console changes its layout at four widths. Tailwind's default breakpoints (sm, md, lg, xl, 2xl) are removed. Use these tokens, not a width in px: <code>max-compact:</code>, not <code>max-[1000px]:</code>.</>,
+    description: <>The console and crisis room adapt at these widths. Tailwind's default breakpoints (sm, md, lg, xl, 2xl) are removed. Use these tokens, not a width in px: <code>max-compact:</code>, not <code>max-[1000px]:</code>.</>,
     sections: [
       {
         body: (
@@ -391,6 +391,7 @@ transition: background var(--duration-fast) var(--ease-standard);`,
             ['--breakpoint-compact', '62.5rem · 1000px', 'Touch layout. Dialogs take their natural height.'],
             ['--breakpoint-mid', '68.75rem · 1100px', 'Two columns. A side panel goes below the main column.'],
             ['--breakpoint-full', '75rem · 1200px', 'The side columns hide and the header wraps.'],
+            ['--breakpoint-wall', '100rem · 1600px', 'The crisis room uses standard console type sizes.'],
           ].map(([t, v, u]) => [<code>{t}</code>, <span className="text-muted-foreground">{v}</span>, u])} />
         ),
       },

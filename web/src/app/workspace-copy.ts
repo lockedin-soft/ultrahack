@@ -26,6 +26,7 @@ export const workspaceCopy = {
     { id: 'map', label: 'Map' },
     { id: 'activity', label: 'Activity' },
     { id: 'analysis', label: 'Analysis' },
+    { id: 'crisis-room', label: 'Crisis room' },
   ] satisfies Screen[],
   search: { placeholder: 'Search...', label: 'Search everything' },
   user: { triggerLabel: 'Open the user menu', menuLabel: 'User menu' },

@@ -155,6 +155,8 @@
     --breakpoint-compact: 62.5rem;
     --breakpoint-mid: 68.75rem;
     --breakpoint-full: 75rem;
+    /* Larger type on control-room displays. */
+    --breakpoint-wall: 100rem;
 }
 
 @theme inline {
