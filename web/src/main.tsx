@@ -2,7 +2,6 @@ import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import { AuthGate, type WorkspaceAccount } from '@/auth/AuthGate';
-import { SignIn } from '@/auth/SignIn';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 declare const __LOCAL_AUTH_DISABLED__: boolean;
@@ -27,7 +26,11 @@ function Workspace({ account }: { account: WorkspaceAccount | null }) {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   return (
-    <Suspense fallback={<SignIn state={{ kind: 'loading', message: 'Opening Axiom…' }} />}>
+    <Suspense fallback={
+      <main className="grid min-h-dvh place-items-center bg-background px-4 text-sm text-text-secondary">
+        <p role="status">{route === 'analysis' ? 'Loading Analysis…' : 'Loading workspace…'}</p>
+      </main>
+    }>
       {route === 'design-system' && <DesignSystem />}
       {route === 'analysis' && <Analysis account={account} />}
       {route === 'app' && <App account={account} />}
