@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, ChevronDown, CircleAlert, LoaderCircle, Search } from 'lucide-react';
 import type { WorkspaceAccount } from '@/auth/AuthGate';
 import { Wordmark } from '@/app/icons';
-import { workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from '@/app/workspace-copy';
+import { navigateWorkspaceScreen, workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from '@/app/workspace-copy';
 import { winterStorm } from '@/app/winter-storm/replay';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -64,7 +64,7 @@ export function AnalysisWorkspace({ account }: { account: WorkspaceAccount | nul
   const turn = turns.find(({ id }) => id === selected);
   const hasResultArea = Boolean(turn || pending || error);
   const nav = { screens: copy.screens, current: 'analysis', label: copy.screensLabel,
-    onSelect: (id: string) => { window.location.hash = workspaceScreenHref(id, time * 60); } };
+    onSelect: (id: string) => navigateWorkspaceScreen(id, time * 60) };
   const openReference: OpenReference = (id, trigger) => {
     const reference = turn?.result.references.find((entry) => entry.id === id);
     if (!turn || !reference) return;

@@ -5,6 +5,25 @@ export function workspaceScreenHref(id: string, time?: number) {
   return time === undefined ? path : `${path}?at=${Math.floor(time)}`;
 }
 
+export function isCrisisRoomRoute() {
+  return window.location.hash.split('?', 1)[0] === workspaceScreenHref('crisis-room');
+}
+
+export function enterCrisisRoomFullscreen() {
+  if (!document.fullscreenEnabled || document.fullscreenElement) return;
+  // Call from the navigation gesture so the browser's transient activation is still available.
+  void document.documentElement.requestFullscreen().then(() => {
+    if (!isCrisisRoomRoute()) return document.exitFullscreen();
+  }).catch(() => {
+    // The wall also works in a regular browser window when fullscreen is denied.
+  });
+}
+
+export function navigateWorkspaceScreen(id: string, time: number) {
+  if (id === 'crisis-room') enterCrisisRoomFullscreen();
+  window.location.hash = workspaceScreenHref(id, time);
+}
+
 export function workspaceReplayTime(hash: string, start: number, end: number) {
   const query = hash.split('?', 2)[1];
   const value = new URLSearchParams(query).get('at');

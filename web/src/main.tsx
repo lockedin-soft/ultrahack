@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
+import { isCrisisRoomRoute } from '@/app/workspace-copy';
 import { AuthGate, type WorkspaceAccount } from '@/auth/AuthGate';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
@@ -21,7 +22,12 @@ function workspaceRoute() {
 function Workspace({ account }: { account: WorkspaceAccount | null }) {
   const [route, setRoute] = useState(workspaceRoute);
   useEffect(() => {
-    const onHash = () => setRoute(workspaceRoute());
+    const onHash = () => {
+      if (!isCrisisRoomRoute() && document.fullscreenElement === document.documentElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      setRoute(workspaceRoute());
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
