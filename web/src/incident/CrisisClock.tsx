@@ -1,16 +1,18 @@
 import { useEffect } from 'react';
-import { Pause, Play, SkipForward } from 'lucide-react';
+import { ChevronDown, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import { useReplayScrubber } from '@/timeline/use-replay-scrubber';
 import { clockOf } from './model';
+import { timelineStep, type TimelineTimeFormat } from './timeline-time';
 
-/** Exercise seconds per real second. 1 is live: the clock runs at the speed of the wall clock. */
+/** Exercise seconds per real second. */
 export type ClockSpeed = 1 | 900 | 1800 | 7200;
 const SPEEDS: { value: ClockSpeed; label: string }[] = [
-  { value: 1, label: 'Live' }, { value: 900, label: '15' }, { value: 1800, label: '30' }, { value: 7200, label: '120' },
+  { value: 1, label: 'Real time' }, { value: 900, label: '15 min/s' }, { value: 1800, label: '30 min/s' }, { value: 7200, label: '120 min/s' },
 ];
 const TICK_INTERVAL_MS = 100;
 
@@ -27,7 +29,10 @@ export function useCrisisClock({ now, end, playing, speed, onChange, onStop }: {
 }
 
 /** The crisis clock: what every screen shows is what was known at this time. Scrub to replay the crisis. */
-export function CrisisClock({ now, start, end, playing, speed, onChange, onPlayingChange, onSpeedChange, className, compact = false }: {
+export function CrisisClock({
+  now, start, end, playing, speed, onChange, onPlayingChange, onSpeedChange, onRestart,
+  className, showTrack = true, formatTime = clockOf,
+}: {
   now: number;
   start: number;
   end: number;
@@ -36,38 +41,66 @@ export function CrisisClock({ now, start, end, playing, speed, onChange, onPlayi
   onChange: (next: number) => void;
   onPlayingChange: (playing: boolean) => void;
   onSpeedChange: (speed: ClockSpeed) => void;
+  onRestart?: () => void;
   className?: string;
-  compact?: boolean;
+  showTrack?: boolean;
+  formatTime?: TimelineTimeFormat;
 }) {
-  const scrub = useReplayScrubber(now, (time) => {
+  const hasRange = end > start;
+  const step = timelineStep(end - start);
+
+  function seek(next: number) {
     onPlayingChange(false);
-    onChange(time);
-  }, () => onPlayingChange(false));
+    onChange(next);
+  }
+
+  const scrub = useReplayScrubber(now, seek, () => onPlayingChange(false));
+
   return (
-    <div role="group" aria-label="Crisis clock" className={cn('flex flex-wrap items-center gap-x-3 gap-y-2', className)}>
-      <Button size={compact ? 'icon-sm' : 'icon'} aria-label={playing ? 'Pause the crisis clock' : 'Run the crisis clock'}
-        onClick={() => { if (!playing && now >= end) onChange(start); onPlayingChange(!playing); }}>
-        {playing ? <Pause /> : <Play />}
-      </Button>
-      <span className="grid leading-tight">
-        <span className="text-3xs text-muted-foreground">{playing && speed === 1 ? 'Running live' : playing ? 'Replaying' : 'Paused at'}</span>
-        <time className="t text-lg text-foreground">{clockOf(scrub.time, true)}</time>
-      </span>
-      <div className="grid min-w-48 flex-1 gap-1">
-        <Slider track="thin" value={[scrub.time]} min={start} max={end} step={60} {...scrub.handlers}
-          thumbProps={{ 'aria-label': 'Crisis time', 'aria-valuetext': clockOf(scrub.time) }} />
-        <span aria-hidden="true" className="flex justify-between text-3xs text-muted-foreground">
-          <span className="t">{clockOf(start)}</span><span className="t">{clockOf(end)}</span>
-        </span>
+    <Collapsible role="group" aria-label="Crisis clock" className={cn('group/replay', className)}>
+      <div className="flex items-center justify-between gap-3">
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="text-ui text-text-secondary">{playing ? 'Replaying at' : 'As of'}</span>
+          <time className="t text-sm font-medium text-foreground">{formatTime(scrub.time)}</time>
+        </p>
+        <CollapsibleTrigger asChild>
+          <Button variant="ghost" size="sm" className="shrink-0 text-ui">
+            Replay controls <ChevronDown className="transition-transform group-data-[state=open]/replay:rotate-180" />
+          </Button>
+        </CollapsibleTrigger>
       </div>
-      <ToggleGroup type="single" size="xs" variant="selection" value={String(speed)} aria-label="Clock speed"
-        onValueChange={(value) => { if (value) { onSpeedChange(Number(value) as ClockSpeed); onPlayingChange(true); } }}>
-        {SPEEDS.map(({ value, label }) => <ToggleGroupItem key={value} value={String(value)} className="t">{label}</ToggleGroupItem>)}
-      </ToggleGroup>
-      {!compact && <span className="text-3xs text-muted-foreground">min/s</span>}
-      <Button size="xs" variant="outline" disabled={now >= end} onClick={() => { onPlayingChange(false); onChange(end); }}>
-        <SkipForward />End of day
-      </Button>
-    </div>
+      <CollapsibleContent className="mt-2 border-t pt-3">
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <Button size="icon-sm" aria-label={playing ? 'Pause replay' : 'Play replay'} disabled={!hasRange}
+            onClick={() => { if (!playing && now >= end) onChange(start); onPlayingChange(!playing); }}>
+            {playing ? <Pause /> : <Play />}
+          </Button>
+          {onRestart && (
+            <Button size="icon-sm" variant="ghost" aria-label="Replay from start" title="Replay from start" onClick={onRestart} disabled={!hasRange}><SkipBack /></Button>
+          )}
+          <time className="t self-center text-sm font-medium">{formatTime(playing ? Math.floor(scrub.time) : scrub.time, true)}</time>
+          {showTrack && (
+            <div className="grid min-w-48 flex-1 gap-1">
+              <Slider track="thin" value={[scrub.time]} min={start} max={end} step={step} disabled={!hasRange} {...scrub.handlers}
+                thumbProps={{ 'aria-label': 'Crisis time', 'aria-valuetext': formatTime(scrub.time, true) }} />
+              <span aria-hidden="true" className="flex justify-between gap-2 text-ui text-text-secondary">
+                <span className="t">{formatTime(start)}</span><span className="t">{formatTime(end)}</span>
+              </span>
+            </div>
+          )}
+          <div className={cn('flex flex-wrap items-center gap-2', !showTrack && 'narrow:ml-auto')}>
+            <Select value={String(speed)} onValueChange={(value) => onSpeedChange(Number(value) as ClockSpeed)} disabled={!hasRange}>
+              <SelectTrigger size="sm" aria-label="Replay speed"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" align="end">
+                <SelectGroup>{SPEEDS.map(({ value, label }) => <SelectItem key={value} value={String(value)}>{label}</SelectItem>)}</SelectGroup>
+              </SelectContent>
+            </Select>
+            <Button size="sm" variant="outline" className="text-ui" disabled={!hasRange || now >= end} onClick={() => seek(end)}>
+              <SkipForward />Jump to end
+            </Button>
+          </div>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

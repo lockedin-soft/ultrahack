@@ -13,13 +13,11 @@ const end = seconds(winterStorm.end);
 const speeds = [15, 30, 120];
 const labels = {
   ...workspaceCopy.replay,
-  title: 'Activity replay',
-  restart: 'Replay from the start',
-  end: 'Back to end',
-  complete: 'End of recording',
-  status: (time: string) => `Read-only replay at ${time}`,
+  title: 'Activity',
+  restart: 'Replay from start',
+  end: 'Jump to end',
   helpTitle: 'About replay',
-  help: 'Press play or drag the white line to see earlier events. Back to end shows the last state.',
+  help: 'Press play or drag the white line to see earlier events. Jump to end shows the last state.',
   jump: (time: string, text: string) => `Jump to ${time} ${text}`,
 };
 
@@ -33,10 +31,10 @@ export function ActivityReplay({ time, setTime, facts, reportStatus }: {
   const reportTimes = useMemo(() => [...new Map(facts.flatMap(({ reports }) =>
     reports.map(({ id, at }) => [id, seconds(at)] as const))).values()], [facts]);
   const minute = Math.floor(time / 60);
-  const { snapshot } = useWinterStormFacts(winterStorm.date, minute, playing);
+  const { snapshot, failed } = useWinterStormFacts(winterStorm.date, minute, playing);
 
   return (
-    <TimelineView eventTimes={reportTimes} milestones={[]} start={start} end={end} time={time} tickInterval={1800} playing={playing}
+    <TimelineView eventTimes={reportTimes} milestones={[]} start={start} end={end} time={time} playing={playing}
       speed={speed} speeds={speeds} formatTime={clockOf} labels={labels} onSpeedChange={setSpeed}
       onSeek={(next) => { stop(); setTime(next); }} onScrubStart={stop}
       onRestart={() => { setTime(start); setPlaying(true); }}
@@ -45,7 +43,7 @@ export function ActivityReplay({ time, setTime, facts, reportStatus }: {
         setPlaying(!playing);
       }}>
       <ActivityFacts time={clockOf(time)} facts={facts} current={snapshot?.minute === minute ? snapshot.facts : []}
-        reportStatus={reportStatus} onOpen={stop} />
+        reportStatus={reportStatus} readingsFailed={failed} onOpen={stop} />
     </TimelineView>
   );
 }

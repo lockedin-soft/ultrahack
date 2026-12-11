@@ -162,7 +162,7 @@ export function IncidentMap({ data, compact = false, countryOverview = false, le
                 endpoint ? 'text-text-tertiary' : 'font-semibold text-foreground')}>{station.label}</span>}
             </>
           );
-          const className = 'absolute flex -translate-x-1 -translate-y-1/2 items-center gap-1 text-3xs';
+          const className = 'absolute flex -translate-x-1 -translate-y-1/2 items-center gap-1 text-ui';
           return onSelect && !compact ? (
             <Pressable key={station.id} aria-pressed={station.id === selected} aria-label={`${station.label}: ${station.note}`}
               onClick={() => onSelect(station.id === selected ? undefined : station.id)}
@@ -184,7 +184,7 @@ export function IncidentMap({ data, compact = false, countryOverview = false, le
         )}
       </div>
 
-      {legend && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-2xs text-muted-foreground">
+      {legend && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-ui text-text-secondary">
         {counts.map(({ state, count }) => (
           <span key={state} className="flex items-center gap-1.5">
             <span aria-hidden="true" className="h-0.5 w-3" style={{ background: stateTone[state].colour }} />

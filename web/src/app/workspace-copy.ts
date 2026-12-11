@@ -1,7 +1,16 @@
 import type { Screen } from '@/navigation';
 
-export function workspaceScreenHref(id: string) {
-  return id === 'dashboard' ? '#/' : `#/${id}`;
+export function workspaceScreenHref(id: string, time?: number) {
+  const path = id === 'dashboard' ? '#/' : `#/${id}`;
+  return time === undefined ? path : `${path}?at=${Math.floor(time)}`;
+}
+
+export function workspaceReplayTime(hash: string, start: number, end: number) {
+  const query = hash.split('?', 2)[1];
+  const value = new URLSearchParams(query).get('at');
+  if (!value?.trim()) return undefined;
+  const time = Number(value);
+  return time >= start && time <= end ? time : undefined;
 }
 
 export const workspaceCopy = {
@@ -17,7 +26,6 @@ export const workspaceCopy = {
     { id: 'map', label: 'Map' },
     { id: 'activity', label: 'Activity' },
     { id: 'analysis', label: 'Analysis' },
-    { id: 'settings', label: 'Settings' },
   ] satisfies Screen[],
   search: { placeholder: 'Search...', label: 'Search everything' },
   user: { triggerLabel: 'Open the user menu', menuLabel: 'User menu' },

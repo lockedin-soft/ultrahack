@@ -1,0 +1,106 @@
+.system-specimen {
+  display: grid;
+  align-content: start;
+  gap: var(--specimen-gap);
+  padding: var(--specimen-inset);
+  border-radius: var(--radius-xl);
+}
+
+.system-specimen:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.system-controls {
+  display: grid;
+  gap: calc(var(--spacing) * 2);
+}
+
+.system-specimen :is(.system-button, .system-input, .system-select) {
+  height: var(--specimen-control-size);
+  border-radius: var(--specimen-control-radius);
+}
+
+.system-input,
+.system-select {
+  background: var(--card);
+}
+
+.system-list {
+  overflow: hidden;
+  border-radius: var(--specimen-control-radius);
+  background: var(--card);
+}
+
+.system-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--spacing) * 2.5);
+  min-height: var(--specimen-row-size);
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
+}
+
+.system-row[data-selected="true"] {
+  background: var(--secondary);
+}
+
+.system-row [data-slot="badge"] {
+  border-radius: var(--specimen-badge-radius);
+}
+
+.system-card {
+  --card-spacing: var(--specimen-card-inset);
+  gap: calc(var(--spacing) * 2);
+  background: var(--card);
+  border-radius: var(--specimen-card-radius);
+}
+
+.system-period {
+  width: 100%;
+}
+
+.system-bar {
+  background: var(--specimen-bar-track, transparent);
+  border-radius: var(--specimen-bar-radius);
+  overflow: hidden;
+}
+
+.system-bar > span {
+  background: var(--specimen-bar-fill);
+  border-start-start-radius: var(--specimen-bar-radius);
+  border-start-end-radius: var(--specimen-bar-radius);
+}
+
+.system-bar[data-last="true"] > span {
+  background: var(--primary);
+}
+
+[data-preview-system="graphite"] .system-period {
+  width: fit-content;
+  justify-content: start;
+}
+
+[data-preview-system="graphite"] .system-period [data-state="active"]::after {
+  inset-block-end: 0;
+  background: var(--primary);
+}
+
+[data-preview-system="paper"] .system-period [data-state="active"] {
+  background: var(--card);
+  border-color: var(--border);
+}
+
+[data-preview-system="paper"] .system-row [data-slot="badge"] {
+  border-color: transparent;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+
+[data-preview-system="signal"] .system-period [data-state="active"] {
+  color: var(--primary);
+  background: var(--accent);
+  border-color: var(--input);
+}
+
+[data-preview-system="signal"] .system-card {
+  border-color: transparent;
+  background: var(--strip);
+}

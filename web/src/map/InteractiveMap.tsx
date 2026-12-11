@@ -1,15 +1,15 @@
-import { InfoIcon, MinusIcon, PlusIcon, XIcon } from 'lucide-react';
+import { InfoIcon, LocateFixedIcon, MinusIcon, PlusIcon, XIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { LngLat, Map as GlMap } from 'maplibre-gl';
 import { Button } from '@/components/ui/button';
 import { Pressable } from '@/components/ui/pressable';
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { space } from '@/lib/layout';
 import { cn } from '@/lib/utils';
 import { cssDuration } from './css';
-import { fitCamera, pxPerKm, type Camera, type LonLatBox } from './map-camera';
+import { fitCamera, pxPerKm, type Camera, type LonLatBox, type Pt } from './map-camera';
 import { BASEMAP_SOURCE, basemapStyle, hasExtract, registerPmtiles } from './map-style';
 import { clusterLabel, projectView, statusColor, type Cluster, type MapContent, type MapLegendEntry, type MapViews } from './map-view';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -21,19 +21,14 @@ export type InteractiveMapProps = MapContent & {
   tilesUrl?: string;
   fallbackBasemap?: { url: string; attribution: ReactNode };
   legend: MapLegendEntry[];
-  onClose: () => void;
-  tools?: ReactNode;
-  children?: ReactNode;
+  selectedPosition?: Pt;
 };
 
 const LINE = { fill: 'none', strokeLinejoin: 'round', vectorEffect: 'non-scaling-stroke' } as const;
-const CARD_SIDE_OFFSET = space(4.5);
-const CARD_ALIGN_OFFSET = -space(5);
 const LIST_SIDE_OFFSET = space(1.5);
 const LIST_ALIGN_OFFSET = space(2.5);
 const COLLISION_PADDING = space(2);
 const CLUSTER_LIST_ROOM = space(70);
-const CARD_ROOM = space(73);
 const KEY_PAN = space(20);
 
 function moveMs(token: string, fallback: number) {
@@ -41,7 +36,7 @@ function moveMs(token: string, fallback: number) {
 }
 
 function cameraLimits(views: MapViews, width: number, height: number) {
-  const inset = { top: Math.min(space(16) + 0.03 * height, height / 3), bottom: 0.07 * height,
+  const inset = { top: 0.07 * height, bottom: 0.07 * height,
     left: 0.04 * width, right: 0.04 * width };
   const overview = fitCamera(views.overview, width, height, inset);
   const detail = fitCamera(views.detail, width, height, inset);
@@ -51,9 +46,8 @@ function cameraLimits(views: MapViews, width: number, height: number) {
 
 type Frame = { camera: Camera; width: number; height: number; minZoom: number; maxZoom: number };
 
-export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legend, onClose, tools, children, ...content }: InteractiveMapProps) {
+export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legend, selectedPosition, ...content }: InteractiveMapProps) {
   const node = useRef<HTMLDivElement>(null);
-  const surface = useRef<HTMLDivElement>(null);
   const map = useRef<GlMap | null>(null);
   const dragged = useRef(false);
   const [layer, setLayer] = useState<HTMLElement | null>(null);
@@ -161,6 +155,20 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
     };
   }, [bounds, views, tilesUrl, fallbackBasemap]);
 
+  useEffect(() => {
+    const gl = map.current;
+    if (!gl || !selectedPosition) return;
+    const point = gl.project(selectedPosition);
+    const { clientWidth, clientHeight } = gl.getContainer();
+    const inset = space(10);
+    if (point.x >= inset && point.x <= clientWidth - inset &&
+      point.y >= inset && point.y <= clientHeight - inset) return;
+    const request = requestAnimationFrame(() => gl.easeTo({
+      center: selectedPosition, duration: moveMs('--duration-slow', 220),
+    }));
+    return () => cancelAnimationFrame(request);
+  }, [selectedPosition]);
+
   function zoomBy(step: number, token = '--duration-slow', fallback = 220) {
     const gl = map.current;
     gl?.zoomTo(gl.getZoom() + step, { duration: moveMs(token, fallback) });
@@ -192,18 +200,16 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
   const scalePx = (scaleKm ?? 0) * pixelsPerKm;
   return (
     <section className="interactive-map" aria-label="Map">
-      <div ref={surface} className="map-surface" tabIndex={0} role="group" aria-roledescription="map"
+      <div className="map-surface" tabIndex={0} role="group" aria-roledescription="map"
         aria-label="Map. Drag or use the arrow keys to move. Scroll, pinch or press plus and minus to zoom."
         onClickCapture={(event) => {
           if (dragged.current) { event.stopPropagation(); event.preventDefault(); }
         }} onKeyDown={keys}>
         <div ref={node} className="map-gl" />
         {layer && view && createPortal(
-          <MapOverlay view={view} selected={content.selected} onClose={onClose} onZoom={flyTo}
-            focusMap={() => surface.current?.focus()} width={frame.width} height={frame.height} />, layer)}
+          <MapOverlay view={view} selectedId={content.selectedId} onZoom={flyTo} />, layer)}
       </div>
       <div className="map-tools">
-        {tools}
         <div role="group" aria-label="Zoom" className="flex flex-col shadow-float">
           {/* ds-allow: the zoom pair is joined, so the inner corners are square. */}
           <MapTip label="Zoom in"><Button data-slot="button" variant="outline" size="icon-lg" className="rounded-b-none"
@@ -212,12 +218,14 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
           <MapTip label="Zoom out"><Button data-slot="button" variant="outline" size="icon-lg" className="rounded-t-none border-t-0"
             onClick={() => zoomBy(-1)} disabled={!frame || frame.camera.zoom <= frame.minZoom + 0.01} aria-label="Zoom out"><MinusIcon /></Button></MapTip>
         </div>
+        <MapTip label="Fit map"><Button data-slot="button" variant="outline" size="icon-lg" aria-label="Fit map"
+          onClick={() => { if (frame) flyTo(cameraLimits(views, frame.width, frame.height).overview); }}><LocateFixedIcon /></Button></MapTip>
         <MapKey legend={legend} />
       </div>
       <div className="map-footer">
         <span className="flex items-center gap-1 whitespace-nowrap" aria-label="Map attribution">
           {fallbackBasemap && !detailedBasemap ? fallbackBasemap.attribution : <>
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>
             <span aria-hidden="true">·</span>
             <a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a>
           </>}
@@ -227,7 +235,6 @@ export function InteractiveMap({ bounds, views, tilesUrl, fallbackBasemap, legen
           <span aria-hidden="true" className="h-1 border border-current border-t-0" style={{ width: scalePx }} />
         </span>}
       </div>
-      {children && <div className="map-bottom">{children}</div>}
     </section>
   );
 }
@@ -239,69 +246,44 @@ function popupSide(x: number, y: number, width: number, height: number, room: nu
   return x > width / 2 ? 'left' : 'right';
 }
 
-function MapOverlay({ view, selected, onClose, onZoom, focusMap, width, height }: {
+function MapOverlay({ view, selectedId, onZoom }: {
   view: ReturnType<typeof projectView>;
-  selected: MapContent['selected'];
-  onClose: () => void;
+  selectedId?: string;
   onZoom: (camera: Camera) => void;
-  focusMap: () => void;
-  width: number;
-  height: number;
 }) {
-  const anchor = view.selected;
-  const side = anchor && popupSide(anchor.x, anchor.y, width, height, CARD_ROOM);
-  const vertical = side === 'top' || side === 'bottom';
   return (
     <div className="map-layer">
       {/* ds-allow: geographic paths use projected coordinates rather than icon assets. */}
       <svg aria-hidden="true" className="map-shapes">
-        {Array.from(view.paths, ([key, { segments, status, width, dash, muted }]) => (
-          <path key={key} d={segments.join('')} {...LINE} className={muted ? 'map-shape-muted' : undefined}
-            stroke={statusColor[status]} strokeWidth={width} strokeDasharray={dash} />
+        {Array.from(view.paths, ([key, { segments, status, width, dash, muted, selected }]) => (
+          <g key={key}>
+            {selected && <path d={segments.join('')} {...LINE}
+              stroke="var(--primary)" strokeWidth={width + 4} />}
+            <path d={segments.join('')} {...LINE} className={muted ? 'map-shape-muted' : undefined}
+              stroke={statusColor[status]} strokeWidth={width} strokeDasharray={dash} />
+          </g>
         ))}
       </svg>
       {view.labels.map(({ id, x, y, text, size }) => <span key={id} aria-hidden="true" className="map-place"
         data-size={size} style={{ left: x, top: y }}><span />{text}</span>)}
-      {view.tags.filter(({ text }) => text).map(({ id, x, y, text }) =>
-        <span key={id} className="map-line-tag" style={{ left: x, top: y }}>{text}</span>)}
       {view.markers.map((marker) => {
-        const { id, x, y, hiddenAt, labelSide, label, secondaryLabel, showSecondary, onSelect, icon, status } = marker;
-        const isSelected = id === selected?.id;
+        const { id, x, y, hiddenAt, labelSide, label, secondaryLabel, onSelect, icon, status, kind } = marker;
+        const isSelected = id === selectedId;
         return (
           <div key={id} className={cn('mapmk', hiddenAt && 'mapmk-in')} inert={!!hiddenAt} aria-hidden={!!hiddenAt || undefined}
             style={{ left: x, top: y, zIndex: isSelected ? 'var(--z-map-marker-active)' : 'var(--z-map-area)',
               transform: hiddenAt ? `translate(${hiddenAt.x - x}px, ${hiddenAt.y - y}px) scale(.4)` : undefined }}>
             <Pressable className="pin map-marker-pin" onClick={onSelect} aria-label={[label, secondaryLabel].filter(Boolean).join(', ')}
-              aria-expanded={isSelected}>
-              <span className="map-marker-tile" data-status={status} style={{ '--marker-color': statusColor[status] } as CSSProperties}>{icon}</span>
+              aria-pressed={isSelected}>
+              <span className="map-marker-tile" data-status={status} data-kind={kind} style={{ '--marker-color': statusColor[status] } as CSSProperties}>{icon}</span>
             </Pressable>
             {labelSide && <span className="map-marker-label" data-side={labelSide} aria-hidden="true">
-              {label}{showSecondary && <span>{secondaryLabel}</span>}
+              {label}
             </span>}
           </div>
         );
       })}
       {view.clusters.map((cluster) => <ClusterPin key={cluster.id} cluster={cluster} onZoom={onZoom} />)}
-      {selected && anchor && (
-        <Popover open onOpenChange={(open) => { if (!open) onClose(); }}>
-          <PopoverAnchor className="map-anchor" style={{ left: anchor.x, top: anchor.y }} />
-          <PopoverContent variant="card" aria-label={selected.title} side={side} align={vertical ? 'center' : 'start'}
-            sideOffset={CARD_SIDE_OFFSET} alignOffset={vertical ? 0 : CARD_ALIGN_OFFSET} sticky="always"
-            className="max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-(--spacing(4)))] overflow-y-auto"
-            updatePositionStrategy="always" collisionPadding={COLLISION_PADDING}
-            onInteractOutside={(event) => { if (event.target instanceof Element && event.target.closest('.map-surface')) event.preventDefault(); }}
-            onFocusOutside={(event) => event.preventDefault()}
-            onCloseAutoFocus={(event) => { event.preventDefault(); focusMap(); }}>
-            <div className="flex items-start justify-between gap-2">
-              <span className="text-sm leading-snug font-semibold">{selected.title}</span>
-              <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label="Close details"><XIcon /></Button>
-            </div>
-            {selected.details && <div className="text-ui leading-normal text-text-secondary">{selected.details}</div>}
-            {selected.actions?.map(({ label, onClick }) =>
-              <Button key={label} variant="outline" size="sm" onClick={onClick} className="mt-0.5 self-start">{label}</Button>)}
-          </PopoverContent>
-        </Popover>
-      )}
     </div>
   );
 }
@@ -344,10 +326,11 @@ function ClusterPin({ cluster, onZoom }: { cluster: Cluster; onZoom: (camera: Ca
               <span>{count}</span>
               <Button variant="ghost" size="icon-xs" onClick={() => setOpen(false)} aria-label="Close list"><XIcon /></Button>
             </div>
-            {items.map(({ id, label, status: itemStatus, onSelect }) =>
+            {items.map(({ id, label, secondaryLabel, status: itemStatus, onSelect }) =>
               <Button key={id} variant="ghost" className="w-full justify-start gap-2 px-3 text-ui text-foreground"
                 onClick={() => { setOpen(false); onSelect(); }}>
                 <span className="size-1.75 flex-none rounded-full" style={{ backgroundColor: statusColor[itemStatus] }} />{label}
+                {secondaryLabel && <span className="text-xs text-text-secondary">{secondaryLabel}</span>}
               </Button>)}
           </PopoverContent>
         </Popover>

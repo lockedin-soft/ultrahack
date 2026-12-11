@@ -1,13 +1,13 @@
 /*
   The crisis and incident view model, and how to read it at one moment of the crisis clock.
-  Every fact carries the time it became known (`at`, "HH:MM" on the crisis day), so every screen can be
+  Every fact carries the time it became known (`at`), so every screen can be
   replayed: the Dashboard and an incident show only what was known at the clock's time.
   Components take everything through props; the data comes from app/winter-storm/.
 */
 import type { AssetState } from '@/map/grid-adapter';
 import type { SourceCitation } from '@/app/winter-storm/citations';
 
-/** A time on the crisis day, "HH:MM", local to the crisis. */
+/** A local exercise time or an ISO timestamp with an offset for dated incidents. */
 export type Clock = string;
 export type StateKey = AssetState | 'normal' | 'unknown';
 export type Lang = 'en' | 'nl' | 'fr';
@@ -164,8 +164,15 @@ export type Crisis = {
 
 /* ───── time ───── */
 
-/** Seconds after midnight. */
-export const seconds = (clock: Clock) => Number(clock.slice(0, 2)) * 3600 + Number(clock.slice(3, 5)) * 60;
+const LOCAL_CLOCK = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d(?:\.\d+)?))?$/;
+const OFFSET_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T.+(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** Seconds after exercise midnight, or Unix seconds for dated incidents. */
+export function seconds(clock: Clock) {
+  const local = LOCAL_CLOCK.exec(clock);
+  if (local) return Number(local[1]) * 3600 + Number(local[2]) * 60 + Number(local[3] ?? 0);
+  return OFFSET_TIMESTAMP.test(clock) ? Date.parse(clock) / 1000 : NaN;
+}
 export const clockOf = (s: number, withSeconds = false) => {
   const v = Math.max(0, Math.floor(s));
   const parts = [Math.floor(v / 3600), Math.floor(v / 60) % 60, ...(withSeconds ? [v % 60] : [])];

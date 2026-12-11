@@ -1,77 +1,56 @@
-import { ArrowLeft, CircleCheck, MapPin } from 'lucide-react';
+import { ArrowLeft, ChevronDown } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ElapsedCounter } from './ElapsedCounter';
-import { clockOf, figureAt, phaseAt, seconds, solved, stateTone, type Incident } from './model';
+import { figureAt, phaseAt, seconds, solved, stateTone, type Incident } from './model';
 
 export function StateBadge({ state, label }: { state: keyof typeof stateTone; label?: string }) {
-  return <Badge variant={stateTone[state].badge} shape="square" size="tag">{label ?? stateTone[state].label}</Badge>;
+  return <Badge variant={stateTone[state].badge} shape="square" className="text-ui">{label ?? stateTone[state].label}</Badge>;
 }
 
-/** The incident's top bar: what, where, the situation at the crisis clock, and a large counter since the incident started. */
-export function IncidentHeader({ incident, crisisTitle, now, onBack }: {
-  incident: Incident;
-  crisisTitle: string;
-  now: number;
-  onBack: () => void;
-}) {
+export function IncidentHeader({ incident, now, onBack }: { incident: Incident; now: number; onBack: () => void }) {
   const phase = phaseAt(incident.phases, now);
-  const begin = seconds(incident.phases[0].at);
+  const started = incident.phases[0]?.at;
   const isSolved = solved(incident, now);
-  const figures = incident.figures.map((figure) => ({ label: figure.label, value: figureAt(figure, now) })).filter(({ value }) => value);
+  const figures = incident.figures.flatMap((figure) => {
+    const value = figureAt(figure, now);
+    return value === undefined ? [] : [{ label: figure.label, value, note: figure.note }];
+  });
 
   return (
-    <header className="border-b bg-strip">
-      <div className="grid gap-x-8 gap-y-5 px-4 pt-3 pb-5 narrow:px-6 mid:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="min-w-0">
-          <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}><ArrowLeft />{crisisTitle}</Button>
-            <span aria-hidden="true">/</span>
-            <span className="truncate">{incident.title}</span>
-          </nav>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {phase && <StateBadge state={phase.state} />}
-            {isSolved && <Badge variant="outline" shape="square" size="tag"><CircleCheck />Closed {incident.solvedAt}</Badge>}
-            {incident.region && <Badge variant="outline" shape="square" size="tag">{incident.region}</Badge>}
-            {incident.tab && <span>Logging tab “{incident.tab}”</span>}
-          </div>
-          <h1 className="mt-3 font-heading text-display tracking-tighter text-foreground">{incident.title}</h1>
-          {incident.location && <p className="mt-1.5 flex items-center gap-1.5 text-ui text-text-secondary">
-            <MapPin aria-hidden="true" className="size-4 shrink-0 text-primary" />{incident.location}
-          </p>}
-          <p className="mt-3 max-w-3xl text-sm text-text-tertiary">{incident.description}</p>
-          <section aria-label="Situation" className="tile mt-4 max-w-5xl rounded-lg px-4 py-3"
-            style={phase ? { borderLeftColor: stateTone[phase.state].colour, borderLeftWidth: 'var(--border-width-emphasis)' } : undefined}>
-            <h2 className="text-2xs font-bold tracking-wide text-muted-foreground uppercase">Situation at {clockOf(now)}</h2>
-            <p className="mt-1 text-sm text-foreground">{phase ? phase.text : `Nothing logged yet. The first fact comes at ${incident.phases[0].at}.`}</p>
-            {figures.length > 0 && (
-              <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-                {figures.map(({ label, value }) => (
-                  <div key={label}>
-                    <dt className="text-2xs text-muted-foreground">{label}</dt>
-                    <dd className="t text-base text-foreground">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </section>
+    <Collapsible asChild className="group/context">
+      <header className="grid gap-3 pb-3 pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 text-ui"><ArrowLeft />Dashboard</Button>
+          <CollapsibleTrigger asChild>
+            <Button size="sm" variant="ghost" className="text-ui">
+              Context <ChevronDown className="transition-transform group-data-[state=open]/context:rotate-180" />
+            </Button>
+          </CollapsibleTrigger>
         </div>
-
-        <div className="tile flex flex-col justify-center gap-2 self-end rounded-lg px-5 py-4 mid:min-w-80 mid:items-end mid:text-right">
-          <p className="flex items-center gap-2 text-xs text-muted-foreground mid:justify-end">
-            <span aria-hidden="true" className={cn('size-2 rounded-full', isSolved ? 'bg-op-normal' : 'animate-pulse bg-op-out')} />
-            {isSolved ? 'Duration' : 'Time since start'}
-          </p>
-          <ElapsedCounter seconds={!phase ? 0 : (isSolved && incident.solvedAt ? seconds(incident.solvedAt) : now) - begin} className="text-counter text-foreground" />
-          <dl className="grid w-fit grid-cols-[auto_auto] gap-x-3 gap-y-0.5 text-xs mid:self-end">
-            <dt className="text-muted-foreground">Started</dt>
-            <dd className="t text-text-secondary">{incident.phases[0].at} CET</dd>
-            <dt className="text-muted-foreground">Last update</dt>
-            <dd className="t text-text-secondary">{phase?.at ?? '—'}</dd>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 id="incident-title" className="text-display font-semibold tracking-tighter">{incident.title}</h1>
+          {isSolved ? <StateBadge state="normal" label={`Closed ${incident.solvedAt}`} /> : phase && <StateBadge state={phase.state} />}
+        </div>
+        {phase ? <p className="flex items-baseline gap-2 text-md">
+          <time className="t shrink-0 text-ui text-text-secondary">{phase.at}</time>{phase.text}
+        </p> : <p className="text-sm text-text-secondary">{started ? `First update at ${started}` : 'No updates recorded.'}</p>}
+        <CollapsibleContent className="grid max-w-4xl gap-2 border-t pt-3 text-sm text-text-secondary">
+          {incident.description && <p>{incident.description}</p>}
+          <dl className="flex flex-wrap gap-x-5 gap-y-2 text-ui">
+            {incident.location && <div><dt>Location</dt><dd className="text-foreground">{incident.location}</dd></div>}
+            {started && <div><dt>Started</dt><dd className="t text-foreground">{started}</dd></div>}
+            {started && phase && <div>
+              <dt>{isSolved ? 'Duration' : 'Elapsed'}</dt>
+              <dd className="text-foreground"><ElapsedCounter seconds={(isSolved && incident.solvedAt ? seconds(incident.solvedAt) : now) - seconds(started)} /></dd>
+            </div>}
+            {incident.tab && <div><dt>Logging tab</dt><dd className="text-foreground">{incident.tab}</dd></div>}
+            {figures.map(({ label, value, note }) =>
+              <div key={label} title={note}><dt>{label}</dt><dd className="t text-foreground">{value}</dd></div>)}
           </dl>
-        </div>
-      </div>
-    </header>
+        </CollapsibleContent>
+      </header>
+    </Collapsible>
   );
 }

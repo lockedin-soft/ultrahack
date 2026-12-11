@@ -19,7 +19,7 @@ const buttonVariants = cva(
           "text-text-tertiary hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary aria-expanded:text-foreground",
         destructive:
           "border-destructive/60 bg-destructive/12 text-op-out-foreground hover:border-destructive hover:text-foreground focus-visible:ring-destructive/40",
-        warning: "bg-op-degraded text-primary-foreground hover:bg-op-degraded-foreground",
+        warning: "bg-op-degraded text-op-solid-foreground hover:bg-op-degraded-foreground",
         // A filled strip control in a header bar, for example the incident switcher.
         strip:
           "border-line-strong bg-strip text-foreground hover:border-muted-foreground hover:bg-accent aria-expanded:bg-accent",

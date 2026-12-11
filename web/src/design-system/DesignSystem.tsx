@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { CheckIcon, CopyIcon, SearchIcon } from 'lucide-react';
 import { Wordmark } from '@/app/icons';
 import { cn } from '@/lib/utils';
@@ -30,6 +30,10 @@ const groups: { title: string; entries: DocEntry[] }[] = [
 const all = groups.flatMap((g) => g.entries);
 
 export const DS_HASH = '#/design-system';
+const directionsHash = `${DS_HASH}/component-directions`;
+const ComponentDirections = import.meta.env.DEV
+  ? lazy(() => import('./ComponentDirections').then(({ ComponentDirections }) => ({ default: ComponentDirections })))
+  : null;
 
 function slugFromHash(hash: string) {
   const rest = hash.slice(DS_HASH.length).replace(/^\//, '');
@@ -37,10 +41,12 @@ function slugFromHash(hash: string) {
 }
 
 export function DesignSystem() {
-  const [slug, setSlug] = useState(() => slugFromHash(window.location.hash));
+  const [hash, setHash] = useState(() => window.location.hash);
+  const [path, query] = hash.split('?', 2);
+  const slug = slugFromHash(path);
   const [filter, setFilter] = useState('');
   useEffect(() => {
-    const onHash = () => setSlug(slugFromHash(window.location.hash));
+    const onHash = () => setHash(window.location.hash);
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -54,12 +60,23 @@ export function DesignSystem() {
     ...g, entries: g.entries.filter((e) => e.title.toLowerCase().includes(filter.trim().toLowerCase())),
   })), [filter]);
 
+  if (ComponentDirections && path === directionsHash) {
+    return (
+      <Suspense fallback={<p role="status" className="p-4 text-sm text-text-secondary">Loading design studies…</p>}>
+        <ComponentDirections system={new URLSearchParams(query).get('system')} />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
       <header className="flex h-13 shrink-0 items-center gap-3 border-b border-border px-4">
         <Wordmark />
         <span className="truncate text-sm font-semibold text-muted-foreground">Design system</span>
-        <span className="ml-auto hidden text-xs whitespace-nowrap text-muted-foreground narrow:inline">{all.length - foundations.length} components</span>
+        <div className="ml-auto flex items-center gap-3">
+          {ComponentDirections && <Button asChild variant="ghost" size="sm"><a href={directionsHash}>Design system studies</a></Button>}
+          <span className="hidden text-xs whitespace-nowrap text-muted-foreground narrow:inline">{all.length - foundations.length} components</span>
+        </div>
       </header>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Design system" className="hidden w-60 shrink-0 overflow-y-auto border-r border-border p-3 narrow:block">

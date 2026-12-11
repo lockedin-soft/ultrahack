@@ -15,6 +15,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@utility dashboard-dot-grid {
+    background-image: radial-gradient(circle, color-mix(in oklab, var(--primary) 19%, transparent) 0.6px, transparent 1px);
+    background-size: --spacing(4) --spacing(4);
+}
+
 /*
   Foundations that plain CSS and inline styles also read (lng.css, style={css('…')}).
   "static" makes Tailwind always emit them on :root, even when no utility uses them.
@@ -193,6 +198,7 @@
     --color-op-out-foreground: var(--op-out-foreground);
     --color-op-degraded-foreground: var(--op-degraded-foreground);
     --color-op-normal-foreground: var(--op-normal-foreground);
+    --color-op-solid-foreground: var(--op-solid-foreground);
     /* --op-info, the --map-* basemap tokens and --map-label-sea have no utility: SVG fills, model.ts, map-style.ts and lng.css read the var(). */
     --color-scrim: var(--scrim);
 }
@@ -200,43 +206,40 @@
 :root {
     color-scheme: dark;
 
-    /* Graphite palette from the console design.
-       Flat panels on #121416, header strips on #16191C, hairlines #2A2E33, strong lines #41474E.
-       Interactive elements get a filled background so they stand apart from flat panels;
-       the selected segment and the primary button are inverted (light fill, dark text). */
-    --background: #0e1012;
-    --foreground: #e6e8ea;
-    --card: #121416;
-    --card-foreground: #e6e8ea;
-    --popover: #16191c;
-    --popover-foreground: #e6e8ea;
-    --primary: #00bbff;
-    --primary-foreground: #121416;
+    /* Blue-violet Graphite surfaces and controls. Operational and information states have separate tokens. */
+    --background: #15171c;
+    --foreground: #eef0f6;
+    --card: #1b1e25;
+    --card-foreground: var(--foreground);
+    --popover: var(--card);
+    --popover-foreground: var(--foreground);
+    --primary: #b6c8ff;
+    --primary-foreground: #172042;
     /* Hover on a primary control. */
     --primary-hover: color-mix(in srgb, var(--primary) 88%, var(--foreground));
-    --secondary: #22262a;
-    --secondary-foreground: #e6e8ea;
-    --muted: #1c2024;
-    --muted-foreground: #8a9198;
-    --accent: #262b30;
-    --accent-foreground: #e6e8ea;
+    --secondary: #252c3b;
+    --secondary-foreground: var(--foreground);
+    --muted: #252934;
+    --muted-foreground: #adb4c5;
+    --accent: #30394c;
+    --accent-foreground: var(--foreground);
     /* Hover on an accent fill. */
-    --accent-strong: #2e3439;
+    --accent-strong: #3a465e;
     --destructive: #d65a4a;
-    --border: #2a2e33;
-    --input: #41474e;
-    --ring: #e6e8ea;
-    --radius: 0.375rem;
-    /* Header strip of a panel, and a tile inside a panel (LoopAI-style section card). */
-    --strip: #16191c;
-    --tile: #171a1d;
-    --line-strong: #41474e;
+    --border: #343948;
+    --input: #626b81;
+    --ring: #c4d2ff;
+    --radius: calc(var(--spacing) * 1);
+    --strip: #20232c;
+    --tile: var(--card);
+    --line-strong: var(--input);
 
     /* Status: brick, ochre and sage from the design. ISA-101: normal stays quiet. */
     --op-out: #d65a4a;
     --op-degraded: #d8a13f;
     --op-normal: #7fb58f;
     --op-unknown: #6a727a;
+    --op-solid-foreground: #15171c;
     /* Violet keeps meaning "Conflicting" (information quality), never an alarm. */
     --iq-conflict: #a594e6;
     --iq-ring: #e6e8ea;
@@ -254,8 +257,8 @@
     --source-sensor: #92baff;
 
     /* Text ramp. foreground > text-secondary > text-tertiary > muted-foreground > text-faint. */
-    --text-secondary: #c9ced3;
-    --text-tertiary: #a8afb6;
+    --text-secondary: #d7dbe7;
+    --text-tertiary: #b9c0d2;
     --text-faint: #6a727a;
 
     /* Map surfaces and the modal backdrop. The basemap (map-style.ts) reads the map tokens at runtime.
@@ -270,6 +273,100 @@
     --map-boundary: #4d565f;
     --map-label-sea: #4E6A7C; /* sea names on the network map */
     --scrim: rgb(10 12 14 / 0.72);
+}
+
+
+/* Candidate tokens for the design system studies. Scoped to a specimen or its portaled menu. */
+[data-preview-system] {
+    --card-foreground: var(--foreground);
+    --primary-hover: color-mix(in srgb, var(--primary) 88%, var(--foreground));
+    --popover: var(--card);
+    --popover-foreground: var(--foreground);
+    --secondary-foreground: var(--foreground);
+    --accent-foreground: var(--foreground);
+    --radius-xs: calc(var(--radius) * 0.35);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --specimen-bar-fill: color-mix(in srgb, var(--primary) 36%, var(--card));
+}
+
+[data-preview-system="graphite"] {
+    --font-heading: var(--font-sans);
+    --specimen-control-radius: var(--radius);
+    --specimen-card-radius: var(--radius);
+    --specimen-badge-radius: var(--radius-xs);
+    --specimen-bar-radius: var(--radius-xs);
+    --specimen-gap: calc(var(--spacing) * 4);
+    --specimen-inset: calc(var(--spacing) * 4);
+    --specimen-card-inset: calc(var(--spacing) * 3);
+    --specimen-control-size: calc(var(--spacing) * 8);
+    --specimen-row-size: calc(var(--spacing) * 9);
+}
+
+[data-preview-system="paper"] {
+    color-scheme: light;
+    --font-heading: var(--font-display);
+    --background: #f1efe9;
+    --card: #fdfcf8;
+    --foreground: #222629;
+    --primary: #294db5;
+    --primary-foreground: #ffffff;
+    --muted: #e7e5df;
+    --muted-foreground: #595e65;
+    --secondary: #e8edf8;
+    --accent: #dce5fa;
+    --accent-strong: #d2dff7;
+    --border: #d6d3c9;
+    --input: #83858a;
+    --line-strong: #a4a39e;
+    --ring: #294db5;
+    --op-normal: #487454;
+    --op-normal-foreground: #2b5b3b;
+    --op-degraded: #94703a;
+    --op-degraded-foreground: #775118;
+    --op-out: #a36056;
+    --op-out-foreground: #8d3c34;
+    --radius: calc(var(--spacing) * 2);
+    --specimen-control-radius: var(--radius-md);
+    --specimen-card-radius: var(--radius-xl);
+    --specimen-badge-radius: calc(var(--spacing) * 8);
+    --specimen-bar-radius: var(--radius-xs);
+    --specimen-gap: calc(var(--spacing) * 4.5);
+    --specimen-inset: calc(var(--spacing) * 5);
+    --specimen-card-inset: calc(var(--spacing) * 4);
+    --specimen-control-size: calc(var(--spacing) * 9);
+    --specimen-row-size: calc(var(--spacing) * 10);
+}
+
+[data-preview-system="signal"] {
+    --background: #122328;
+    --card: #192f35;
+    --strip: #1d383e;
+    --foreground: #edf7f6;
+    --primary: #8fe6ca;
+    --primary-foreground: #102a24;
+    --muted: #263f46;
+    --muted-foreground: #a8c0c2;
+    --secondary: #254047;
+    --accent: #2a4b4e;
+    --accent-strong: #36575a;
+    --border: #37525a;
+    --input: #60838a;
+    --line-strong: var(--input);
+    --ring: #a0efdd;
+    --radius: calc(var(--spacing) * 3);
+    --specimen-control-radius: var(--radius-md);
+    --specimen-card-radius: var(--radius-xl);
+    --specimen-badge-radius: var(--radius-sm);
+    --specimen-bar-radius: var(--radius-sm);
+    --specimen-bar-track: var(--card);
+    --specimen-gap: calc(var(--spacing) * 5);
+    --specimen-inset: calc(var(--spacing) * 5);
+    --specimen-card-inset: calc(var(--spacing) * 4.5);
+    --specimen-control-size: calc(var(--spacing) * 10);
+    --specimen-row-size: calc(var(--spacing) * 11);
 }
 
 @layer base {

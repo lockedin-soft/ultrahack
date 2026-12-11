@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Info, Pause, Play, SkipBack } from 'lucide-react';
+import { ChevronDown, Info, Pause, Play, SkipBack } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { timelineStep, timelineTicks, type TimelineTimeFormat } from '@/incident/timeline-time';
 import { Pressable } from '@/components/ui/pressable';
 import { Separator } from '@/components/ui/separator';
 import { Slider } from '@/components/ui/slider';
@@ -23,11 +25,10 @@ type TimelineViewProps = {
   start: number;
   end: number;
   time: number;
-  tickInterval: number;
   playing: boolean;
   speed: number;
   speeds: readonly number[];
-  formatTime: (time: number) => string;
+  formatTime: TimelineTimeFormat;
   onSeek: (time: number) => void;
   onScrubStart?: () => void;
   onTogglePlayback: () => void;
@@ -35,16 +36,15 @@ type TimelineViewProps = {
   onSpeedChange: (speed: number) => void;
   labels: {
     title: string; region: string; play: string; pause: string; restart: string;
-    seek: string; speed: string; speedUnit: string; end: string; complete: string;
+    seek: string; speed: string; speedUnit: string; end: string;
     helpTitle: string; help: string;
     speedOption: (speed: number) => string;
-    status: (time: string) => string;
     jump: (time: string, text: string) => string;
   };
 };
 
 export function TimelineView({
-  eventTimes, children, milestones, start, end, time, tickInterval, playing, speed, speeds, formatTime,
+  eventTimes, children, milestones, start, end, time, playing, speed, speeds, formatTime,
   onSeek, onScrubStart, onTogglePlayback, onRestart, onSpeedChange, labels,
 }: TimelineViewProps) {
   const titleId = useId();
@@ -52,7 +52,8 @@ export function TimelineView({
   const [width, setWidth] = useState(0);
   const [selectedMilestone, setSelectedMilestone] = useState<TimelineMilestone>();
   const compact = width < 550;
-  const span = Math.max(1, end - start);
+  const span = Math.max(0.001, end - start);
+  const step = timelineStep(span);
   const position = (value: number) => `${100 * (value - start) / span}%`;
   const scrub = useReplayScrubber(time, seek, onScrubStart);
   const timeLabel = formatTime(scrub.time);
@@ -91,11 +92,7 @@ export function TimelineView({
     });
   }, [compact, end, milestones, span, start, width]);
 
-  const tickStride = tickInterval * (compact ? 2 : 1);
-  const ticks: number[] = [];
-  if (tickStride > 0) {
-    for (let tick = Math.ceil(start / tickStride) * tickStride; tick <= end; tick += tickStride) ticks.push(tick);
-  }
+  const ticks = timelineTicks(start, end, compact ? 4 : 7);
 
   function seek(value: number) {
     setSelectedMilestone(undefined);
@@ -103,41 +100,45 @@ export function TimelineView({
   }
 
   return (
-    <section aria-labelledby={titleId} className="font-display-scope">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-        <h1 id={titleId} className="text-xl">{labels.title}</h1>
-        <div className="flex flex-wrap items-center gap-2 rounded-sm border border-line-strong bg-secondary px-2 py-1 text-ui text-text-secondary">
-          <span>{time >= end ? labels.complete : labels.status(timeLabel)}</span>
-          {time < end && <Button variant="outline" size="xs" onClick={() => seek(end)}>{labels.end}</Button>}
-        </div>
-      </header>
-
-      <div className="mx-auto grid max-w-[calc(var(--breakpoint-full)+var(--spacing)*8)] gap-7 px-4 py-5 narrow:px-5 narrow:py-6">
-        <section aria-label={labels.region} className="grid gap-3.5 rounded-md border bg-strip px-5 pt-5 pb-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button size="icon" aria-label={playing ? labels.pause : labels.play} disabled={start >= end}
-              onClick={() => { setSelectedMilestone(undefined); onTogglePlayback(); }}>
-              {playing ? <Pause className="fill-current" /> : <Play className="fill-current" />}
-            </Button>
-            <Button variant="outline" size="icon" aria-label={labels.restart} disabled={start >= end}
-              onClick={() => { setSelectedMilestone(undefined); onRestart(); }}><SkipBack /></Button>
-            <time className="t ml-2 text-display font-semibold">{timeLabel}</time>
-            <div className="ml-auto flex items-center gap-2">
-              <ToggleGroup type="single" variant="selection" size="sm" spacing={0.5} className="border p-0.5"
+    <section aria-labelledby={titleId} className="min-h-full bg-background">
+      <div className="mx-auto grid max-w-7xl gap-4 px-4 pb-8 pt-5 narrow:px-6">
+        <h1 id={titleId} className="text-display font-semibold tracking-tighter">{labels.title}</h1>
+        <section aria-label={labels.region} className="rounded-md border bg-card px-4 pt-3 pb-2">
+          <Collapsible className="group/activity-replay">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button size="icon-sm" aria-label={playing ? labels.pause : labels.play} disabled={start >= end}
+                onClick={() => { setSelectedMilestone(undefined); onTogglePlayback(); }}>
+                {playing ? <Pause /> : <Play />}
+              </Button>
+              <p className="flex flex-wrap items-baseline gap-2">
+                <span className="text-ui text-text-secondary">{playing ? 'Replaying at' : 'As of'}</span>
+                <time className="t text-sm font-medium">{timeLabel}</time>
+              </p>
+              <CollapsibleTrigger asChild>
+                <Button variant="ghost" size="sm" className="ml-auto text-ui">
+                  Playback options <ChevronDown className="transition-transform group-data-[state=open]/activity-replay:rotate-180" />
+                </Button>
+              </CollapsibleTrigger>
+            </div>
+            <CollapsibleContent className="mt-2 flex flex-wrap items-center gap-2 border-t pt-2">
+              <Button variant="outline" size="sm" disabled={start >= end}
+                onClick={() => { setSelectedMilestone(undefined); onRestart(); }}><SkipBack />{labels.restart}</Button>
+              <ToggleGroup type="single" variant="selection" size="sm" spacing={0.5}
                 aria-label={labels.speed} value={String(speed)} onValueChange={(next) => { if (next) onSpeedChange(Number(next)); }}>
                 {speeds.map((option) => (
                   <ToggleGroupItem key={option} value={String(option)} aria-label={labels.speedOption(option)}
-                    className="t w-10 px-1">{option}</ToggleGroupItem>
+                    className="t w-10 px-1 text-ui">{option}</ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <span className="text-xs text-muted-foreground" aria-hidden="true">{labels.speedUnit}</span>
+              <span className="text-ui text-text-secondary">{labels.speedUnit}</span>
+              <Button variant="outline" size="sm" disabled={time >= end} onClick={() => seek(end)}>{labels.end}</Button>
               <Tooltip>
-                <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={labels.helpTitle}><Info /></Button></TooltipTrigger>
-                <TooltipContent side="top" className="font-display-scope">{labels.help}</TooltipContent>
+                <TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={labels.helpTitle}><Info /></Button></TooltipTrigger>
+                <TooltipContent side="top">{labels.help}</TooltipContent>
               </Tooltip>
-            </div>
-          </div>
-          <div ref={track} className="relative h-31 narrow:h-36">
+            </CollapsibleContent>
+          </Collapsible>
+          <div ref={track} className={cn('relative', markers.length ? 'h-31 narrow:h-36' : 'h-20')}>
             {markers.map(({ milestone, left, labelWidth }) => (
               <div key={milestone.time}>
                 <Tooltip>
@@ -168,23 +169,23 @@ export function TimelineView({
                   style={{ height: `${height}%` }} />
               ))}
             </div>
-            {ticks.map((tick) => (
-              <div key={tick} aria-hidden="true" className="absolute bottom-1.5 -translate-x-1/2 text-xs text-muted-foreground" style={{ left: position(tick) }}>
+            {ticks.map((tick, index) => (
+              <div key={tick} aria-hidden="true" className={cn('absolute bottom-1.5 text-ui text-text-secondary whitespace-nowrap', index === ticks.length - 1 ? '-translate-x-full' : index > 0 && '-translate-x-1/2')} style={{ left: position(tick) }}>
                 <Separator orientation="vertical" className="mx-auto h-1.5 bg-line-strong" />
-                <time className="t">{formatTime(tick)}</time>
+                <time className="t">{formatTime(tick, span <= 60)}</time>
               </div>
             ))}
             <Slider className="timeline-view-slider absolute inset-x-0 bottom-7 h-15 cursor-ew-resize"
-              min={start} max={end} step={1} value={[scrub.time]} disabled={start >= end}
+              min={start} max={end} step={step} value={[scrub.time]} disabled={start >= end}
               {...scrub.handlers}
               onKeyDown={(event) => {
                 if (!['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'PageUp', 'PageDown'].includes(event.key)) return;
                 event.preventDefault();
                 const direction = ['ArrowRight', 'ArrowUp', 'PageUp'].includes(event.key) ? 1 : -1;
-                const step = event.shiftKey || event.key.startsWith('Page') ? 600 : 60;
-                seek(Math.max(start, Math.min(end, time + direction * step)));
+                const stride = event.shiftKey || event.key.startsWith('Page') ? step * 10 : step;
+                seek(Math.max(start, Math.min(end, time + direction * stride)));
               }}
-              thumbProps={{ 'aria-label': labels.seek, 'aria-valuetext': timeLabel }} />
+              thumbProps={{ 'aria-label': labels.seek, 'aria-valuetext': formatTime(scrub.time, true) }} />
           </div>
           {selectedMilestone && (
             <p className="border-t pt-2.5 text-sm text-text-secondary" role="status">{selectedMilestone.detail}</p>

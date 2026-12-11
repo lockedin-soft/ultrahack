@@ -95,12 +95,12 @@ export function AssetFacts({ subjectRef, snapshot, failed }: { subjectRef: strin
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="group/reports border-t border-line-strong pt-2">
       <CollapsibleTrigger asChild>
-        <Button size="sm" className="w-full justify-between">
+        <Button size="sm" variant="outline" className="w-full justify-between">
           Reported facts
           <ChevronDown aria-hidden="true" className="transition-transform group-data-[state=open]/reports:rotate-180" />
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="mt-2 text-xs">{content}</CollapsibleContent>
+      <CollapsibleContent className="mt-2 text-sm">{content}</CollapsibleContent>
     </Collapsible>
   );
 }
