@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
-from backend.app import analysis_workspace, main
+from backend.app import analysis_reads, analysis_workspace, main
 from backend.app.analysis_reads import KNOWN_AT, SCENARIO, ReplayReads
 from backend.app.claims import add_reference_records, load_configuration, submit_claim
 from backend.app.import_evidence import SourceEvidence, SourceRecord, register_evidence
@@ -64,8 +64,11 @@ def test_analysis_runs_scoped_reads_and_validates_generated_view(client, monkeyp
     measure = replay.query_facts(at, property="interrupted_load_mw")["rows"][0]
     assert (measure["value"], measure["unit"]) == (15, "MW")
     assert replay.query_incidents(at) == {"rows": [], "matched": 0}
-    outage = replay.query_facts(at - timedelta(minutes=30), property="operating_status", value="Out of service")
+    circuits = replay.find_assets(at, query="Arlon–Bastogne")
+    assert {row["asset_ids"][0] for row in circuits["rows"]} == {"circuit:243-328", "circuit:243-328-2"}
+    outage = replay.query_facts(at - timedelta(minutes=30), property="operating_status", value="Out of service", asset_type="circuit")
     assert [row["value"] for row in outage["rows"]] == ["out_of_service"]
+    assert replay.query_facts(at - timedelta(minutes=30), property="operating_status", asset_type="station")["rows"] == []
 
     monkeypatch.setenv("ULTRAHACK_AGENT_PROJECTION_ID", projection)
     monkeypatch.setenv("ULTRAHACK_IMPORT_TOKEN", "test-analysis-token")
@@ -151,6 +154,28 @@ def test_generated_answer_rejects_invented_inline_reference():
     question = analysis_workspace.Question(question="When was it restored?", playhead="17:45")
     with pytest.raises(ValueError, match="only returned row IDs"):
         analysis_workspace._presentation(args, {}, [], question, "projection")
+
+
+def test_named_incident_lookup_returns_the_full_matching_history(monkeypatch):
+    markers = [
+        {"at": "2027-01-19T15:12:00+01:00", "available_at": "2027-01-19T15:13:00+01:00", "state": "out",
+         "text": "Both circuits went out.", "report_id": "initial", "source": {"path": "outage.log"}},
+        {"at": "2027-01-19T18:48:00+01:00", "available_at": "2027-01-19T19:00:00+01:00", "state": "out",
+         "text": "One circuit returned to service.", "report_id": "restoration", "source": {"path": "update.log"}},
+    ]
+    incident = {"id": "case-1", "title": "Arlon–Bastogne outage", "phase_markers": markers,
+                "subjects": ["circuit:243-328"], "actions": []}
+    unrelated = {**incident, "id": "case-2", "title": "Bastogne 220 kV operating restriction"}
+    monkeypatch.setattr(analysis_reads, "read_incidents", lambda *args, **kwargs: {"incidents": [incident, unrelated]})
+    replay = ReplayReads(None, "projection")
+    at = datetime.fromisoformat("2027-01-19T20:30:00+01:00")
+
+    result = replay.query_incidents(at, query="arlon-bastogne")
+
+    assert result == replay.query_incidents(at, incident_id="case-1")
+    assert [row["report_id"] for row in result["rows"]] == ["restoration", "initial"]
+    assert [row["source"]["path"] for row in result["rows"]] == ["update.log", "outage.log"]
+    assert {row["report_id"] for row in replay.query_incidents(at)["rows"]} == {"restoration"}
 
 
 def test_parallel_tool_calls_share_the_investigation_read_budget(monkeypatch):

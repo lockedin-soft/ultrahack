@@ -19,28 +19,20 @@ import { AnalysisAnswer, ReferenceDialog, toolLabels, type OpenReference } from 
 
 const examples = [
   {
-    label: 'Chart reported operating statuses',
     playhead: '17:45',
-    question: 'Chart the counts of reported operating statuses.',
+    question: 'Chart how many grid assets were reported in service, out of service, or restricted.',
   },
   {
-    label: 'Map circuits out of service',
     playhead: '17:45',
-    question: 'At 17:45, use the operating-status facts to make a map of circuits out of service. '
-      + 'Use the out-of-service query_facts rows directly as the map rows so the lines are colored by their reported status. '
-      + 'Leave out the station rows and topology rows. Cite the source for each circuit.',
+    question: 'Show me a map of the power lines reported out of service.',
   },
   {
-    label: 'Compare Arlon–Bastogne circuits',
     playhead: '20:30',
-    question: 'Compare circuits 220.142 and 220.143 at 16:00 versus 20:30. Read operating_status facts at each time without a value filter. '
-      + 'Use a comparison view and cite each status.',
+    question: 'How did the two Arlon–Bastogne power lines change between 16:00 and 20:30? Show them side by side.',
   },
   {
-    label: 'Trace the Arlon–Bastogne outage',
     playhead: '20:30',
-    question: 'Find the Arlon–Bastogne outage in the incident replay, then look up that incident’s full history. '
-      + 'Build a timeline of the outage and partial restoration. Cite each phase marker and identify the circuit that stayed out.',
+    question: 'When did the Arlon–Bastogne outage start, and what was restored? Show me a timeline.',
   },
 ];
 
@@ -158,10 +150,10 @@ export function AnalysisWorkspace({ account }: { account: WorkspaceAccount | nul
               <CardHeader><CardTitle><h2>Examples</h2></CardTitle></CardHeader>
               <CardContent className="grid gap-1">
                 {examples.map((example) => (
-                  <Pressable key={example.label} disabled={Boolean(pending)} onClick={() => void run(example.question, example.playhead)}
+                  <Pressable key={example.question} disabled={Boolean(pending)} onClick={() => void run(example.question, example.playhead)}
                     className="flex items-start gap-2 rounded-md p-2 text-left text-ui text-text-secondary hover:bg-accent hover:text-foreground disabled:opacity-50">
                     <ArrowUpRight aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                    <span className="min-w-0 flex-1">{example.label}</span>
+                    <span className="min-w-0 flex-1">{example.question}</span>
                     <time dateTime={example.playhead} className="shrink-0 text-xs tabular-nums text-muted-foreground">{example.playhead}</time>
                   </Pressable>
                 ))}
