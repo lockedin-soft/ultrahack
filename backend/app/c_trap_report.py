@@ -17,22 +17,26 @@ def _time(value: datetime | str) -> str:
     return value.astimezone(_EXERCISE_ZONE).strftime("%d %b %Y, %H:%M %Z")
 
 
-def _source(evidence: dict) -> str:
-    return f"Source: {evidence['path']} ({evidence['locator']})"
+def _source_lines(evidence: dict, sources: dict) -> list[str]:
+    source = sources.get(evidence["record_id"])
+    if source is None:
+        return []
+    channel, reporter = source
+    return [f"Source: {channel} | Reporter: {reporter}" if reporter else f"Source: {channel}"]
 
 
-def _incident_lines(incident: dict) -> list[str]:
+def _incident_lines(incident: dict, sources: dict) -> list[str]:
     lines = [incident["title"]]
     if closure := incident["closure"]:
-        lines.extend([f"Closure recorded at {_time(incident['closed_at'])}", _source(closure["evidence"])])
+        lines.extend([f"Closure recorded at {_time(incident['closed_at'])}", *_source_lines(closure["evidence"], sources)])
     else:
         lines.append("No closure recorded by this replay time.")
     if markers := incident["phase_markers"]:
         marker = markers[-1]
-        lines.extend([f"{_time(marker['at'])} - {marker['text']}", _source(marker["source"])])
+        lines.extend([f"{_time(marker['at'])} - {marker['text']}", *_source_lines(marker["source"], sources)])
     latest = max([incident["trigger"], *incident["reports"]], key=lambda report: report["available_at"])
     lines.extend([f"Latest report available at {_time(latest['available_at'])}",
-                  f'"{latest["evidence"]["quote"]}"', _source(latest["evidence"])])
+                  f'"{latest["evidence"]["quote"]}"', *_source_lines(latest["evidence"], sources)])
     return lines
 
 
@@ -50,7 +54,7 @@ def _briefing_lines(snapshot: dict, valid_at: datetime, known_at: datetime) -> l
     if not incidents:
         lines.append("No grid incidents were available at this replay time.")
     for incident in incidents:
-        lines.extend([*_incident_lines(incident), ""])
+        lines.extend([*_incident_lines(incident, snapshot["report_sources"]), ""])
 
     lines.extend(["", "Actions for follow-up", *_pending_action_lines(snapshot)])
     lines.append("Draft based on available replay evidence. Verify details with the source records.")
@@ -69,8 +73,7 @@ def _pending_action_lines(snapshot: dict) -> list[str]:
     for scope, action in pending:
         status = (action["reported_status"] or "status unconfirmed").replace("_", " ")
         owner = action["owner"] or "owner unconfirmed"
-        lines.extend([f"{scope} | {action['title']}", f"{status.capitalize()} | {owner}",
-                      _source(action["sources"][-1]), ""])
+        lines.extend([f"{scope} | {action['title']}", f"{status.capitalize()} | {owner}", ""])
     return lines
 
 
@@ -91,7 +94,7 @@ def render_shift_handover(snapshot: dict, valid_at: datetime, known_at: datetime
     if not open_incidents:
         lines.append("No open grid incidents at this replay time.")
     for incident in open_incidents:
-        lines.extend([*_incident_lines(incident), ""])
+        lines.extend([*_incident_lines(incident, snapshot["report_sources"]), ""])
 
     lines.extend(["", "Actions to carry over", *_pending_action_lines(snapshot), "", "Recorded closures"])
     closed_incidents = [incident for incident in snapshot["incidents"] if incident["closure"]]
@@ -99,7 +102,7 @@ def render_shift_handover(snapshot: dict, valid_at: datetime, known_at: datetime
         lines.append("No grid incident closures recorded at this replay time.")
     for incident in closed_incidents:
         lines.extend([f"{incident['title']} | {_time(incident['closed_at'])}",
-                      _source(incident["closure"]["evidence"]), ""])
+                      *_source_lines(incident["closure"]["evidence"], snapshot["report_sources"]), ""])
 
     lines.extend(["", "Draft based on available replay evidence. Verify details with the source records."])
     return _render_report("Shift handover report - draft", lines)

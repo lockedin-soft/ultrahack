@@ -56,7 +56,8 @@ def reports_from_interpretations(rows, sources: IncidentSources) -> list[Report]
 
 
 def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
-                   valid_at: datetime, known_at: datetime, *, include_cci_lead: bool = False) -> dict:
+                   valid_at: datetime, known_at: datetime, *, include_cci_lead: bool = False,
+                   include_report_sources: bool = False) -> dict:
     scope = {"scenario_id": scenario_id, "projection_id": projection_id}
     clocks = {"valid_at": valid_at, "known_at": known_at}
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
@@ -70,6 +71,8 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
         rows = conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings().all()
         snapshot = _incident_snapshot(scenario_id, rows, sources, valid_at)
         assessments = latest_for_records(conn, _cited_record_ids(snapshot), version, known_at)
+        if include_report_sources:
+            snapshot["report_sources"] = _report_sources(rows, set(_cited_record_ids(snapshot)), sources.references, scenario_id)
         if include_cci_lead:
             leads = []
             for record_id, attributes in sources.references.attributes.items():
@@ -83,6 +86,23 @@ def read_incidents(engine: Engine, scenario_id: str, projection_id: str,
             snapshot["cci_lead"] = leads[0]
     return {**scope, "valid_at": iso(valid_at), "known_at": iso(known_at), **snapshot,
             "relevance_by_record_id": assessments}
+
+
+def _report_sources(rows, cited_ids: set[str], references: References, scenario_id: str) -> dict:
+    channels = {"email": "Email", "whatsapp": "WhatsApp"}
+    result = {}
+    for row in rows:
+        record_id = row["record_id"]
+        channel = channels.get(row["channel"])
+        if not channel or record_id not in cited_ids or record_id in result:
+            continue
+        attribution = references.source_author(scenario_id, row["metadata"])
+        sender = row["metadata"].get("attribution", {}).get("sender")
+        name = None
+        if attribution["status"] == "resolved":
+            name = references.attributes[attribution["candidate_ids"][0]].get("name")
+        result[record_id] = (channel, name or sender or attribution["reported"])
+    return result
 
 
 def _cited_record_ids(snapshot: dict) -> Iterator[str]:
