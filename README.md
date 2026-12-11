@@ -2,6 +2,8 @@
 
 [![Build, smoke tests, and release](https://github.com/lockedin-soft/ultrahack/actions/workflows/delivery.yml/badge.svg?branch=main&event=push)](https://github.com/lockedin-soft/ultrahack/actions/workflows/delivery.yml?query=branch%3Amain+event%3Apush)
 [![Live demo status](https://img.shields.io/website?url=https%3A%2F%2Fultrahack.lockedin.software%2F&label=demo&up_message=online&down_message=offline)](https://ultrahack.lockedin.software/)
+[![Elia Challenge 3](https://img.shields.io/badge/Elia-Challenge%203-2563eb)](data/1_dataset_for_teams/README.md)
+[![API Docs](https://img.shields.io/badge/API-Docs-0f766e)](https://ultrahack.lockedin.software/docs)
 
 **A crisis desk for power-grid operators.** Built for Elia’s Crisis Response Intelligence challenge.
 
