@@ -41,6 +41,8 @@ _CASE_CLOSED = re.compile(
 _POWER_RESTORED = (r"(?:restored|regained power|returned to service|back in service|re[- ]?energi[sz]ed|"
                    r"remis(?:e|es)? en service|terug in dienst|(?:weer |terug )?onder spanning)")
 _STATION_OUT = r"(?:lost power|without power|out of service|spanningsloos|hors tension|sans courant)"
+_EARTHED_AT_BOTH_ENDS = (r"(?:geaard aan beide (?:kanten|uiteinden)|(?:earthed|grounded) (?:at )?both ends|"
+                        r"mis(?:e)? à la terre aux deux extrémités)")
 _CLOCK = re.compile(r"(?:[01]?\d|2[0-3])[:hu][0-5]\d(?::[0-5]\d)?", re.I)
 ACTION_SCOPES = ("incident_action", "crisis_action", "unassigned_action")
 _ACTION_STATUSES = {
@@ -251,6 +253,20 @@ class IncidentSources:
         return [scope for asset in report.subjects
                 if (scope := self._description_scope(row, entry, asset, entry.description))]
 
+    def workbook_earthing(self, row, entry: WorkbookEntry | None = None) -> WorkbookStatusScope | None:
+        entry = entry or self.workbook_entry(row)
+        if (not entry or entry.status not in {"open", "info"}
+                or self._non_original(row, row["interpretation"] or {})):
+            return None
+        evidence = {"start": 0, "end": len(entry.description)}
+        subjects = self._status_assets(entry.description, evidence, _EARTHED_AT_BOTH_ENDS, kinds={"circuit"})
+        if len(subjects) != 1:
+            return None
+        asset, = subjects
+        if self.authorize_assets(f"workbook:{entry.cell}", (asset,)):
+            return self._description_scope(row, entry, asset, entry.description)
+        return None
+
     def workbook_operating_states(self, row) -> list[tuple[WorkbookStatusScope, str]]:
         result = row["interpretation"] or {}
         if not (entry := self.workbook_entry(row)) or self._non_original(row, result):
@@ -344,6 +360,7 @@ class IncidentSources:
                 _SWITCHING_AVAILABLE.search(clause) and not _NEGATION.search(clause)
                 for _, clause in _assertion_clauses(entry.description, scope)):
             switching = self.workbook_status_scope(row)
+        earthing = self.workbook_earthing(row, entry)
         if entry.closure:
             action, kind = "close", "incident_closure"
         elif restored:
@@ -351,6 +368,9 @@ class IncidentSources:
         elif switching and switching.asset_id.startswith("station:"):
             restored = {switching.asset_id}
             action, kind = "update", "restriction_lifted"
+        elif earthing:
+            restored = {earthing.asset_id}
+            action, kind = "update", "earthed_at_both_ends"
         elif (entry.status == "open" and impact and not _RECOVERED_TRIP.search(entry.description)
               and (result.get("kind") == "occurrence" and result.get("name") != "service_restoration"
                    and result.get("modality") in _FACTUAL

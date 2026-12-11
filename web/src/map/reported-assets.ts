@@ -35,5 +35,14 @@ export function reportedAssets(facts: readonly ReportedFact[], subjects: ReturnT
       assets.set(subject.id, { ...status, observedAt: observed_at });
     }
   }
+  // A renewed outage report can coexist with an isolation that is still active.
+  for (const { subject_id, property, value, observed_at } of facts) {
+    if (property !== 'isolation_status' || typeof value !== 'string') continue;
+    const subject = subjects.get(subject_id);
+    const status = reportedStatuses.get(value);
+    if (subject && status?.state === 'underControl' && assets.get(subject.id)?.state === 'out') {
+      assets.set(subject.id, { ...status, observedAt: observed_at });
+    }
+  }
   return assets;
 }
