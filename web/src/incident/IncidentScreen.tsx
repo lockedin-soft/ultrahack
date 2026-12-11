@@ -7,7 +7,7 @@ import { ConflictList } from './ConflictList';
 import { IncidentHeader } from './IncidentHeader';
 import { IncidentMap } from './IncidentMap';
 import type { IncidentMapData } from './incident-map';
-import { conflictsAt, known, openActions, seconds, type Crisis, type Incident } from './model';
+import { conflictsAt, known, seconds, type Crisis, type Incident } from './model';
 import { PeopleList } from './PeopleList';
 import { PreviewTile } from './PreviewTile';
 import { SiteDiagram } from './SiteDiagram';
@@ -32,7 +32,7 @@ export function IncidentScreen({ crisis, incident, loading, failed, map, now, cl
   const [view, setView] = useState('overview');
   const unavailable = <p role="status" className="text-sm text-text-secondary">{loading ? 'Loading incident…' : failed
     ? 'Incident reports are unavailable.' : 'No report for this incident at this replay time.'}</p>;
-  const actions = openActions(incident?.actions ?? [], now);
+  const actions = incident?.actions.filter(({ at }) => known(at, now)) ?? [];
   const people = incident?.people.filter(({ firstAt }) => known(firstAt, now)) ?? [];
   const conflicts = conflictsAt(incident?.conflicts ?? [], now);
   const site = incident?.site;
@@ -83,7 +83,7 @@ export function IncidentScreen({ crisis, incident, loading, failed, map, now, cl
             {incident ? <div className="grid items-start gap-4 compact:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
               <div className="grid min-w-0 gap-4">
                 {actions.length > 0 && (
-                  <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={actions.length}
+                  <PreviewTile id="tile-actions" title="Actions" icon={ListChecks} count={actions.length}
                     expanded={<div className="p-4"><ActionList actions={actions} now={now} /></div>}>
                     <ActionList actions={actions} now={now} />
                   </PreviewTile>
