@@ -425,7 +425,9 @@ def _request(conn: Connection, run, record: InputRecord, context: list[InputReco
             "Coordination or communication about the state of a specific named asset is incident_action "
             "even when it involves an external organization. "
             "Use crisis_action for actions coordinating the overall crisis, including aggregate grid response "
-            "or crisis-wide communication. Use unassigned_action if the scope is unclear. "
+            "or crisis-wide communication, weather monitoring across several areas, shared dispatch systems, "
+            "and workspace-wide shift handovers. Changes to a crisis-wide preparation retain that scope. "
+            "A region or recipient alone does not identify a local incident. Use unassigned_action if the scope is unclear. "
             f"{selection} Assert only the scope of the recorded action, "
             "without claiming that the work was done or that any proposed operation occurred."
         )
