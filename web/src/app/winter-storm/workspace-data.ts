@@ -10,24 +10,32 @@ const sourceKinds: Record<string, SourceKind> = {
 };
 
 export function withIncidentAssetStatuses(assets: ReadonlyMap<string, ReportedAsset>,
-                                          snapshot: IncidentSnapshot | undefined, subjects: ReturnType<typeof gridSubjects>) {
+                                          snapshot: IncidentSnapshot | undefined, subjects: ReturnType<typeof gridSubjects>,
+                                          validAt?: string) {
   const statuses = new Map(assets);
+  const cutoff = validAt ? Date.parse(validAt) : Infinity;
   for (const incident of snapshot?.incidents ?? []) {
-    if (incident.closed_at) continue;
+    if (incident.closed_at && Date.parse(incident.closed_at) <= cutoff) continue;
     for (const report of incident.reports) {
+      if (Date.parse(report.available_at) > cutoff) continue;
       const value = report.action === 'impact'
         ? report.kind === 'restriction' ? 'restricted' : 'out_of_service'
-        : report.restores_supply || report.kind === 'restriction_lifted' ? 'in_service' : undefined;
+        : report.restores_supply || report.kind === 'restriction_lifted' ? 'in_service'
+          : report.kind === 'earthed_at_both_ends' ? 'earthed_at_both_ends' : undefined;
       const status = value && reportedStatuses.get(value);
       if (!status) continue;
       const observedAt = report.occurred_at ?? report.available_at;
       for (const subject of report.subjects) {
         const asset = subjects.get(subject);
-        if (!asset || assets.has(asset.id)) continue;
+        if (!asset) continue;
+        const fact = assets.get(asset.id);
+        const replacesOutage = value === 'earthed_at_both_ends' && fact?.state === 'out';
+        if (fact && !replacesOutage) continue;
         // A circuit outage doesn't establish an outage at its terminal stations.
         if (value === 'out_of_service' && !subject.startsWith('circuit:') && !report.outage_stations.includes(subject)) continue;
         const previous = statuses.get(asset.id);
-        if (!previous || Date.parse(observedAt) > Date.parse(previous.observedAt)) {
+        if (!previous || Date.parse(observedAt) > Date.parse(previous.observedAt)
+            || (replacesOutage && previous.state === 'out')) {
           statuses.set(asset.id, { ...status, observedAt });
         }
       }
