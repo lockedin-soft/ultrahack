@@ -113,7 +113,7 @@ export function AnalysisWorkspace({ account }: { account: WorkspaceAccount | nul
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <AppBar
         className="shrink-0 bg-card"
-        logo={<AppBarLogo href={workspaceScreenHref('dashboard', time * 60)}><Wordmark /></AppBarLogo>}
+        logo={<AppBarLogo href={workspaceScreenHref('dashboard', time * 60)} edition={copy.edition}><Wordmark /></AppBarLogo>}
         tabs={<ScreenTabs {...nav} />}
         menu={<ScreenMenu {...nav} />}
         actions={account && (

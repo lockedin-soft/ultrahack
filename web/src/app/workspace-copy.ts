@@ -33,6 +33,7 @@ export function workspaceReplayTime(hash: string, start: number, end: number) {
 }
 
 export const workspaceCopy = {
+  edition: 'Refined (v2)',
   replay: {
     region: 'Replay', play: 'Play replay', pause: 'Pause replay', seek: 'Replay time', end: 'End',
     speed: 'Replay speed in minutes per second', speedUnit: 'min/s',

@@ -195,7 +195,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
         workspaceClassName={isMap ? 'relative h-dvh bg-card text-foreground group-data-docked/chat:h-full' : 'relative bg-card text-foreground'}>
         <AppBar
           className={isMap ? 'shrink-0 border-b' : undefined}
-          logo={<AppBarLogo href={workspaceScreenHref('dashboard', now)}><Wordmark /></AppBarLogo>}
+          logo={<AppBarLogo href={workspaceScreenHref('dashboard', now)} edition={copy.edition}><Wordmark /></AppBarLogo>}
           tabs={<ScreenTabs {...nav} />}
           menu={<ScreenMenu {...nav} />}
           search={<SearchButton {...copy.search} disabled />}
