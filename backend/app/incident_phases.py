@@ -63,9 +63,20 @@ def _restoration_text(report: Report, changed: tuple[str, ...], references: dict
 def display_fields(incident: Incident, references: dict) -> dict:
     markers = []
     states: dict[str, str] = {}
+    earthed: set[str] = set()
     reports = sorted(incident.reports, key=lambda report: (report.occurred_at or report.available_at,
                                                           report.available_at, -len(report.subjects), report.id))
     for report in reports:
+        if report.kind == "earthed_at_both_ends":
+            grounded = [asset for asset in report.subjects if states.get(asset) == "out" and asset not in earthed]
+            if grounded:
+                earthed.update(grounded)
+                labels = ", ".join(_asset_label(asset, references) for asset in grounded)
+                markers.append({"at": iso(report.occurred_at or report.available_at),
+                                "available_at": iso(report.available_at), "state": "out",
+                                "text": f"{labels} earthed at both ends.", "report_id": report.id,
+                                "source": asdict(report.evidence)})
+            continue
         if report.action == "impact":
             state = "at_risk" if report.kind == "restriction" else "out"
         elif report.action == "update" and (report.restores_supply or report.kind == "restriction_lifted"):
@@ -78,6 +89,7 @@ def display_fields(incident: Incident, references: dict) -> dict:
             continue
         states.update(dict.fromkeys(changed, state))
         if state == "restored":
+            earthed.difference_update(changed)
             description = _restoration_text(report, changed, references)
             still_out = [_asset_label(asset, references) for asset, current in sorted(states.items()) if current == "out"]
             if still_out:

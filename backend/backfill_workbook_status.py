@@ -1,4 +1,4 @@
-"""Append accepted workbook outage and restoration evidence to an existing replay."""
+"""Append accepted workbook grid status evidence to an existing replay."""
 
 import argparse
 from collections import defaultdict
@@ -14,10 +14,10 @@ from .app.incident_sources import IncidentSources
 from .app.import_interpretation import References
 
 _EXISTING = text("""
-    SELECT resolved_subject_id, observed_at, source_available_at, value_json, retracted_at
+    SELECT resolved_subject_id, property_name, observed_at, source_available_at, value_json, retracted_at
     FROM claims
     WHERE projection_id = :projection_id AND scenario_id = :scenario_id
-      AND property_name = 'operating_status'
+      AND property_name IN ('operating_status', 'isolation_status')
 """)
 
 
@@ -32,8 +32,8 @@ def backfill(engine: Engine, scenario: str, projection: str, assets: set[str], *
         if apply:
             conn.execute(text("SELECT id FROM scenarios WHERE id = :scenario_id FOR NO KEY UPDATE"), scope).scalar_one()
         existing = defaultdict(list)
-        for asset, at, available_at, value, retracted_at in conn.execute(_EXISTING, scope):
-            existing[(asset, at)].append((available_at, json.loads(value), retracted_at))
+        for asset, prop, at, available_at, value, retracted_at in conn.execute(_EXISTING, scope):
+            existing[(asset, prop, at)].append((available_at, json.loads(value), retracted_at))
         sources = IncidentSources(scenario, References(conn, version, [scenario]), {})
         clocks = {"valid_at": datetime.max.replace(tzinfo=UTC), "known_at": datetime.now(UTC)}
         rows = conn.execute(_INTERPRETATIONS, {**scope, **clocks}).mappings().all()
@@ -41,8 +41,11 @@ def backfill(engine: Engine, scenario: str, projection: str, assets: set[str], *
         for row in rows:
             if row["channel"] != "logging":
                 continue
-            for status, value in sources.workbook_operating_states(row):
-                key = (status.asset_id, status.at)
+            states = [("operating_status", status, value) for status, value in sources.workbook_operating_states(row)]
+            if "isolation_status" in config["properties"] and (earthing := sources.workbook_earthing(row)):
+                states.append(("isolation_status", earthing, "earthed_at_both_ends"))
+            for prop, status, value in states:
+                key = (status.asset_id, prop, status.at)
                 if status.asset_id not in assets:
                     continue
                 # A later report of the same event cannot fill the earlier replay minute.
@@ -64,17 +67,19 @@ def backfill(engine: Engine, scenario: str, projection: str, assets: set[str], *
                 }
                 pending[key] = {
                     **scope, "config_version": version, "subject_ref": status.asset_id,
-                    "property": "operating_status", "value": value,
+                    "property": prop, "value": value,
                     "observed_at": iso(status.at), "source_id": f"workbook:{entry.cell}",
                     "provenance": {
                         "citation": citation, "attribution": {"reported": entry.cell},
                         "file": row["path"], "source_available_at": iso(status.at),
-                        "extraction_rule": "confirmed-workbook-operating-state-v1",
+                        "extraction_rule": ("confirmed-workbook-operating-state-v1" if prop == "operating_status"
+                                            else "confirmed-workbook-isolation-v1"),
                     },
                 }
         details = []
-        for (_, at), payload in sorted(pending.items(), key=lambda item: (item[0][1], item[0][0])):
-            item = {"asset": payload["subject_ref"], "at": payload["observed_at"], "value": payload["value"],
+        for (_, _, at), payload in sorted(pending.items(), key=lambda item: (item[0][2], item[0][0], item[0][1])):
+            item = {"asset": payload["subject_ref"], "property": payload["property"],
+                    "at": payload["observed_at"], "value": payload["value"],
                     "evidence": payload["provenance"]["citation"]}
             if apply:
                 saved = submit_claim(engine, payload, connection=conn, config=config, source_available_at=at)

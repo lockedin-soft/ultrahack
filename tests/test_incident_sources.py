@@ -29,6 +29,8 @@ def sources():
         reference("station:end", "station", ["End"], region="Wallonia"),
         reference("station:north", "station", ["Balen-Noord"], region="Flanders", display_name="Balen-Noord 150 kV"),
         reference("circuit:north", "circuit", ["150.158"], from_station_id="station:north", to_station_id="station:north"),
+        reference("circuit:nevele", "circuit", ["380.141"], circuit_id="380.141",
+                  from_station_id="station:north", to_station_id="station:north"),
         reference("station:bastogne", "station", ["Bastogne 220 kV"], region="Wallonia", display_name="Bastogne 220 kV"),
         reference("circuit:la-roche", "circuit", ["220.135"], from_station_id="station:bastogne", to_station_id="station:end"),
         reference("circuit:a", "circuit", ["220.142"], from_station_id="station:city", to_station_id="station:end"),
@@ -268,3 +270,38 @@ def test_original_workbook_switching_recovery_and_confirmed_circuit_fact():
     assert (status.asset_id, value, status.at) == (
         "circuit:la-roche", "out_of_service", datetime(2027, 1, 19, 14, 42, tzinfo=UTC),
     )
+
+
+def test_original_workbook_grounding_updates_the_active_outage():
+    source = sources()
+    workbook = source.policy["workbook"]
+    filename = DEFAULT_ROOT / workbook["path"]
+    raw = filename.read_bytes()
+    rows = {
+        record.source_time_text: {
+            "channel": "logging", "path": workbook["path"], "sha256": sha256(raw).hexdigest(),
+            "record_id": record.locator, "body": record.body, "metadata": record.metadata,
+            "source_time_text": record.source_time_text, "locator": record.locator,
+            "interpretation": {},
+        }
+        for record in parse_dataset_source(DEFAULT_ROOT, filename, "logging", raw)
+        if record.conversation == "380-141 Nevele"
+    }
+    trip = rows["15u50"]
+    trip["interpretation"] = {"kind": "occurrence", "name": "protection_trip_failed_reclose",
+                             "modality": "observed", "occurrence_state": "open", "groupable": True}
+    grounding = rows["16u57"]
+    status = source.workbook_earthing(grounding)
+    assert status.asset_id == "circuit:nevele"
+    assert status.at == datetime(2027, 1, 19, 15, 57, tzinfo=UTC)
+    assert grounding["body"][status.start:status.end] == "380.141 geaard aan beide uiteinden"
+    assert source.workbook_earthing(rows["16u10"]) is None
+    assert source.workbook_earthing(rows["16u35"]) is None
+    assert source.workbook_earthing({**grounding, "sha256": "unregistered"}) is None
+    (incident,), _ = replay(S1, [source.report(trip), source.report(grounding)], source.authorize)
+    assert incident.closure is None
+    markers = display_fields(incident, source.references.attributes)["phase_markers"]
+    assert [(p["at"], p["state"]) for p in markers] == [
+        ("2027-01-19T14:50:00Z", "out"), ("2027-01-19T15:57:00Z", "out"),
+    ]
+    assert markers[-1]["text"] == "Circuit 380.141 earthed at both ends."
