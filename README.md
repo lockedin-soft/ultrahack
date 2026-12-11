@@ -11,7 +11,7 @@ When a storm hits, critical updates are scattered across chats, emails, calls, a
 
 [Open the demo](https://ultrahack.lockedin.software/) · [Open Analysis](https://ultrahack.lockedin.software/#/analysis) · Google sign-in required
 
-![Axiom connects messages, calls, and documents into a shared crisis picture. Facts stay linked to sources, disagreements are flagged, and teams can see changes, track who owns the work, and brief the next shift.](docs/crisis-picture.gif)
+![Messages, calls, and documents flow into Axiom. Its ontology connects source reports, extracted claims, and affected assets so teams can see what changed, know who owns the work, and brief the next shift.](docs/crisis-picture.gif)
 
 ## Features
 
