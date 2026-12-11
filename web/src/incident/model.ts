@@ -27,6 +27,7 @@ export type LogEntry = {
   source: string;
   citation?: SourceCitation;
   sender?: string;
+  team?: string;
   kind: SourceKind;
   /** A logged fact that another source reports differently. */
   disputed?: boolean;

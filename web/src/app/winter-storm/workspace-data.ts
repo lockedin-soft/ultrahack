@@ -66,6 +66,7 @@ function incident(item: BackendIncident, number: number, subjects: ReturnType<ty
     at: reportTime(phase.available_at), state: phase.state === 'at_risk' ? 'atRisk' : phase.state, text: phase.text,
   })).sort((a, b) => a.at.localeCompare(b.at));
   if (!phases.length) phases.push({ at: start, state: 'unknown', text: trigger.evidence.quote });
+  const actorTeams = new Map((item.people ?? []).map(({ id, team }) => [id, team?.trim() || undefined]));
   const log = new Map<string, LogEntry>();
   for (const { id, available_at, actor, evidence } of item.reports) {
     const key = evidence.record_id ?? id;
@@ -76,11 +77,12 @@ function incident(item: BackendIncident, number: number, subjects: ReturnType<ty
       citation: { label: evidence.path.split('/').at(-1) ?? 'Incident report', at, path: evidence.path,
         locator: evidence.locator, recordId: evidence.record_id ?? undefined, quote: evidence.quote },
       sender: actor.startsWith('contact:') ? actor.slice(8) : undefined,
+      team: actor.startsWith('workbook:') ? actor.slice(9).trim() || undefined : actorTeams.get(actor),
       kind: replaySourceKind(evidence.path) ?? 'log',
     });
   }
   const people = (item.people ?? []).flatMap((person) => person.name ? [{
-    id: person.id, name: person.name, role: person.role ?? '', team: person.team ?? 'Team not recorded',
+    id: person.id, name: person.name, role: person.role ?? '', team: person.team?.trim() || 'Team not recorded',
     organisation: person.organisation ?? '', onSite: person.on_site, firstAt: reportTime(person.first_seen_at),
     assignment: person.assignments?.at(-1)?.text,
   }] : []);

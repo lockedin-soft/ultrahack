@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { GitFork, ListChecks, Map as MapIcon, Users, Workflow } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ActionList } from './ActionList';
 import { ConflictList } from './ConflictList';
@@ -12,7 +13,10 @@ import { PeopleList } from './PeopleList';
 import { PreviewTile } from './PreviewTile';
 import { SiteDiagram } from './SiteDiagram';
 import { TimelineLog } from './TimelineLog';
+import { actionTeam, teamLabel } from './teams';
 import { createTimelineTimeFormat } from './timeline-time';
+
+const ALL_TEAMS = ':all';
 
 export function IncidentScreen({ crisis, incident, loading, failed, map, now, clock, onBack, onOpenMap, onSeek, onScrubStart }: {
   crisis: Crisis;
@@ -29,11 +33,30 @@ export function IncidentScreen({ crisis, incident, loading, failed, map, now, cl
 }) {
   const [mapSelection, setMapSelection] = useState<string>();
   const [siteSelection, setSiteSelection] = useState<string>();
+  const [team, setTeam] = useState(ALL_TEAMS);
   const [view, setView] = useState('overview');
   const unavailable = <p role="status" className="text-sm text-text-secondary">{loading ? 'Loading incident…' : failed
     ? 'Incident reports are unavailable.' : 'No report for this incident at this replay time.'}</p>;
   const actions = openActions(incident?.actions ?? [], now);
   const people = incident?.people.filter(({ firstAt }) => known(firstAt, now)) ?? [];
+  const rosterTeams = new Set(people.map((person) => person.team).filter((name) => name !== 'Team not recorded'));
+  const teams = new Set(rosterTeams);
+  for (const action of actions) {
+    const ownerTeam = actionTeam(action.owner, rosterTeams);
+    if (ownerTeam) teams.add(ownerTeam);
+  }
+  for (const entry of incident?.log ?? []) {
+    if (entry.team && known(entry.at, now)) teams.add(entry.team);
+  }
+  if (team !== ALL_TEAMS) teams.add(team);
+  const teamOptions = [...teams].sort((a, b) => teamLabel(a).localeCompare(teamLabel(b)));
+  const selectedTeam = team === ALL_TEAMS ? undefined : team;
+  const shownPeople = selectedTeam ? people.filter((person) => person.team === selectedTeam) : people;
+  const shownActions = selectedTeam
+    ? actions.filter((action) => actionTeam(action.owner, rosterTeams) === selectedTeam)
+    : actions;
+  const actionList = <ActionList actions={shownActions} now={now}
+    emptyMessage={selectedTeam ? 'No open actions for this team at this replay time.' : undefined} />;
   const conflicts = conflictsAt(incident?.conflicts ?? [], now);
   const site = incident?.site;
   const equipmentFirst = incident?.kind === 'substation' && Boolean(site);
@@ -73,19 +96,34 @@ export function IncidentScreen({ crisis, incident, loading, failed, map, now, cl
         )}
         <Tabs value={view} onValueChange={setView} className="gap-0">
           <div className="sticky top-0 z-(--z-sticky) grid items-start gap-2 border-b bg-background pt-1 pb-2 narrow:grid-cols-[minmax(0,1fr)_minmax(0,--spacing(116))]">
-            <TabsList aria-label="Incident views" variant="line" className="self-center">
-              <TabsTrigger value="overview" className="px-3 data-active:text-primary">Overview</TabsTrigger>
-              <TabsTrigger value="timeline" className="px-3 data-active:text-primary">Incident timeline</TabsTrigger>
-            </TabsList>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <TabsList aria-label="Incident views" variant="line" className="self-center">
+                <TabsTrigger value="overview" className="px-3 data-active:text-primary">Overview</TabsTrigger>
+                <TabsTrigger value="timeline" className="px-3 data-active:text-primary">Incident timeline</TabsTrigger>
+              </TabsList>
+              {teamOptions.length > 0 && (
+                <Select value={team} onValueChange={setTeam}>
+                  <SelectTrigger aria-label="Filter by team" className="max-w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start">
+                    <SelectItem value={ALL_TEAMS}>All teams</SelectItem>
+                    {teamOptions.map((option) => (
+                      <SelectItem key={option} value={option}>{teamLabel(option)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
             <div className="min-w-0 rounded-md border bg-card px-3 py-1 narrow:px-4">{clock}</div>
           </div>
           <TabsContent value="overview" className="pt-4">
             {incident ? <div className="grid items-start gap-4 compact:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
               <div className="grid min-w-0 gap-4">
-                {actions.length > 0 && (
-                  <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={actions.length}
-                    expanded={<div className="p-4"><ActionList actions={actions} now={now} /></div>}>
-                    <ActionList actions={actions} now={now} />
+                {(actions.length > 0 || selectedTeam) && (
+                  <PreviewTile id="tile-actions" title="Open actions" icon={ListChecks} count={shownActions.length}
+                    expanded={<div className="p-4">{actionList}</div>}>
+                    {actionList}
                   </PreviewTile>
                 )}
                 {conflicts.open.length > 0 && conflictPanel}
@@ -95,8 +133,9 @@ export function IncidentScreen({ crisis, incident, loading, failed, map, now, cl
                 {conflicts.open.length === 0 && conflictPanel}
               </div>
               <aside className="grid min-w-0 gap-4" aria-label="Incident people and context">
-                <PreviewTile id="tile-people" title="People" icon={Users} count={people.length || undefined}>
-                  <PeopleList people={people} />
+                <PreviewTile id="tile-people" title="People" icon={Users} count={selectedTeam ? shownPeople.length : people.length || undefined}>
+                  <PeopleList people={shownPeople}
+                    emptyMessage={selectedTeam ? 'No people from this team recorded at this replay time.' : undefined} />
                 </PreviewTile>
                 {mapInSidebar && mapPreview}
               </aside>
@@ -104,7 +143,7 @@ export function IncidentScreen({ crisis, incident, loading, failed, map, now, cl
           </TabsContent>
           <TabsContent value="timeline" className="pt-4">
             {incident ? <TimelineLog entries={incident.log} phases={incident.phases} start={seconds(crisis.start)} end={seconds(crisis.end)}
-              now={now} onSeek={onSeek} onScrubStart={onScrubStart} formatTime={formatTime} /> : unavailable}
+              now={now} team={selectedTeam} onSeek={onSeek} onScrubStart={onScrubStart} formatTime={formatTime} /> : unavailable}
           </TabsContent>
         </Tabs>
       </div>
