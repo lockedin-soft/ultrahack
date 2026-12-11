@@ -2507,6 +2507,26 @@ def test_incident_projection_uses_authorized_occurrences_and_exercise_time(clien
     assert "No closure recorded" in text
     assert "equipment incident closed" not in text
 
+    handover_params = {**params, "report_type": "shift-handover"}
+    assert client.get("/api/incidents", headers={"Accept": "application/pdf"}, params=handover_params).status_code == 401
+    handover = client.get("/api/incidents", headers={**AUTH, "Accept": "application/pdf"},
+                          params=handover_params).raise_for_status()
+    assert handover.headers["content-disposition"] == 'attachment; filename="shift-handover-report.pdf"'
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(handover.content)).pages)
+    assert "Shift handover report - draft" in text
+    assert "Open incidents" in text
+    assert "Circuit 220.142 returned to service." in text
+    assert "Actions to carry over" in text
+    assert "No grid incident closures recorded" in text
+
+    handover_params["valid_at"] = "2027-01-19T13:04:00Z"
+    handover = client.get("/api/incidents", headers={**AUTH, "Accept": "application/pdf"},
+                          params=handover_params).raise_for_status()
+    text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(handover.content)).pages)
+    assert "No open grid incidents" in text
+    assert "Recorded closures" in text
+    assert "Circuit 220.142 outage |" in text
+
 
 def test_confirmed_workbook_restoration_projects_both_reported_asset_statuses(client, dataset):
     profile = (DATA.parent / "ontology" / "grid-v3.yaml").read_text()

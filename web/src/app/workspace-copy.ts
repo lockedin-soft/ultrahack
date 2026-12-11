@@ -51,10 +51,13 @@ export const workspaceCopy = {
   user: { triggerLabel: 'Open the user menu', menuLabel: 'User menu' },
   assistant: {
     title: 'Ask Assistant', close: 'Close Assistant', conversation: 'Conversation',
-    intro: 'Generate a draft for the Infrastructure crisis-cell lead at the current replay time.',
+    intro: 'Ask about the crisis or generate a draft report at the current replay time.',
     suggestions: 'Suggested questions',
-    prompts: ['Generate a C-trap report'],
+    reports: {
+      'c-trap': 'Generate a C-trap report',
+      'shift-handover': 'Generate a handover report for someone starting their shift',
+    },
     input: 'Question', placeholder: 'Ask a question...', send: 'Send question',
-    loading: 'Generating report…', error: 'Could not generate the report. Try again.', sources: 'Sources',
+    loading: 'Working on your request…', error: 'Could not complete the request. Try again.', sources: 'Sources',
   },
 };

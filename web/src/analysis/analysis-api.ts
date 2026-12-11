@@ -65,7 +65,7 @@ export async function analyze(question: string, playhead: string, previousQuesti
     throw new Error(typeof result?.detail === 'string' ? result.detail : 'The investigation could not run. Try again.');
   }
   if (result?.scenario_id !== 'SYN-2027-S1' || result.playhead !== playhead ||
-      !Array.isArray(result.views) || !Array.isArray(result.references) ||
+      typeof result.answer !== 'string' || !Array.isArray(result.views) || !Array.isArray(result.references) ||
       !Array.isArray(result.answer_reference_ids) || !Array.isArray(result.trace)) {
     throw new Error('Analysis returned an unexpected replay scope.');
   }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkspaceAccount } from '@/auth/AuthGate';
 import { AppBar, AppBarLogo, AssistantButton, NotificationsButton, ScreenMenu, ScreenTabs, SearchButton, UserMenu } from '@/navigation';
+import { askReplay } from '@/chat/ask-replay';
 import { ChatDock, useChatDock } from '@/chat/ChatDock';
 import { Dashboard } from '@/dashboard/Dashboard';
 import { ConflictRoom } from '@/incident/ConflictRoom';
@@ -20,7 +21,7 @@ import { ActivityReplay } from './activity-replay';
 import { Wordmark } from './icons';
 import { navigateWorkspaceScreen, workspaceCopy as copy, workspaceReplayTime, workspaceScreenHref } from './workspace-copy';
 import { activityFactsFromHistory, withBackendReports } from './winter-storm/backend-replay';
-import { readCTrapPdf, readIncidents } from './winter-storm/incident-api';
+import { incidentReportNames, readIncidentReport, readIncidents } from './winter-storm/incident-api';
 import { winterStorm } from './winter-storm/replay';
 import { withIncidentAssetStatuses, workspaceData } from './winter-storm/workspace-data';
 
@@ -188,10 +189,15 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
   return (
     <ReviewContext.Provider value={reviews}>
       <ChatDock id="assistant-panel" open={assistant.open} onClose={assistant.close} triggerRef={assistantTrigger}
-        labels={copy.assistant} suggestions={copy.assistant.prompts} suggestionsOnly
-        onAsk={async (_question, signal) => ({
-          file: { name: 'C-trap-report.pdf', blob: await readCTrapPdf(winterStorm.date, clockMinute, signal, accessToken) },
-        })}
+        labels={copy.assistant} suggestions={Object.values(copy.assistant.reports)} playhead={clock(clockMinute)}
+        onAsk={async (question, signal, previousQuestions) => {
+          const reports = copy.assistant.reports;
+          const type = (Object.keys(reports) as (keyof typeof reports)[])
+            .find((key) => reports[key].toLowerCase() === question.toLowerCase());
+          if (!type) return askReplay(question, clock(clockMinute), previousQuestions, accessToken, signal);
+          const blob = await readIncidentReport(type, winterStorm.date, clockMinute, signal, accessToken);
+          return { file: { name: incidentReportNames[type], blob } };
+        }}
         workspaceClassName={isMap ? 'relative h-dvh bg-card text-foreground group-data-docked/chat:h-full' : 'relative bg-card text-foreground'}>
         <AppBar
           className={isMap ? 'shrink-0 border-b' : undefined}

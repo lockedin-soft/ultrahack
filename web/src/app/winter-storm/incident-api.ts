@@ -86,14 +86,23 @@ export async function readIncidents(date: string, minute: number, signal: AbortS
   };
 }
 
-export async function readCTrapPdf(date: string, minute: number, signal: AbortSignal, accessToken?: string): Promise<Blob> {
+export const incidentReportNames = {
+  'c-trap': 'C-trap-report.pdf',
+  'shift-handover': 'shift-handover-report.pdf',
+} as const;
+
+export async function readIncidentReport(
+  type: keyof typeof incidentReportNames, date: string, minute: number, signal: AbortSignal, accessToken?: string,
+): Promise<Blob> {
   const headers: HeadersInit = { Accept: 'application/pdf' };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  const response = await fetch(`${incidentReplayPath()}?${replayQuery(scenarioTime(date, minute))}`, {
+  const query = replayQuery(scenarioTime(date, minute));
+  query.set('report_type', type);
+  const response = await fetch(`${incidentReplayPath()}?${query}`, {
     headers, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
   if (!response.ok || response.headers.get('Content-Type')?.split(';')[0] !== 'application/pdf') {
-    throw new Error('C-trap report unavailable');
+    throw new Error('Incident report unavailable');
   }
   return response.blob();
 }
