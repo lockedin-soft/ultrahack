@@ -13,37 +13,27 @@ When a storm takes down power lines, operators have to piece together what happe
 
 ## Features
 
-### Dashboard and incident details
+Screens from Winter Storm Aurel, a simulated Belgian grid crisis.
 
-The dashboard shows open incidents, affected assets, latest updates, and actions that need attention. Each incident brings together its timeline, reported actions and owners, people involved, and affected equipment.
+| [Dashboard](https://ultrahack.lockedin.software/) | [Grid map and replay](https://ultrahack.lockedin.software/#/map) |
+| --- | --- |
+| [![Dashboard with open incidents and items needing attention](docs/screenshots/dashboard.webp)](docs/screenshots/dashboard.webp) | [![Grid map at 17:45 with the Arlon–Bastogne outage report open](docs/screenshots/grid-replay.webp)](docs/screenshots/grid-replay.webp) |
+| Open incidents, affected assets, latest updates, and actions that need attention. | An interactive map and replay clock show the reported status of lines and substations at the selected time. |
 
-### Grid map and replay
+| Incident details | [Activity and sources](https://ultrahack.lockedin.software/#/activity) |
+| --- | --- |
+| [![Bastogne incident overview with response team, actions, and equipment](docs/screenshots/incident-details.webp)](docs/screenshots/incident-details.webp) | [![Activity showing the reports behind a disputed grid fact](docs/screenshots/activity.webp)](docs/screenshots/activity.webp) |
+| An incident timeline, reported actions and owners, people involved, and affected equipment. | AI extracts claims from exercise reports. Activity shows how those claims changed over time, with source filters and original excerpts. |
 
-The interactive map shows how outages and restoration unfold during Winter Storm Aurel, a simulated Belgian grid crisis. The replay clock shows which lines and substations were reported out or at risk at the selected time. [Open Map](https://ultrahack.lockedin.software/#/map)
+| Conflict Room | [Analysis](https://ultrahack.lockedin.software/#/analysis) |
+| --- | --- |
+| [![Conflict Room comparing two reported trip times for the same line](docs/screenshots/conflict-room.webp)](docs/screenshots/conflict-room.webp) | [![Analysis comparing two Arlon–Bastogne circuits at two replay times](docs/screenshots/analysis.webp)](docs/screenshots/analysis.webp) |
+| Competing reports side by side, with source previews and a way to preview a resolution with a note. | Answers with citations for the selected replay time, plus maps, charts, comparisons, and timelines. |
 
-![Grid replay at 17:45 with the source report for an Arlon–Bastogne line outage](docs/screenshots/grid-replay.webp)
-
-### Activity and source evidence
-
-Axiom uses AI to extract claims from chats, emails, call notes, and logs, then ties equipment reports to the affected line or station. Activity shows how reports changed over time, with filters by source type and previews of original excerpts. [Open Activity](https://ultrahack.lockedin.software/#/activity)
-
-### Conflict review
-
-The Conflict Room puts competing reports and their sources side by side. Operators can review the history and preview a resolution by choosing a version and adding a note.
-
-### Analysis with citations
-
-Analysis answers questions about what was known at a specific time and cites the underlying reports. Results can include maps, charts, comparisons, or timelines, such as the Arlon–Bastogne outage and partial restoration.
-
-![Analysis workspace with example questions about the Arlon–Bastogne outage](docs/screenshots/analysis.webp)
-
-### Crisis room
-
-A fullscreen briefing view brings the grid map, affected locations, response priorities, and significant changes onto a shared display. [Open Crisis room](https://ultrahack.lockedin.software/#/crisis-room)
-
-### C-trap report
-
-The Assistant generates a downloadable draft PDF for the infrastructure crisis-cell lead, with incident updates, open actions, and source references as of the selected replay time.
+| [Crisis room](https://ultrahack.lockedin.software/#/crisis-room) | Assistant and reports |
+| --- | --- |
+| [![Crisis room showing the grid situation, affected locations, and response priorities](docs/screenshots/crisis-room.webp)](docs/screenshots/crisis-room.webp) | [![Assistant panel with C-trap and shift handover PDFs ready to download](docs/screenshots/assistant.webp)](docs/screenshots/assistant.webp) |
+| A fullscreen briefing display with the grid map, affected locations, response priorities, and significant changes. | Replay questions answered with citations, plus downloadable C-trap and shift handover drafts. |
 
 ## Project links
 
