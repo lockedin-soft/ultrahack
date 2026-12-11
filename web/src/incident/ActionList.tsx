@@ -14,11 +14,12 @@ const BAR: Record<ActionStatus, string> = {
 };
 
 /** Open actions at `now`, the ones nobody has logged progress on first, with a filter by status. Each action shows its owner and how long it has waited. */
-export function ActionList({ actions, now, filters = true, showIncident }: {
+export function ActionList({ actions, now, filters = true, showIncident, emptyMessage = 'No open actions.' }: {
   actions: readonly (IncidentAction & { status: ActionStatus; incident?: string })[];
   now: number;
   filters?: boolean;
   showIncident?: boolean;
+  emptyMessage?: string;
 }) {
   const [filter, setFilter] = useState<ActionStatus | 'all'>('all');
   const sorted = [...actions].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || seconds(a.at) - seconds(b.at));
@@ -26,7 +27,7 @@ export function ActionList({ actions, now, filters = true, showIncident }: {
   const activeFilter = filters && present.length > 1 && filter !== 'all' && present.includes(filter) ? filter : 'all';
   const shown = activeFilter === 'all' ? sorted : sorted.filter(({ status }) => status === activeFilter);
 
-  if (!actions.length) return <p className="p-1 text-muted-foreground">No open actions.</p>;
+  if (!actions.length) return <p className="p-1 text-muted-foreground" role="status">{emptyMessage}</p>;
   return (
     <div className="grid gap-3">
       {filters && present.length > 1 && (

@@ -28,12 +28,13 @@ const FILTERS: { id: string; label: string; kinds: SourceKind[] }[] = [
  * What was known, minute by minute: every fact as a bar, the status changes labelled, and the log of what was known at `now`.
  * Moving the play head here moves the crisis clock for every screen.
  */
-export function TimelineLog({ entries, phases, start, end, now, onSeek, onScrubStart, aside, formatTime = clockOf }: {
+export function TimelineLog({ entries, phases, start, end, now, team, onSeek, onScrubStart, aside, formatTime = clockOf }: {
   entries: readonly LogEntry[];
   phases: readonly Phase[];
   start: number;
   end: number;
   now: number;
+  team?: string;
   onSeek: (time: number) => void;
   onScrubStart?: () => void;
   aside?: ReactNode;
@@ -48,8 +49,10 @@ export function TimelineLog({ entries, phases, start, end, now, onSeek, onScrubS
   const span = Math.max(0.001, end - start);
   const x = (time: number) => `${100 * (time - start) / span}%`;
   const kinds = FILTERS.find(({ id }) => id === filter)?.kinds ?? [];
-  const ordered = useMemo(() => entries.map((entry) => ({ entry, time: seconds(entry.at) }))
-    .filter(({ time }) => Number.isFinite(time)).sort((a, b) => b.time - a.time), [entries]);
+  const ordered = useMemo(() => entries
+    .filter((entry) => !team || entry.team === team)
+    .map((entry) => ({ entry, time: seconds(entry.at) }))
+    .filter(({ time }) => Number.isFinite(time)).sort((a, b) => b.time - a.time), [entries, team]);
   const availableKinds = useMemo(() => new Set(entries.map(({ kind }) => kind)), [entries]);
   const filters = FILTERS.filter(({ id, kinds }) => id === 'all' || kinds.some((kind) => availableKinds.has(kind)));
   const needle = query.trim().toLowerCase();
@@ -180,7 +183,7 @@ export function TimelineLog({ entries, phases, start, end, now, onSeek, onScrubS
                 );
               })}
             </ol>
-          ) : <p role="status" className="p-4 text-muted-foreground">{query || filter !== 'all' ? 'No facts match the filter.' : 'Nothing was known yet at this time.'}</p>}
+          ) : <p role="status" className="p-4 text-muted-foreground">{query || filter !== 'all' ? 'No facts match the filter.' : team ? 'No reports from this team at this replay time.' : 'Nothing was known yet at this time.'}</p>}
         </section>
       </div>
     </div>

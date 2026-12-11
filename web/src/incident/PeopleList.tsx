@@ -1,17 +1,11 @@
 import { MapPin } from 'lucide-react';
 import { groupByTeam, type Person } from './model';
 
-/** Crisis rooms first, then the regional cells and the field, then partners. */
-export const TEAM_ORDER = ['Main crisis room', 'CCP', 'CCI', 'CCC', 'CCNO', 'CC-Sud', 'NCC', 'SOC', 'Cyber cell', 'IT', 'Field North', 'Field South'];
-
-const TEAM_NAMES: Record<string, string> = {
-  CCP: 'Transmission', CCI: 'Infrastructure', CCC: 'Communication', CCNO: 'Regional cell North', 'CC-Sud': 'Regional cell South',
-  NCC: 'National dispatching', SOC: 'Security operations', 'NCCN liaison': 'Federal crisis centre', DSO: 'Distribution operators',
-};
+import { TEAM_NAMES, TEAM_ORDER } from './teams';
 
 /** People involved, grouped by team. */
-export function PeopleList({ people, teamNames = TEAM_NAMES }: { people: readonly Person[]; teamNames?: Record<string, string> }) {
-  if (!people.length) return <p className="text-sm text-text-secondary">No people recorded at this replay time.</p>;
+export function PeopleList({ people, teamNames = TEAM_NAMES, emptyMessage = 'No people recorded at this replay time.' }: { people: readonly Person[]; teamNames?: Record<string, string>; emptyMessage?: string }) {
+  if (!people.length) return <p className="text-sm text-text-secondary" role="status">{emptyMessage}</p>;
   return (
     <div className="divide-y">
       {groupByTeam(people, TEAM_ORDER).map(([team, members]) => (
