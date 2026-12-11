@@ -122,7 +122,7 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, pl
             <div role="group" aria-label={labels.suggestions} className="flex flex-wrap gap-1.5">
               {suggestions.map((question) => (
                 <Button key={question} type="button" variant="outline" size="xs" onClick={() => void send(question)} disabled={busy}
-                  className="h-auto min-h-6 max-w-full rounded-full border-border bg-transparent py-1 text-left whitespace-normal wrap-anywhere hover:bg-accent">
+                  className="h-auto min-h-6 max-w-full rounded-full border-border bg-transparent py-1 text-left text-xs whitespace-normal wrap-anywhere hover:bg-accent">
                   {question}
                 </Button>
               ))}
