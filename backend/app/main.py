@@ -7,7 +7,7 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path
 from secrets import token_urlsafe
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Response
@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from . import relevance_store
 from .analysis_workspace import Question, investigate
-from .c_trap_report import render_c_trap
+from .c_trap_report import render_c_trap, render_shift_handover
 from .claims import (
     add_reference_records,
     get_claim,
@@ -337,16 +337,20 @@ def incident_query(
     valid_at: str | None = None,
     known_at: str | None = None,
     accept: Annotated[str | None, Header()] = None,
+    report_type: Literal["c-trap", "shift-handover"] = "c-trap",
 ) -> dict[str, Any] | Response:
     valid, known = _read_times(valid_at, known_at)
     pdf = accept == "application/pdf"
     if pdf:
         if scenario_id != "SYN-2027-S1":
-            raise HTTPException(422, "C-trap reports are available for the S1 replay")
-        result = read_incidents(database(), scenario_id, projection_id, valid, known, include_cci_lead=True)
-        return Response(render_c_trap(result, valid, known), media_type="application/pdf", headers={
+            raise HTTPException(422, "Incident reports are available for the S1 replay")
+        c_trap = report_type == "c-trap"
+        render, filename = (render_c_trap, "C-trap-report.pdf") if c_trap else (
+            render_shift_handover, "shift-handover-report.pdf")
+        result = read_incidents(database(), scenario_id, projection_id, valid, known, include_cci_lead=c_trap)
+        return Response(render(result, valid, known), media_type="application/pdf", headers={
             "Cache-Control": "no-store",
-            "Content-Disposition": 'attachment; filename="C-trap-report.pdf"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Vary": "Accept",
         })
     result = read_incidents(database(), scenario_id, projection_id, valid, known)

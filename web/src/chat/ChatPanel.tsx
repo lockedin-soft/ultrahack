@@ -14,9 +14,9 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Pressable } from '@/components/ui/pressable';
 
-type TextAnswer = {
+export type TextAnswer = {
   sentences: readonly { text: string; refs: readonly string[] }[];
-  sources: Readonly<Record<string, SourceCitation | (Omit<SourceCitation, 'at'> & { time: string })>>;
+  sources: Readonly<Record<string, SourceCitation>>;
 };
 type FileAnswer = { file: { name: string; blob: Blob } };
 export type ChatAnswer = TextAnswer | FileAnswer;
@@ -40,13 +40,13 @@ export type ChatPanelProps = {
     sources: string;
   };
   suggestions: readonly string[];
-  suggestionsOnly?: boolean;
-  onAsk?: (question: string, signal: AbortSignal) => Promise<ChatAnswer>;
+  playhead: string;
+  onAsk: (question: string, signal: AbortSignal, previousQuestions: string[]) => Promise<ChatAnswer>;
 };
 
-type Turn = { id: number; question: string; answer?: ChatAnswer; failed?: boolean };
+type Turn = { id: number; question: string; playhead: string; answer?: ChatAnswer; failed?: boolean };
 
-export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, suggestionsOnly, onAsk }: ChatPanelProps) {
+export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, playhead, onAsk }: ChatPanelProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const request = useRef<AbortController | null>(null);
   const nextId = useRef(0);
@@ -61,17 +61,21 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, su
 
   async function send(question: string) {
     const trimmed = question.trim();
-    if (!onAsk || !trimmed || request.current) return;
+    if (!trimmed || request.current) return;
 
     const id = nextId.current++;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     setText('');
-    setTurns((current) => [...current, { id, question: trimmed }]);
+    setTurns((current) => [...current, { id, question: trimmed, playhead }]);
 
     try {
-      const answer = await onAsk(trimmed, controller.signal);
+      const previousQuestions = turns
+        .filter((turn) => turn.playhead === playhead && turn.answer && !('file' in turn.answer))
+        .slice(-4)
+        .map((turn) => turn.question);
+      const answer = await onAsk(trimmed, controller.signal, previousQuestions);
       if (!controller.signal.aborted) {
         setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, answer } : turn));
       }
@@ -124,17 +128,17 @@ export function ChatPanel({ id, open, onClose, panelRef, labels, suggestions, su
               ))}
             </div>
           )}
-          {!suggestionsOnly && <form onSubmit={(event) => { event.preventDefault(); void send(text); }}>
+          <form onSubmit={(event) => { event.preventDefault(); void send(text); }}>
             <InputGroup size="lg" className="border-line-strong">
               <InputGroupInput type="text" value={text} onChange={(event) => setText(event.target.value)} maxLength={500}
                 placeholder={labels.placeholder} aria-label={labels.input} className="h-full pl-3 text-ui narrow:text-ui" />
               <InputGroupAddon align="inline-end" className="pr-1.5 has-[>button]:mr-0">
-                <InputGroupButton type="submit" variant="default" size="icon-sm" disabled={!onAsk || busy || !text.trim()} aria-label={labels.send}>
+                <InputGroupButton type="submit" variant="default" size="icon-sm" disabled={busy || !text.trim()} aria-label={labels.send}>
                   <SendIcon className="size-4.5" />
                 </InputGroupButton>
               </InputGroupAddon>
             </InputGroup>
-          </form>}
+          </form>
         </div>
       </Card>
     </aside>
@@ -182,9 +186,7 @@ function FileReply({ file }: FileAnswer) {
 }
 
 function TextReply({ answer, sourcesLabel }: { answer: TextAnswer; sourcesLabel: string }) {
-  const sources = Object.fromEntries(Object.entries(answer.sources).map(
-    ([id, source]) => [id, 'at' in source ? source : { ...source, at: source.time }],
-  ));
+  const { sources } = answer;
   const sourcesHeading = useId();
   const order = [...new Set(answer.sentences.flatMap(({ refs }) => refs))]
     .filter((ref) => Object.hasOwn(sources, ref));
@@ -192,7 +194,7 @@ function TextReply({ answer, sourcesLabel }: { answer: TextAnswer; sourcesLabel:
   return (
     <>
       <Bubble variant="ghost">
-        <BubbleContent aria-live="polite" className="text-ui text-foreground">
+        <BubbleContent aria-live="polite" className="whitespace-pre-wrap wrap-anywhere text-ui text-foreground">
           {answer.sentences.map(({ text, refs }, index) => (
             <span key={index}>{text}{refs.map((ref) => {
               const number = order.indexOf(ref) + 1;
@@ -206,7 +208,7 @@ function TextReply({ answer, sourcesLabel }: { answer: TextAnswer; sourcesLabel:
                   </Button>
                 )} />
               );
-            })}{' '}</span>
+            })}</span>
           ))}
         </BubbleContent>
       </Bubble>

@@ -1,4 +1,4 @@
-"""Render the S1 infrastructure lead's draft from a replay snapshot."""
+"""Render draft incident reports from an S1 replay snapshot."""
 
 from datetime import datetime
 from io import BytesIO
@@ -52,7 +52,14 @@ def _briefing_lines(snapshot: dict, valid_at: datetime, known_at: datetime) -> l
     for incident in incidents:
         lines.extend([*_incident_lines(incident), ""])
 
-    lines.extend(["", "Actions for follow-up"])
+    lines.extend(["", "Actions for follow-up", *_pending_action_lines(snapshot)])
+    lines.append("Draft based on available replay evidence. Verify details with the source records.")
+    return lines
+
+
+def _pending_action_lines(snapshot: dict) -> list[str]:
+    lines = []
+    incidents = snapshot["incidents"]
     actions = [(incident["title"], action) for incident in incidents for action in incident["actions"]]
     actions.extend(("Crisis-wide", action) for action in snapshot["crisis_actions"])
     actions.extend(("Scope unconfirmed", action) for action in snapshot["unassigned_actions"])
@@ -64,15 +71,45 @@ def _briefing_lines(snapshot: dict, valid_at: datetime, known_at: datetime) -> l
         owner = action["owner"] or "owner unconfirmed"
         lines.extend([f"{scope} | {action['title']}", f"{status.capitalize()} | {owner}",
                       _source(action["sources"][-1]), ""])
-    lines.append("Draft based on available replay evidence. Verify details with the source records.")
     return lines
 
 
 def render_c_trap(snapshot: dict, valid_at: datetime, known_at: datetime) -> bytes:
+    return _render_report("C-trap report - draft", _briefing_lines(snapshot, valid_at, known_at))
+
+
+def render_shift_handover(snapshot: dict, valid_at: datetime, known_at: datetime) -> bytes:
+    lines = [
+        f"Winter storm exercise ({snapshot['scenario_id']}) | Incoming shift",
+        f"Replay time: {_time(valid_at)}",
+        f"Knowledge cutoff: {_time(known_at)}",
+        f"Projection: {snapshot['projection_id']}",
+        "",
+        "Open incidents",
+    ]
+    open_incidents = [incident for incident in snapshot["incidents"] if not incident["closure"]]
+    if not open_incidents:
+        lines.append("No open grid incidents at this replay time.")
+    for incident in open_incidents:
+        lines.extend([*_incident_lines(incident), ""])
+
+    lines.extend(["", "Actions to carry over", *_pending_action_lines(snapshot), "", "Recorded closures"])
+    closed_incidents = [incident for incident in snapshot["incidents"] if incident["closure"]]
+    if not closed_incidents:
+        lines.append("No grid incident closures recorded at this replay time.")
+    for incident in closed_incidents:
+        lines.extend([f"{incident['title']} | {_time(incident['closed_at'])}",
+                      _source(incident["closure"]["evidence"]), ""])
+
+    lines.extend(["", "Draft based on available replay evidence. Verify details with the source records."])
+    return _render_report("Shift handover report - draft", lines)
+
+
+def _render_report(title: str, paragraphs: list[str]) -> bytes:
     writer = PdfWriter()
-    writer.add_metadata({"/Title": "C-trap report - draft"})
+    writer.add_metadata({"/Title": title})
     # Courier's fixed advance makes wrapping predictable with PDF's built-in fonts.
-    lines = [line for text in _briefing_lines(snapshot, valid_at, known_at) for line in (wrap(text, 82) or [""])]
+    lines = [line for text in paragraphs for line in (wrap(text, 82) or [""])]
     fonts = DictionaryObject({
         NameObject(resource): DictionaryObject({
             NameObject("/Type"): NameObject("/Font"),
@@ -82,10 +119,11 @@ def render_c_trap(snapshot: dict, valid_at: datetime, known_at: datetime) -> byt
         })
         for resource, family in {"/Heading": "/Helvetica-Bold", "/Body": "/Courier"}.items()
     })
+    heading = title.encode("cp1252").hex()
     for first in range(0, len(lines), 48):
         page = writer.add_blank_page(width=595, height=842)
         page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
-        commands = ["BT /Heading 18 Tf 42 790 Td (C-trap report - draft) Tj ET",
+        commands = [f"BT /Heading 18 Tf 42 790 Td <{heading}> Tj ET",
                     "BT /Body 10 Tf 14 TL 42 757 Td"]
         for line in lines[first:first + 48]:
             # A hex string preserves parentheses and backslashes as literal PDF text.
