@@ -75,18 +75,18 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
   }).sort((a, b) => SEVERITY[a.report.state] - SEVERITY[b.report.state] || a.label.localeCompare(b.label));
 
   return (
-    <main aria-labelledby="wall-brief" className="font-display-scope flex min-h-dvh min-w-0 flex-col gap-5 dashboard-dot-grid bg-background px-4 pb-6 narrow:px-8 full:px-10 wall:gap-6 wall:px-12">
+    <main aria-labelledby="wall-brief" className="font-display-scope flex min-h-dvh min-w-0 flex-col gap-5 bg-background px-4 pb-6 narrow:px-8 full:px-10 wall:gap-6 wall:px-12">
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 border-b py-4 narrow:grid-cols-[minmax(0,1fr)_auto_auto]">
         <p className="text-base font-medium tracking-wide uppercase wall:text-title">Axiom / Crisis room</p>
         <div className="col-span-2 flex flex-wrap items-baseline justify-end gap-x-5 text-right narrow:col-span-1 narrow:col-start-2 narrow:row-start-1">
           <p className="text-sm text-text-secondary wall:text-lg">
             Latest update <time className="t">{brief.changes[0]?.at ?? '—'}</time>
           </p>
-          <p className="text-base wall:text-title">Replay <time className="t">{clockOf(now)}</time> CET</p>
+          <p className="text-base wall:text-title"><span className="sr-only">Replay time </span><time className="t">{clockOf(now)}</time> CET</p>
         </div>
         <CrisisRoomControls exitHref={exitHref} />
       </header>
-      <BriefHeadline id="wall-brief" eyebrow="Replay briefing" headline={crisis.title} summary={brief.lead ?? ''} />
+      <BriefHeadline id="wall-brief" headline={crisis.title} summary={brief.lead ?? ''} />
       {loading && <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
         <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />Loading replay reports…
       </p>}
@@ -106,11 +106,11 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
             <IncidentMap data={map} compact countryOverview fitAssets label="Grid assets at the selected replay time" />
           </div>
         </CrisisPanel>
-        <CrisisPanel title="Reported locations" footnote="Observation times · CET">
+        <CrisisPanel title="Reported locations" footnote="Observation times · CET" contentClassName="full:[contain:size]">
           {locations.length ? (
-            <div className="full:max-h-64 full:overflow-y-auto wall:max-h-96" tabIndex={0} role="group" aria-label="Location reports">
+            <div className="full:h-full full:overflow-y-auto" tabIndex={0} role="group" aria-label="Location reports">
               <table className="w-full table-fixed border-collapse text-left text-sm wall:text-lg">
-                <thead className="bg-muted text-ui tracking-wide text-text-secondary uppercase">
+                <thead className="bg-muted text-ui tracking-wide text-text-secondary uppercase full:sticky full:top-0">
                   <tr>
                     <th scope="col" className="w-5/12 p-2 font-medium">Location</th>
                     <th scope="col" className="p-2 font-medium">Status</th>
@@ -132,9 +132,9 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
             {assetStatus === 'loading' ? 'Loading locations…' : assetStatus === 'unavailable' ? 'Location reports are unavailable.' : 'No locations reported at this replay time.'}
           </p>}
         </CrisisPanel>
-        <CrisisPanel title="Response priorities">
+        <CrisisPanel title="Response priorities" contentClassName="full:[contain:size]">
           {brief.actions.length ? (
-            <ol tabIndex={0} aria-label="Open response actions" className="divide-y full:max-h-64 full:overflow-y-auto wall:max-h-96">
+            <ol tabIndex={0} aria-label="Open response actions" className="divide-y full:h-full full:overflow-y-auto">
               {brief.actions.map(({ action, incident }) => {
                 const scope = incident?.title ?? (action.scope === 'crisis' ? 'Crisis-wide' : action.detail);
                 const content = <>
