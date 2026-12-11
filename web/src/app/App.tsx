@@ -183,7 +183,7 @@ export function App({ account }: { account: WorkspaceAccount | null }) {
     return <CrisisRoom crisis={crisis} now={now} map={crisisMap} assets={previewAssets} reportedOut={reportedOut}
       incidentStatus={incidentStatus} historyStatus={historyStatus}
       assetStatus={facts.snapshot ? 'ready' : facts.failed ? 'unavailable' : 'loading'}
-      exitHref={workspaceScreenHref('dashboard', now)} onOpenIncident={openIncident} />;
+      exitHref={workspaceScreenHref('dashboard', now)} />;
   }
 
   return (

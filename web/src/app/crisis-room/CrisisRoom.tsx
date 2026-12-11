@@ -1,10 +1,9 @@
 import { useSyncExternalStore } from 'react';
-import { ArrowRight, CircleAlert, LoaderCircle, Maximize, Minimize, X } from 'lucide-react';
+import { CircleAlert, LoaderCircle, Maximize, Minimize, X } from 'lucide-react';
 import { enterCrisisRoomFullscreen } from '@/app/workspace-copy';
 import { Alert, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Pressable } from '@/components/ui/pressable';
 import { IncidentMap } from '@/incident/IncidentMap';
 import type { IncidentMapData } from '@/incident/incident-map';
 import { actionStatus, clockOf, SEVERITY, stateTone, type Crisis } from '@/incident/model';
@@ -15,6 +14,7 @@ import { BriefHeadline } from './BriefHeadline';
 import { ChangeStrip } from './ChangeStrip';
 import { CrisisMetricStrip } from './CrisisMetricStrip';
 import { CrisisPanel } from './CrisisPanel';
+import { CrisisScrollRows } from './CrisisScrollRows';
 import { CRISIS_METRICS } from './crisis-metrics';
 import { replayBrief } from './replay-brief';
 import type { ReportStatus } from './types';
@@ -60,11 +60,10 @@ type CrisisRoomProps = {
   historyStatus: ReportStatus;
   assetStatus: ReportStatus;
   exitHref: string;
-  onOpenIncident: (id: string) => void;
 };
 
 export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStatus, historyStatus,
-  assetStatus, exitHref, onOpenIncident }: CrisisRoomProps) {
+  assetStatus, exitHref }: CrisisRoomProps) {
   const brief = replayBrief(crisis, now);
   const statuses = [incidentStatus, assetStatus, historyStatus];
   const loading = statuses.includes('loading');
@@ -108,7 +107,7 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
         </CrisisPanel>
         <CrisisPanel title="Reported locations" footnote="Observation times · CET" contentClassName="full:[contain:size]">
           {locations.length ? (
-            <div className="full:h-full full:overflow-y-auto" tabIndex={0} role="group" aria-label="Location reports">
+            <CrisisScrollRows label="Location reports">
               <table className="w-full table-fixed border-collapse text-left text-sm wall:text-lg">
                 <thead className="bg-muted text-ui tracking-wide text-text-secondary uppercase full:sticky full:top-0">
                   <tr>
@@ -127,36 +126,30 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
                   ))}
                 </tbody>
               </table>
-            </div>
+            </CrisisScrollRows>
           ) : <p className="text-sm text-text-secondary">
             {assetStatus === 'loading' ? 'Loading locations…' : assetStatus === 'unavailable' ? 'Location reports are unavailable.' : 'No locations reported at this replay time.'}
           </p>}
         </CrisisPanel>
         <CrisisPanel title="Response priorities" contentClassName="full:[contain:size]">
           {brief.actions.length ? (
-            <ol tabIndex={0} aria-label="Open response actions" className="divide-y full:h-full full:overflow-y-auto">
-              {brief.actions.map(({ action, incident }) => {
-                const scope = incident?.title ?? (action.scope === 'crisis' ? 'Crisis-wide' : action.detail);
-                const content = <>
-                  <Badge shape="square" variant={actionStatus[action.status].badge}>{actionStatus[action.status].label}</Badge>
-                  <span className="text-md font-medium wrap-anywhere wall:text-title">{action.title}</span>
-                  <span className="flex items-start justify-between gap-2 text-ui text-text-secondary wall:text-base">
-                    <span className="min-w-0 wrap-anywhere">{action.owner}{scope && ` · ${scope}`}</span>
-                    {incident && <ArrowRight aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
-                  </span>
-                </>;
-                return (
-                  <li key={action.id} className="py-2 first:pt-0">
-                    {incident ? (
-                      <Pressable onClick={() => onOpenIncident(incident.id)}
-                        className="grid w-full gap-1 rounded-sm py-1 text-left hover:bg-accent">
-                        {content}
-                      </Pressable>
-                    ) : <div className="grid gap-1 py-1">{content}</div>}
-                  </li>
-                );
-              })}
-            </ol>
+            <CrisisScrollRows label="Response priorities">
+              <ol aria-label="Open response actions" className="divide-y">
+                {brief.actions.map(({ action, incident }) => {
+                  const scope = incident?.title ?? (action.scope === 'crisis' ? 'Crisis-wide' : action.detail);
+                  const status = actionStatus[action.status];
+                  return (
+                    <li key={action.id} className="grid gap-1 py-3 first:pt-1">
+                      <Badge shape="square" variant={status.badge}>{status.label}</Badge>
+                      <span className="text-md font-medium wrap-anywhere wall:text-title">{action.title}</span>
+                      <span className="text-ui wrap-anywhere text-text-secondary wall:text-base">
+                        {action.owner}{scope && ` · ${scope}`}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </CrisisScrollRows>
           ) : <p className="text-sm text-text-secondary">
             {incidentStatus === 'loading' ? 'Loading actions…' : incidentStatus === 'unavailable' ? 'Action reports are unavailable.' : 'No open actions at this replay time.'}
           </p>}
