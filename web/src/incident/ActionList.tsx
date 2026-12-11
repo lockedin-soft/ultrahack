@@ -3,35 +3,37 @@ import { Clock3, UserRound } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
-import { actionStatus, seconds, waited, type ActionStatus, type IncidentAction } from './model';
+import { actionStatus, seconds, waited, type IncidentAction } from './model';
 
-const ORDER: ActionStatus[] = ['open', 'in-progress', 'prepared', 'unknown'];
-const BAR: Record<ActionStatus, string> = {
+type Status = IncidentAction['status'];
+const ORDER: Status[] = ['open', 'in-progress', 'prepared', 'unknown', 'completed'];
+const BAR: Record<Status, string> = {
   open: 'bg-op-degraded',
   'in-progress': 'bg-primary',
   prepared: 'bg-op-unknown',
   unknown: 'bg-op-unknown',
+  completed: 'bg-op-normal',
 };
 
-/** Open actions at `now`, the ones nobody has logged progress on first, with a filter by status. Each action shows its owner and how long it has waited. */
+/** Actions visible at the replay clock, with a status filter and completion time when reported. */
 export function ActionList({ actions, now, filters = true, showIncident }: {
-  actions: readonly (IncidentAction & { status: ActionStatus; incident?: string })[];
+  actions: readonly (IncidentAction & { incident?: string })[];
   now: number;
   filters?: boolean;
   showIncident?: boolean;
 }) {
-  const [filter, setFilter] = useState<ActionStatus | 'all'>('all');
+  const [filter, setFilter] = useState<Status | 'all'>('all');
   const sorted = [...actions].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || seconds(a.at) - seconds(b.at));
   const present = ORDER.filter((status) => actions.some((action) => action.status === status));
   const activeFilter = filters && present.length > 1 && filter !== 'all' && present.includes(filter) ? filter : 'all';
   const shown = activeFilter === 'all' ? sorted : sorted.filter(({ status }) => status === activeFilter);
 
-  if (!actions.length) return <p className="p-1 text-muted-foreground">No open actions.</p>;
+  if (!actions.length) return <p className="p-1 text-muted-foreground">No actions at this replay time.</p>;
   return (
     <div className="grid gap-3">
       {filters && present.length > 1 && (
         <ToggleGroup type="single" size="sm" variant="selection" value={activeFilter} aria-label="Filter actions by status"
-          onValueChange={(value) => setFilter((value || 'all') as ActionStatus | 'all')} className="flex-wrap">
+          onValueChange={(value) => setFilter((value || 'all') as Status | 'all')} className="flex-wrap">
           <ToggleGroupItem value="all">All <span className="t text-muted-foreground">{actions.length}</span></ToggleGroupItem>
           {present.map((status) => (
             <ToggleGroupItem key={status} value={status}>
@@ -56,7 +58,9 @@ export function ActionList({ actions, now, filters = true, showIncident }: {
                 {showIncident && action.incident && <span className="text-text-secondary">{action.incident}</span>}
                 <span className="flex items-center gap-1"><UserRound aria-hidden="true" className="size-3" />{action.owner}</span>
                 <span className="flex items-center gap-1"><Clock3 aria-hidden="true" className="size-3" />
-                  <span>since <span className="t text-text-secondary">{action.at}</span> · {waited(action.at, now)}</span>
+                  {action.status === 'completed' ? (
+                    <span>{action.closedAt ? 'Closed' : 'Logged'} <span className="t text-text-secondary">{action.closedAt ?? action.at}</span></span>
+                  ) : <span>since <span className="t text-text-secondary">{action.at}</span> · {waited(action.at, now)}</span>}
                 </span>
                 {action.due && <span>Expected <span className="text-text-secondary">{action.due}</span></span>}
               </p>

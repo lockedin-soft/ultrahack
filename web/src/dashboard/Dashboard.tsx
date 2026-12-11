@@ -248,10 +248,11 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
                   </li>
                 ))}
                 {visibleActions.map(({ action, incident }) => {
+                  const scope = incident?.title ?? (action.scope === 'crisis' ? 'Crisis-wide' : action.detail);
                   const content = <>
                     <span className="text-sm font-medium wrap-anywhere">{action.title}</span>
                     <span className="text-ui wrap-anywhere text-text-secondary">
-                      {action.owner} · {waited(action.at, now)} waiting
+                      {action.owner}{scope && ` · ${scope}`} · {waited(action.at, now)} waiting
                     </span>
                   </>;
                   return (

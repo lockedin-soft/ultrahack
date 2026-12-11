@@ -228,11 +228,12 @@ export const stateTone: Record<StateKey, { colour: string; text: string; label: 
 /** Severity for sorting: what needs attention first. */
 export const SEVERITY: Record<StateKey, number> = { out: 0, atRisk: 1, underControl: 2, planned: 3, unknown: 4, restored: 5, normal: 6 };
 
-export const actionStatus: Record<ActionStatus, { label: string; badge: 'degraded' | 'outline' | 'unknown' }> = {
+export const actionStatus: Record<IncidentAction['status'], { label: string; badge: 'degraded' | 'outline' | 'unknown' | 'normal' }> = {
   open: { label: 'Open', badge: 'degraded' },
   'in-progress': { label: 'In progress', badge: 'outline' },
   prepared: { label: 'Prepared', badge: 'unknown' },
   unknown: { label: 'Status not recorded', badge: 'unknown' },
+  completed: { label: 'Completed', badge: 'normal' },
 };
 
 /** An action still marked open in the workbook: nobody has logged progress on it. */
