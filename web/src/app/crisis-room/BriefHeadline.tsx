@@ -11,9 +11,9 @@ export type BriefHeadlineProps = {
 export function BriefHeadline({ eyebrow, headline, summary, id }: BriefHeadlineProps) {
   return (
     <div className="grid gap-1">
-      <p className="text-ui tracking-wide text-text-tertiary uppercase full:text-xl">{eyebrow}</p>
-      <h1 id={id} className="text-display font-medium tracking-tight text-balance full:text-counter">{headline}</h1>
-      <p className="text-md text-text-secondary full:text-display">{summary}</p>
+      <p className="text-ui tracking-wide text-text-tertiary uppercase wall:text-xl">{eyebrow}</p>
+      <h1 id={id} className="text-display font-medium tracking-tight text-balance wall:text-counter">{headline}</h1>
+      <p className="text-md text-text-secondary wall:text-display">{summary}</p>
     </div>
   );
 }

@@ -25,7 +25,7 @@ export type CrisisRoomProps = {
 
 /**
  * The crisis room wall: the coordinator's one-line brief, the key figures, the grid situation, the reported locations,
- * the response priorities and the latest significant changes. Sized for a 1920 × 1080 wall from the full breakpoint;
+ * the response priorities and the latest significant changes. Sized for a 1920 × 1080 wall from the wall breakpoint, in three columns from full;
  * below it the sections stack.
  */
 export function CrisisRoom({ source, metrics = CRISIS_METRICS, className }: CrisisRoomProps) {
@@ -34,7 +34,7 @@ export function CrisisRoom({ source, metrics = CRISIS_METRICS, className }: Cris
 
   return (
     // font-display-scope: the crisis room follows the design reference, set in the display font (Outfit).
-    <main aria-labelledby={headlineId} className={cn('font-display-scope flex min-h-dvh flex-col gap-5 bg-background px-4 pb-6 narrow:px-8 full:gap-6 full:px-12 full:pb-12', className)}>
+    <main aria-labelledby={headlineId} className={cn('font-display-scope flex min-h-dvh flex-col gap-5 bg-background px-4 pb-6 narrow:px-8 full:px-10 wall:gap-6 wall:px-12 wall:pb-12', className)}>
       {state.status === 'loading' && (
         <Empty role="status" className="flex-1">
           <EmptyHeader>
@@ -57,7 +57,7 @@ export function CrisisRoom({ source, metrics = CRISIS_METRICS, className }: Cris
             <CrisisRoomTopBar breadcrumb={brief.breadcrumb} dataNotice={brief.dataNotice} reportAt={brief.reportAt} now={brief.now} timeZone={brief.timeZone} />
             <BriefHeadline id={headlineId} eyebrow={brief.eyebrow} headline={brief.headline} summary={brief.summary} />
             <CrisisMetricStrip metrics={metrics} values={brief.metrics} />
-            <div className="grid flex-1 gap-5 full:grid-cols-3 full:gap-6">
+            <div className="grid flex-1 gap-5 full:grid-cols-3 wall:gap-6">
               <CrisisPanel title="Grid situation" footnote="Schematic · numbers match the table">
                 <GridSchematic nodes={brief.schematic.nodes} lines={brief.schematic.lines} locations={brief.locations} />
               </CrisisPanel>

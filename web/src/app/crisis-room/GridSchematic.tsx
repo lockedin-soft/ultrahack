@@ -48,12 +48,12 @@ export function GridSchematic({ nodes, lines, locations, label = 'Grid schematic
           const status = location && LOCATION_STATUS[location.status];
           return (
             <li key={node.marker} className="absolute -translate-1/2" style={{ left: `${node.x}%`, top: `${node.y}%` }}>
-              <span className={cn('t grid size-8 place-items-center rounded-full border-2 bg-background text-sm font-normal full:size-10 full:text-lg',
+              <span className={cn('t grid size-8 place-items-center rounded-full border-2 bg-background text-sm font-normal wall:size-10 wall:text-lg',
                 status ? cn(status.edge, status.tone) : 'border-line-strong')}>
                 {node.marker}
               </span>
               {location && (
-                <span className={cn('absolute left-1/2 -translate-x-1/2 text-sm whitespace-nowrap full:text-title',
+                <span className={cn('absolute left-1/2 -translate-x-1/2 rounded-xs bg-muted/80 px-1 text-sm whitespace-nowrap wall:text-title',
                   node.labelAt === 'above' ? 'bottom-full mb-2' : 'top-full mt-1')}>
                   {location.name}
                   {status && <span className="sr-only">: {status.label}</span>}

@@ -15,14 +15,14 @@ export type CrisisPanelProps = {
 export function CrisisPanel({ title, footnote, children, className, contentClassName }: CrisisPanelProps) {
   const titleId = useId();
   return (
-    <Card role="region" aria-labelledby={titleId} className={cn('min-w-0 gap-3 rounded-lg py-5 [--card-spacing:--spacing(5)] full:[--card-spacing:--spacing(6)]', className)}>
+    <Card role="region" aria-labelledby={titleId} className={cn('min-w-0 gap-3 rounded-lg py-5 [--card-spacing:--spacing(5)] wall:[--card-spacing:--spacing(6)]', className)}>
       <CardHeader>
-        <CardTitle id={titleId} className="text-base font-normal tracking-wide text-text-secondary uppercase full:text-title">
+        <CardTitle id={titleId} className="text-base font-normal tracking-wide text-text-secondary uppercase wall:text-title">
           <h2>{title}</h2>
         </CardTitle>
       </CardHeader>
       <CardContent className={cn('min-h-0 flex-1', contentClassName)}>{children}</CardContent>
-      {footnote && <p className="px-(--card-spacing) text-ui text-text-tertiary full:text-lg">{footnote}</p>}
+      {footnote && <p className="px-(--card-spacing) text-ui text-text-tertiary wall:text-lg">{footnote}</p>}
     </Card>
   );
 }

@@ -13,9 +13,9 @@ export type CrisisRoomTopBarProps = {
 /** The wall's top line: where you are, whether the data is real, the latest report and the clock. */
 export function CrisisRoomTopBar({ breadcrumb, dataNotice, reportAt, now, timeZone }: CrisisRoomTopBarProps) {
   return (
-    <header className="flex flex-wrap items-baseline gap-x-10 gap-y-1 border-b py-4 full:py-5">
+    <header className="flex flex-wrap items-baseline gap-x-10 gap-y-1 border-b py-4 wall:py-5">
       <nav aria-label="Breadcrumb">
-        <ol className="flex items-baseline gap-2 text-lg font-medium tracking-wide uppercase full:text-title">
+        <ol className="flex items-baseline gap-2 text-lg font-medium tracking-wide uppercase wall:text-title">
           {breadcrumb.map((part, index) => (
             <li key={part} className="flex items-baseline gap-2">
               {index > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}
@@ -24,11 +24,11 @@ export function CrisisRoomTopBar({ breadcrumb, dataNotice, reportAt, now, timeZo
           ))}
         </ol>
       </nav>
-      {dataNotice && <p className="ml-auto text-ui tracking-wide text-text-tertiary uppercase full:text-lg">{dataNotice}</p>}
-      <p className="ml-auto text-sm text-text-tertiary full:text-xl">
+      {dataNotice && <p className="narrow:ml-auto text-ui tracking-wide text-text-tertiary uppercase wall:text-lg">{dataNotice}</p>}
+      <p className="narrow:ml-auto text-sm text-text-tertiary wall:text-xl">
         Latest operational report <time className="t font-normal">{reportAt}</time>
       </p>
-      <p className="text-xl font-medium full:text-display">
+      <p className="text-xl font-medium wall:text-display">
         <time className="t font-medium">{now}</time> {timeZone}
       </p>
     </header>
