@@ -1,7 +1,7 @@
 import type { Crisis, IncidentConflict, LogEntry } from '@/incident/model';
 import type { gridSubjects } from '@/map/reported-assets';
 import { reportCitation, reportSource, reportTime, sourceTime, type FactDetail, type FactEvidence, type FactValue } from '@/map/winter-storm-facts';
-import type { SourceCitation } from './citations';
+import { replaySourceKind, type SourceCitation } from './citations';
 export type FactReport = {
   id: string;
   at: string;
@@ -44,9 +44,9 @@ export type ActivityFact = {
   conflicts: { openedAt: string; resolvedAt?: string; tripTimes?: [string, string] }[];
 };
 
-function reportKind(report: FactEvidence): FactReport['kind'] {
-  const locator = report.provenance.citation?.locator;
-  return locator?.startsWith('/messages/') ? 'chat' : locator?.startsWith('mime:') ? 'email' : 'log';
+function reportKind(citation: SourceCitation | undefined): FactReport['kind'] {
+  const locator = citation?.locator;
+  return replaySourceKind(citation?.path) ?? (locator?.startsWith('/messages/') ? 'chat' : locator?.startsWith('mime:') ? 'email' : 'log');
 }
 
 export function activityFactsFromHistory(date: string, history: readonly FactDetail[], subjects: ReturnType<typeof gridSubjects>): ActivityFact[] {
@@ -58,9 +58,10 @@ export function activityFactsFromHistory(date: string, history: readonly FactDet
     const reports = detail.evidence.flatMap((report): FactReport[] => {
       const at = visibleClock(observedTime(report), date);
       if (!at) return [];
-      return [{ id: report.id, at, kind: reportKind(report), source: report.provenance.citation?.locator ?? subject,
-        reporter: reportSource(report), message: report.provenance.citation?.quote ?? `${property} · ${valueText(report.value)}`,
-        citation: reportCitation(report, at) }];
+      const citation = reportCitation(report, at);
+      return [{ id: report.id, at, kind: reportKind(citation), source: citation?.label ?? reportSource(report),
+        reporter: citation?.reporter, message: citation?.quote ?? `${property} · ${valueText(report.value)}`,
+        citation }];
     }).sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
     const conflicts = detail.conflicts.flatMap((conflict) => {
       const openedAt = visibleClock(conflict.observed_at, date);
@@ -88,12 +89,13 @@ export function withBackendReports(
       if (!at) continue;
       const subject = subjects.get(report.subject_id);
       const property = report.property.replaceAll('_', ' ');
+      const citation = reportCitation(report, at);
       log.push({ assetId: subject?.id, entry: {
         id: report.id, at, title: `${subjectLabel(report, subjects)} · ${property} · ${valueText(report.value)}`,
-        kind: reportKind(report),
+        kind: reportKind(citation),
         original: report.provenance.citation?.quote,
-        source: reportSource(report),
-        citation: reportCitation(report, at),
+        source: citation?.label ?? reportSource(report),
+        citation,
       } });
     }
     for (const pair of detail.conflicts) {
@@ -103,7 +105,8 @@ export function withBackendReports(
       const toReport = (report: FactEvidence) => {
         const at = visibleClock(observedTime(report), crisis.date) ?? openedAt;
         const value = pair.kind === 'trip_time' ? reportTime(report.observed_at) : valueText(report.value);
-        return { at, value, source: reportSource(report), citation: reportCitation(report, at) };
+        const citation = reportCitation(report, at);
+        return { at, value, source: citation?.label ?? reportSource(report), citation };
       };
       conflicts.push({ assetId: subject?.id, conflict: {
         id: pair.id, subject: subjectLabel(pair.sides[0], subjects),

@@ -1,4 +1,4 @@
-import type { SourceCitation } from '@/app/winter-storm/citations';
+import { readSourceDocument, resolveSourceLocation, type SourceCitation } from '@/app/winter-storm/citations';
 import { clock } from './grid-adapter';
 
 export const winterStormScenarioId = 'S1';
@@ -6,6 +6,7 @@ const scenarioId = `SYN-2027-${winterStormScenarioId}`;
 const projectionId = import.meta.env?.VITE_S1_PROJECTION_ID?.trim() || 'cdc6824a-649e-40da-82fa-1d512f20d54e';
 const factsPath = import.meta.env?.VITE_S1_FACTS_PATH?.trim() || '/env/s1/api/facts';
 const knownAt = '2027-01-20T00:00:00Z';
+const unresolvedImport = 'unresolved-import:';
 
 export type FactValue = string | number | boolean | null;
 
@@ -87,16 +88,31 @@ export function sourceTime(report: FactEvidence) {
   return report.source_available_at ?? report.provenance.source_available_at;
 }
 
-export function reportSource(report: FactEvidence) {
-  return report.provenance.attribution?.reported?.trim() || report.source_id;
+function reportReference(report: FactEvidence) {
+  const { citation, file } = report.provenance;
+  const fallbackId = report.source_id.startsWith(unresolvedImport) ? report.source_id.slice(unresolvedImport.length) : undefined;
+  const recordId = citation?.record_id ?? fallbackId;
+  const location = resolveSourceLocation({ path: citation?.path ?? file, recordId, locator: citation?.locator });
+  return { ...location, recordId, quote: citation?.quote };
+}
+
+export function reportAuthor(report: FactEvidence) {
+  return report.provenance.attribution?.reported?.trim() ||
+    (report.source_id.startsWith(unresolvedImport) ? undefined : report.source_id);
+}
+
+export function reportSource(report: FactEvidence, reference = reportReference(report)) {
+  const author = reportAuthor(report);
+  if (author) return author;
+  const at = reportTime(sourceTime(report) ?? report.observed_at);
+  return readSourceDocument({ ...reference, at, label: 'Imported report' }).title;
 }
 
 export function reportCitation(report: FactEvidence, at: string): SourceCitation | undefined {
-  const { citation, file } = report.provenance;
-  const path = citation?.path ?? file;
-  if (!path && !citation?.quote && !citation?.record_id) return;
-  const reporter = reportSource(report);
-  return { path, recordId: citation?.record_id, quote: citation?.quote, locator: citation?.locator, at, label: reporter, reporter };
+  const reference = reportReference(report);
+  if (!reference.path && !reference.quote && !report.provenance.citation?.record_id) return;
+  const reporter = reportAuthor(report);
+  return { ...reference, at, label: reporter ?? reportSource(report, reference), reporter };
 }
 
 export const scenarioTime = (date: string, minute: number) => new Date(`${date}T${clock(minute)}:00+01:00`).toISOString();

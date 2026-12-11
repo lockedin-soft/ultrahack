@@ -1,13 +1,9 @@
-import type { Crisis, Figure, Incident, IncidentAction, LogEntry, Phase, SourceKind } from '@/incident/model';
+import type { Crisis, Figure, Incident, IncidentAction, LogEntry, Phase } from '@/incident/model';
 import { reportedStatuses, type gridSubjects, type ReportedAsset } from '@/map/reported-assets';
 import { reportTime, type FactSnapshot, type ReportedFact } from '@/map/winter-storm-facts';
 import type { BackendIncident, IncidentSnapshot, WorkbookAction } from './incident-api';
+import { replaySourceKind } from './citations';
 import { winterStorm } from './replay';
-
-const sourceKinds: Record<string, SourceKind> = {
-  logging: 'log', teams: 'chat', whatsapp: 'chat', calls: 'call', email: 'email',
-  transcripts: 'transcript', notes: 'note', social: 'social', press: 'press',
-};
 
 export function withIncidentAssetStatuses(assets: ReadonlyMap<string, ReportedAsset>,
                                           snapshot: IncidentSnapshot | undefined, subjects: ReturnType<typeof gridSubjects>,
@@ -72,7 +68,6 @@ function incident(item: BackendIncident, number: number, subjects: ReturnType<ty
   if (!phases.length) phases.push({ at: start, state: 'unknown', text: trigger.evidence.quote });
   const log = new Map<string, LogEntry>();
   for (const { id, available_at, actor, evidence } of item.reports) {
-    const source = evidence.path.split('/')[1];
     const key = evidence.record_id ?? id;
     const at = reportTime(available_at);
     log.set(key, {
@@ -81,7 +76,7 @@ function incident(item: BackendIncident, number: number, subjects: ReturnType<ty
       citation: { label: evidence.path.split('/').at(-1) ?? 'Incident report', at, path: evidence.path,
         locator: evidence.locator, recordId: evidence.record_id ?? undefined, quote: evidence.quote },
       sender: actor.startsWith('contact:') ? actor.slice(8) : undefined,
-      kind: sourceKinds[source] ?? 'log',
+      kind: replaySourceKind(evidence.path) ?? 'log',
     });
   }
   const people = (item.people ?? []).flatMap((person) => person.name ? [{
