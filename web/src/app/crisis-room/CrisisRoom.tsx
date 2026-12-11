@@ -82,11 +82,11 @@ export function CrisisRoom({ crisis, now, map, assets, reportedOut, incidentStat
           <p className="text-sm text-text-secondary wall:text-lg">
             Latest update <time className="t">{brief.changes[0]?.at ?? '—'}</time>
           </p>
-          <p className="text-base wall:text-title">Replay <time className="t">{clockOf(now)}</time> CET</p>
+          <p className="text-base wall:text-title"><span className="sr-only">Replay time </span><time className="t">{clockOf(now)}</time> CET</p>
         </div>
         <CrisisRoomControls exitHref={exitHref} />
       </header>
-      <BriefHeadline id="wall-brief" eyebrow="Replay briefing" headline={crisis.title} summary={brief.lead ?? ''} />
+      <BriefHeadline id="wall-brief" headline={crisis.title} summary={brief.lead ?? ''} />
       {loading && <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
         <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />Loading replay reports…
       </p>}
