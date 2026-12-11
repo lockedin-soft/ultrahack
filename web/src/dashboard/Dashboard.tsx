@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CheckCheck, ChevronDown, Mail, Map as MapIcon, Newspaper, Phone, Search, type LucideIcon } from 'lucide-react';
+import { CheckCheck, ChevronDown, Mail, Map as MapIcon, Maximize, Minimize, Newspaper, Phone, Search, type LucideIcon } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -20,6 +20,7 @@ import { useLastSeen } from './use-last-seen';
 const FACTS = 8;
 const INCIDENTS_PER_PAGE = 6;
 const ATTENTION_PREVIEW = 4;
+const DEFAULT_COLUMNS = { 'dashboard-incidents': 58, 'dashboard-details': 42 };
 const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: string }> = {
   release: { icon: Newspaper, label: 'Press release' },
   statement: { icon: Mail, label: 'Statement' },
@@ -29,7 +30,7 @@ const EXTERNAL: Record<ExternalMessage['kind'], { icon: LucideIcon; label: strin
 function DashboardColumns({ incidents, details }: { incidents: ReactNode; details: ReactNode }) {
   const container = useRef<HTMLDivElement>(null);
   const [canResize, setCanResize] = useState(false);
-  const layout = useResizableLayout({ id: 'axiom.dashboard.columns', onlySaveAfterUserInteractions: true });
+  const layout = useResizableLayout({ id: 'axiom.dashboard.columns.v1', onlySaveAfterUserInteractions: true });
 
   useEffect(() => {
     const root = getComputedStyle(document.documentElement);
@@ -42,10 +43,11 @@ function DashboardColumns({ incidents, details }: { incidents: ReactNode; detail
   return (
     <div ref={container} className="min-w-0">
       {canResize ? (
-        <ResizablePanelGroup orientation="horizontal" defaultLayout={layout.defaultLayout} onLayoutChanged={layout.onLayoutChanged}>
-          <ResizablePanel id="dashboard-incidents" defaultSize="58%" minSize="45%">{incidents}</ResizablePanel>
+        <ResizablePanelGroup orientation="horizontal" defaultLayout={layout.defaultLayout ?? DEFAULT_COLUMNS}
+          onLayoutChanged={layout.onLayoutChanged}>
+          <ResizablePanel id="dashboard-incidents" minSize="45%" collapsible>{incidents}</ResizablePanel>
           <ResizableHandle withHandle aria-label="Resize dashboard columns" />
-          <ResizablePanel id="dashboard-details" defaultSize="42%" minSize="34%">{details}</ResizablePanel>
+          <ResizablePanel id="dashboard-details" minSize="34%" collapsible>{details}</ResizablePanel>
         </ResizablePanelGroup>
       ) : <div className="grid gap-4">{incidents}{details}</div>}
     </div>
@@ -68,6 +70,7 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [attentionExpanded, setAttentionExpanded] = useState(false);
+  const [fullWidth, setFullWidth] = useState(false);
   const live = crisis.incidents.filter((incident) => phaseAt(incident.phases, now));
   const open = live.filter((incident) => !solved(incident, now))
     .sort((a, b) => SEVERITY[phaseAt(a.phases, now)!.state] - SEVERITY[phaseAt(b.phases, now)!.state] || a.number - b.number);
@@ -124,10 +127,17 @@ export function Dashboard({ crisis, crisisMap, now, clock, reportMinute, reportS
 
   return (
     <div className="dashboard-dot-grid min-h-full bg-background">
-      <div className="mx-auto grid max-w-7xl gap-4 px-4 pb-8 pt-5 narrow:px-6">
-        <header className="grid items-start gap-3 narrow:grid-cols-[minmax(0,1fr)_minmax(0,--spacing(116))]">
+      <div className={cn('mx-auto grid gap-4 px-4 pb-8 pt-5 narrow:px-6', !fullWidth && 'max-w-7xl')}>
+        <header className="grid items-start gap-3 narrow:grid-cols-[minmax(0,1fr)_minmax(0,--spacing(124))]">
           <h1 className="min-w-0 pt-1.5 text-display font-semibold tracking-tighter">{crisis.title}</h1>
-          <div className="min-w-0 rounded-md border bg-card px-3 py-1 narrow:px-4">{clock}</div>
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1 rounded-md border bg-card px-3 py-1 narrow:px-4">{clock}</div>
+            <Button size="icon-sm" variant="outline" aria-pressed={fullWidth}
+              aria-label="Full-width dashboard" title={fullWidth ? 'Use standard width' : 'Use full width'}
+              onClick={() => setFullWidth((wide) => !wide)} className="mt-1 hidden compact:inline-flex">
+              {fullWidth ? <Minimize /> : <Maximize />}
+            </Button>
+          </div>
         </header>
         <dl className="grid grid-cols-2 gap-y-1 border-y bg-background narrow:grid-cols-4 narrow:divide-x">
           {kpis.map(({ label, value, note, showNote, tone }) => (
