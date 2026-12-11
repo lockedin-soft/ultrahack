@@ -11,7 +11,7 @@ When a storm hits, critical updates are scattered across chats, emails, calls, a
 
 [Open the demo](https://ultrahack.lockedin.software/) · [Open Analysis](https://ultrahack.lockedin.software/#/analysis) · Google sign-in required
 
-![Animated diagram linking two reports to circuit 220.135 and flagging the disagreement between the reported trip times, 15:42 and 16:42](docs/claim-extraction.gif)
+![Axiom connects messages, calls, and documents into a shared crisis picture. Facts stay linked to sources, disagreements are flagged, and teams can see changes, track who owns the work, and brief the next shift.](docs/crisis-picture.gif)
 
 ## Features
 
