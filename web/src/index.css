@@ -206,40 +206,40 @@
 :root {
     color-scheme: dark;
 
-    /* Blue-violet Graphite surfaces and controls. Operational and information states have separate tokens. */
-    --background: #15171c;
-    --foreground: #eef0f6;
-    --card: #1b1e25;
-    --card-foreground: var(--foreground);
-    --popover: var(--card);
-    --popover-foreground: var(--foreground);
-    --primary: #b6c8ff;
-    --primary-foreground: #172042;
+    /* Graphite surfaces with the original cyan accent. Status and information colors use separate tokens. */
+    --background: #0e1012;
+    --foreground: #e6e8ea;
+    --card: #121416;
+    --card-foreground: #e6e8ea;
+    --popover: #16191c;
+    --popover-foreground: #e6e8ea;
+    --primary: #00bbff;
+    --primary-foreground: #121416;
     /* Hover on a primary control. */
     --primary-hover: color-mix(in srgb, var(--primary) 88%, var(--foreground));
-    --secondary: #252c3b;
-    --secondary-foreground: var(--foreground);
-    --muted: #252934;
-    --muted-foreground: #adb4c5;
-    --accent: #30394c;
-    --accent-foreground: var(--foreground);
+    --secondary: #22262a;
+    --secondary-foreground: #e6e8ea;
+    --muted: #1c2024;
+    --muted-foreground: #8a9198;
+    --accent: #262b30;
+    --accent-foreground: #e6e8ea;
     /* Hover on an accent fill. */
-    --accent-strong: #3a465e;
+    --accent-strong: #2e3439;
     --destructive: #d65a4a;
-    --border: #343948;
-    --input: #626b81;
-    --ring: #c4d2ff;
+    --border: #2a2e33;
+    --input: #41474e;
+    --ring: #e6e8ea;
     --radius: calc(var(--spacing) * 1);
-    --strip: #20232c;
-    --tile: var(--card);
-    --line-strong: var(--input);
+    --strip: #16191c;
+    --tile: #171a1d;
+    --line-strong: #41474e;
 
     /* Status: brick, ochre and sage from the design. ISA-101: normal stays quiet. */
     --op-out: #d65a4a;
     --op-degraded: #d8a13f;
     --op-normal: #7fb58f;
     --op-unknown: #6a727a;
-    --op-solid-foreground: #15171c;
+    --op-solid-foreground: #121416;
     /* Violet keeps meaning "Conflicting" (information quality), never an alarm. */
     --iq-conflict: #a594e6;
     --iq-ring: #e6e8ea;
@@ -257,8 +257,8 @@
     --source-sensor: #92baff;
 
     /* Text ramp. foreground > text-secondary > text-tertiary > muted-foreground > text-faint. */
-    --text-secondary: #d7dbe7;
-    --text-tertiary: #b9c0d2;
+    --text-secondary: #c9ced3;
+    --text-tertiary: #a8afb6;
     --text-faint: #6a727a;
 
     /* Map surfaces and the modal backdrop. The basemap (map-style.ts) reads the map tokens at runtime.
@@ -293,6 +293,24 @@
 }
 
 [data-preview-system="graphite"] {
+    --background: #15171c;
+    --foreground: #eef0f6;
+    --card: #1b1e25;
+    --primary: #b6c8ff;
+    --primary-foreground: #172042;
+    --secondary: #252c3b;
+    --muted: #252934;
+    --muted-foreground: #adb4c5;
+    --accent: #30394c;
+    --accent-strong: #3a465e;
+    --border: #343948;
+    --input: #626b81;
+    --ring: #c4d2ff;
+    --strip: #20232c;
+    --tile: var(--card);
+    --line-strong: var(--input);
+    --text-secondary: #d7dbe7;
+    --text-tertiary: #b9c0d2;
     --font-heading: var(--font-sans);
     --specimen-control-radius: var(--radius);
     --specimen-card-radius: var(--radius);
